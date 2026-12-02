@@ -1,0 +1,102 @@
+/**
+ * The one HTTP client for the backend (docs/10 §10). Paths are relative, so the browser is always
+ * same-origin: in production the backend serves this UI and the API on one port; in development
+ * `pnpm dev` rewrites /api/* to it (next.config.ts). There is no other base URL to configure.
+ *
+ * Request and response types come from `api-types.ts`, generated from the backend's OpenAPI
+ * (`pnpm gen:api`); do not hand-write them.
+ */
+
+import type { components } from "./api-types";
+
+export const API_BASE = "/api/v1";
+
+export type Schemas = components["schemas"];
+
+/** The backend's error envelope (docs/09 §1): `{"error": {"code", "message", "details"}}`. */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+type Json = Record<string, unknown> | unknown[];
+
+export interface RequestOptions {
+  method?: string;
+  body?: Json | FormData;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+/** Methods the backend lets through without a CSRF token (docs/09 §1). */
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const CSRF_COOKIE = "banyan_csrf";
+
+/**
+ * The session's CSRF token, from the readable cookie the backend sets at sign-in (the session cookie
+ * itself is HttpOnly). Read at request time, never cached: it changes with every sign-in.
+ */
+function csrfToken(): string | undefined {
+  for (const part of document.cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === CSRF_COOKIE) return decodeURIComponent(value.join("="));
+  }
+  return undefined;
+}
+
+/**
+ * Cookie-authenticated requests that change state echo the CSRF cookie in `X-CSRF-Token`, or the
+ * backend answers 403 CSRF_FAILED. A request with its own `Authorization` carries no ambient
+ * credentials and needs none (docs/09 §1, "鉴权").
+ */
+function csrfHeader(method: string, headers: Record<string, string> | undefined): Record<string, string> {
+  if (SAFE_METHODS.has(method)) return {};
+  if (headers && Object.keys(headers).some((name) => name.toLowerCase() === "authorization")) return {};
+  const token = csrfToken();
+  return token ? { "X-CSRF-Token": token } : {};
+}
+
+function parseError(status: number, statusText: string, payload: unknown): ApiError {
+  const error = (payload as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
+  if (error && typeof error.code === "string") {
+    return new ApiError(status, error.code, typeof error.message === "string" ? error.message : statusText, error.details);
+  }
+  // A proxied request to a backend that is down comes back as a bare 5xx without the envelope.
+  return new ApiError(status, status >= 500 ? "NETWORK" : "UNKNOWN", statusText);
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { body, signal } = options;
+  const form = body instanceof FormData;
+  const method = (options.method ?? (body ? "POST" : "GET")).toUpperCase();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: "same-origin",
+      signal,
+      headers: {
+        Accept: "application/json",
+        // The browser sets the multipart boundary itself.
+        ...(body && !form ? { "Content-Type": "application/json" } : {}),
+        ...csrfHeader(method, options.headers),
+        ...options.headers,
+      },
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+    });
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
+    throw new ApiError(0, "NETWORK", "Network error");
+  }
+  if (response.status === 204) return undefined as T;
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw parseError(response.status, response.statusText, payload);
+  return payload as T;
+}

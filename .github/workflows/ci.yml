@@ -63,3 +63,33 @@ jobs:
 
       - name: Test on SQLite and PostgreSQL 16
         run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      # Reads the pinned pnpm version from web/package.json ("packageManager").
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          # The Docker web-builder's version (docs/13 §3.1).
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm typecheck
+
+      # The static export; fails on anything that needs a server (docs/10 §10).
+      - name: Build
+        run: pnpm build
