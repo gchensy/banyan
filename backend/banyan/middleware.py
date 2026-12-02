@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -52,6 +52,8 @@ class RequestGuardMiddleware:
             if origin is not None and unsafe and origin_host(origin.decode("latin-1")) not in self.allowed:
                 await self._reject(scope, send, 403, "CROSS_ORIGIN", "Cross-origin request refused")
                 return
+        if scope["type"] == "http":
+            send = _json_too_large(send)
         await self.app(scope, receive, send)
 
     @staticmethod
@@ -59,7 +61,37 @@ class RequestGuardMiddleware:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
-        body = f'{{"error":{{"code":"{code}","message":"{message}","details":null}}}}'.encode()
-        headers = [(b"content-type", b"application/json"), (b"content-length", b"%d" % len(body))]
-        await send({"type": "http.response.start", "status": status, "headers": headers})
-        await send({"type": "http.response.body", "body": body})
+        await send(_start(status, _error(code, message)))
+        await send({"type": "http.response.body", "body": _error(code, message)})
+
+
+def _error(code: str, message: str) -> bytes:
+    return f'{{"error":{{"code":"{code}","message":"{message}","details":null}}}}'.encode()
+
+
+def _start(status: int, body: bytes) -> Message:
+    headers = [(b"content-type", b"application/json"), (b"content-length", b"%d" % len(body))]
+    return {"type": "http.response.start", "status": status, "headers": headers}
+
+
+def _json_too_large(send: Send) -> Send:
+    """Starlette's request body limit answers 413 in plain text, bypassing the exception handlers
+    whenever Content-Length is over the limit. Give it the API's error shape like every other error."""
+    body = _error("REQUEST_TOO_LARGE", "The request body is larger than allowed")
+    replacing = False
+
+    async def wrapped(message: Message) -> None:
+        nonlocal replacing
+        if message["type"] == "http.response.start" and message["status"] == 413:
+            content_type = dict(message.get("headers", [])).get(b"content-type", b"")
+            if content_type.startswith(b"text/plain"):
+                replacing = True
+                await send(_start(413, body))
+                return
+        if replacing and message["type"] == "http.response.body":
+            if not message.get("more_body", False):
+                await send({"type": "http.response.body", "body": body})
+            return
+        await send(message)
+
+    return wrapped

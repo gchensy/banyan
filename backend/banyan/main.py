@@ -12,11 +12,16 @@ from .db.base import Database
 from .errors import install_error_handlers
 from .keys import load_keys
 from .middleware import RequestGuardMiddleware
-from .routes import audit_logs, auth, health, platforms, tokens, users
+from .routes import accounts, audit_logs, auth, channels, health, materials, platforms, tokens, users
 from .services import identity
 from .worker import Worker
 
 API_PREFIX = "/api/v1"
+MIB = 1024 * 1024
+# Request bodies are capped before they are read: JSON bodies are small, and an upload may be the
+# configured file limit plus room for the multipart envelope and form fields (docs/11 §8).
+JSON_BODY_LIMIT = MIB
+MULTIPART_OVERHEAD = 64 * 1024
 
 
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
@@ -68,6 +73,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         tokens.router,
         audit_logs.router,
         platforms.router,
+        accounts.router,
+        channels.router,
     ):
-        app.include_router(router, prefix=API_PREFIX)
+        # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
+        # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.
+        app.include_router(router, prefix=API_PREFIX, max_body_size=JSON_BODY_LIMIT)
+    app.include_router(
+        materials.router,
+        prefix=API_PREFIX,
+        max_body_size=settings.max_upload_mb * MIB + MULTIPART_OVERHEAD,
+    )
     return app

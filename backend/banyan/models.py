@@ -1,10 +1,10 @@
 """SQLAlchemy ORM models. Portable types only (docs/03 §2); tables are added with their features."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .clock import utcnow
@@ -16,6 +16,18 @@ ROLES = ("admin", "member")
 USER_STATUSES = ("pending", "active", "disabled")
 SCOPES = ("read", "write", "publish", "admin")
 ACTOR_TYPES = ("user", "agent", "system")
+ACCOUNT_STATUSES = ("active", "expiring", "expired", "disabled")
+CHANNEL_KINDS = ("manual", "extension", "mcp", "api")
+HEALTH_STATUSES = ("ok", "degraded", "down", "unknown")
+MATERIAL_KINDS = ("image", "video", "audio", "document", "template", "hook", "tagset", "note")
+FILE_KINDS = ("image", "video", "audio", "document")
+LICENSES = ("original", "licensed", "cc0", "unknown")
+
+# The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
+MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
+
+# Partial-index predicate for soft-deleted tables (docs/03 §2). Plain SQL that both dialects accept.
+NOT_DELETED = text("deleted_at IS NULL")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -138,4 +150,132 @@ class AuditLog(Base):
         Index("ix_audit_logs_created_at", "created_at"),
         Index("ix_audit_logs_actor_id", "actor_id"),
         Index("ix_audit_logs_target", "target_type", "target_id"),
+    )
+
+
+class Account(Base):
+    """An identity on one platform (docs/03 §4.B). Soft-deleted, because publish history points at it."""
+
+    __tablename__ = "accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    # Validated against the platform registry in code; no CHECK, so adding a platform needs no migration.
+    platform_code: Mapped[str] = mapped_column(String(32))
+    handle: Mapped[str | None] = mapped_column(String(120))
+    display_name: Mapped[str] = mapped_column(String(120))
+    avatar_url: Mapped[str | None] = mapped_column(String(500))
+    profile_url: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    positioning: Mapped[str] = mapped_column(Text, default="")
+    cadence: Mapped[str] = mapped_column(String(200), default="")
+    notes: Mapped[str | None] = mapped_column(Text)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    last_verified_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("status", ACCOUNT_STATUSES), name="status"),
+        Index("ix_accounts_owner_id_created_at", "owner_id", "created_at"),
+        Index(
+            "uq_accounts_owner_platform_handle",
+            "owner_id",
+            "platform_code",
+            "handle",
+            unique=True,
+            sqlite_where=NOT_DELETED,
+            postgresql_where=NOT_DELETED,
+        ),
+        Index(
+            "uq_accounts_owner_platform_default",
+            "owner_id",
+            "platform_code",
+            unique=True,
+            sqlite_where=text("is_default AND deleted_at IS NULL"),
+            postgresql_where=text("is_default AND deleted_at IS NULL"),
+        ),
+    )
+
+
+class Channel(Base):
+    """Something that publishes or collects for accounts (docs/02 §5, docs/03 §4.B)."""
+
+    __tablename__ = "channels"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(16))
+    is_shared: Mapped[bool] = mapped_column(default=False)
+    config_public: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    config_enc: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    health_status: Mapped[str] = mapped_column(String(16), default="unknown")
+    health_checked_at: Mapped[datetime | None]
+    health_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", CHANNEL_KINDS), name="kind"),
+        CheckConstraint(_in("health_status", HEALTH_STATUSES), name="health_status"),
+    )
+
+
+class AccountChannel(Base):
+    """An account served by a channel; ``remote_account_id`` is empty for the extension (no discovery)."""
+
+    __tablename__ = "account_channels"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"), index=True)
+    channel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channels.id", ondelete="RESTRICT"))
+    remote_account_id: Mapped[str | None] = mapped_column(String(200))
+    capabilities: Mapped[list[str]] = mapped_column(default=list)
+    is_default_publish: Mapped[bool] = mapped_column(default=False)
+    is_default_collect: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (UniqueConstraint("channel_id", "remote_account_id"),)
+
+
+class Material(Base):
+    """A file (image, video, audio, document) or a piece of reusable text (docs/07)."""
+
+    __tablename__ = "materials"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    kind: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str | None] = mapped_column(Text)
+    # Relative to BANYAN_DATA_DIR, e.g. "media/01/01a2…/orig.jpg".
+    file_path: Mapped[str | None] = mapped_column(String(300))
+    mime: Mapped[str | None] = mapped_column(String(100))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    width: Mapped[int | None]
+    height: Mapped[int | None]
+    duration_s: Mapped[int | None]
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    tags: Mapped[list[str]] = mapped_column(default=list)
+    license: Mapped[str] = mapped_column(String(16), default="unknown")
+    license_expires_on: Mapped[date | None]
+    source_url: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    deleted_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", MATERIAL_KINDS), name="kind"),
+        CheckConstraint(_in("license", LICENSES), name="license"),
+        Index("ix_materials_owner_id_created_at", "owner_id", "created_at"),
+        Index(
+            "uq_materials_owner_sha256",
+            "owner_id",
+            "sha256",
+            unique=True,
+            sqlite_where=NOT_DELETED,
+            postgresql_where=NOT_DELETED,
+        ),
     )

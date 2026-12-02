@@ -17,9 +17,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, Connection, Engine, Table, create_engine, event, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Engine,
+    Table,
+    create_engine,
+    event,
+    exists,
+    func,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.sql.dml import Insert
 
@@ -108,6 +121,14 @@ def upsert_statement(
             set_={col: stmt.excluded[col] for col in update_cols},
         )
     return stmt.on_conflict_do_nothing(index_elements=list(conflict_cols), index_where=index_where)
+
+
+def json_array_contains(
+    column: ColumnElement[Any] | QueryableAttribute[Any], value: str
+) -> ColumnElement[bool]:
+    """``value`` is one of the elements of the JSON array in ``column``."""
+    elements = func.json_each(column).table_valued("value")
+    return exists(select(literal(1)).select_from(elements).where(elements.c.value == value))
 
 
 def claim_job(connection: Connection, jobs: Table, worker_id: str, now: datetime) -> uuid.UUID | None:
