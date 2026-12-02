@@ -16,6 +16,8 @@
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
 
+**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的 webview）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit`、`resolve` 结果未知的目标）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
+
 ## 2. 端点总表
 
 | 资源 | 方法与路径 | 说明 | scope |
@@ -23,25 +25,26 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 健康 | `GET /health` | 存活、版本、数据库方言；公开无鉴权，供容器健康检查与桌面端等待启动 | — |
 | 认证 | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/password` | 会话 | — |
 | 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员 | admin |
-| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `DELETE /api-tokens/{id}` | 明文只在创建时返回一次 | admin |
+| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `PATCH /api-tokens/{id}` · `DELETE /api-tokens/{id}` | 明文只在创建时返回一次；创建与 `PATCH`（含 `allow_agent_submit`）**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | admin |
 | 平台 | `GET /platforms` | 能力注册表 | read |
 | 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD | read / write |
 | 账号 | `POST /accounts/{id}/check` | 立即健康检查 | write |
 | 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
 | 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
-| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 stdio 类 MCP 通道时返回待确认的命令 | admin |
+| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 / 修改 stdio 类 MCP 通道与 `browser` 通道**只接受人的会话**（返回待确认的命令，需勾选风险确认），token 调用 `403 HUMAN_ONLY` | admin |
 | 通道 | `POST /channels/{id}/check` | 健康检查并刷新 `capabilities` | admin |
 | 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步） | admin |
 | 通道 | `POST /channels/{id}/link` | 把远端账号挂接为本地账号（body：`remote_account_ids[]`） | admin |
 | 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD | read / write |
 | 内容 | `PUT /contents/{id}/variants/{platform}` | 写入 / 覆盖变体，自动校验 | write |
 | 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验 | read |
-| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审 | write |
+| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | write |
 | 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填） | write |
 | 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` | 列表 / 详情（含 targets） | read |
-| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`） | publish |
-| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标 | publish / write |
+| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`）。人的会话可用；token 仅在 [08 §4](08-MCP与Agent.md#4-人在环上的发布) 允许的组合下可用 | publish |
+| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上。预填之后内容已变则 `409 STALE_PAYLOAD` | publish / write |
 | 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填 `post_url` | write |
+| 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
 | 分析 | `GET /analytics/overview` | 总览卡片 | read |
 | 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比 | read |
 | 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围 | read |
@@ -84,7 +87,7 @@ Content-Type: application/json
 ```json
 {
   "id": "0198a1d0-…",
-  "status": "pending",
+  "status": "draft",
   "targets": [
     { "id": "0198a1d1-…", "platform": "xiaohongshu", "account": {"display_name": "…"}, "channel": "manual", "state": "validating" },
     { "id": "0198a1d2-…", "platform": "x", "account": {"display_name": "…"}, "channel": "multipost", "state": "filling" }
@@ -132,6 +135,7 @@ v1 不引入 WebSocket：发布中心每 3 秒轮询 `GET /publish-jobs/{id}`，
 | --- | --- |
 | `publish.ready` | 任一目标进入 `ready` 或 `awaiting_manual` |
 | `publish.success` · `publish.failed` | 目标进入终态 |
+| `publish.unknown` | 目标进入 `unknown`（提交结果未知，需要人核实） |
 | `account.expired` | 健康检查失败 |
 | `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏） |
 | `report.generated` | 周报生成 |

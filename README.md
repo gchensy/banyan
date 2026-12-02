@@ -39,7 +39,7 @@ without ever giving the agent a free hand to publish.
 ## Principles
 
 1. **No passwords.** Banyan never asks for a platform password; it rides on sessions held by a channel.
-2. **Fill first, confirm, then submit.** Nothing is published without a human "go".
+2. **Fill first, confirm, then submit.** Nothing is published without a human "go". Agent-submit is an explicit per-token opt-in (off by default) and never available for high-risk platforms.
 3. **One source of truth.** A fact about a platform or an account lives in exactly one place.
 4. **Everything is audited.** Especially what agents did.
 5. **Agents are first-class users.** Every capability in the UI has an MCP tool behind it.

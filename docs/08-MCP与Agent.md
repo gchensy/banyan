@@ -3,7 +3,7 @@
 ## 1. 目标
 
 - Banyan **既是 MCP server 也是 MCP client**：对 agent 来说它是一套工具；对社区 MCP 服务来说它是一个调用方
-- agent 能跑完"选题 → 母稿 → 变体 → 校验 → 发布准备 → 数据回流"的整个闭环，**但发不出最后一下**
+- agent 能跑完"选题 → 母稿 → 变体 → 校验 → 发布准备 → 数据回流"的整个闭环，**但默认发不出最后一下**（代提交是用户逐 token 显式开启的例外，见 §4）
 - agent 做的每件事都可追溯
 
 ## 2. 两个方向
@@ -40,7 +40,7 @@ flowchart LR
 | --- | --- |
 | `read` | 所有只读工具与 resources |
 | `write` | 创建内容、写变体、上传素材、管理选题 / 对标、`prepare_publish` |
-| `publish` | `confirm_publish`（仍受 §4 约束） |
+| `publish` | 有资格调用 `confirm_publish`；实际能否提交还要看 token 是否开启 `allow_agent_submit`（默认关）和平台风险等级，见 §4 |
 | `admin` | 用户、通道、令牌管理 |
 
 每次调用写一行 `agent_runs`（工具名、脱敏后的参数、耗时、结果摘要）；**改变状态**的动作另写 `audit_logs`（`actor_type = agent`）。
@@ -60,7 +60,7 @@ flowchart LR
 | 内容 | `write_variant` | write | 是 | 写入某平台变体并自动校验 |
 | 内容 | `validate_variant` | read | 否 | 只跑校验 |
 | 发布 | `prepare_publish` | write | 是 | 创建任务并预填，停在 `ready` |
-| 发布 | `confirm_publish` | **publish** | 是 | 提交，受 §4 约束 |
+| 发布 | `confirm_publish` | **publish** | 是 | 提交；默认拒绝，需 `allow_agent_submit`，受 §4 约束 |
 | 发布 | `cancel_publish` | write | 是 | 取消目标 |
 | 发布 | `list_publish_jobs` · `get_publish_job` | read | 否 | 状态 |
 | 数据 | `get_content_performance` | read | 否 | 一篇内容各平台指标 |
@@ -95,29 +95,44 @@ flowchart LR
 | `code` | 含义 | agent 该怎么办 |
 | --- | --- | --- |
 | `VALIDATION_FAILED` | 变体校验不通过，`details` 带问题列表 | 改稿后重试 |
-| `CONFIRM_REQUIRED` | 没有 `publish` scope 或未显式确认 | 告诉用户去界面确认 |
-| `HIGH_RISK_REQUIRES_UI` | 高风险平台只能在界面提交 | 停下，告知用户 |
+| `CONFIRM_REQUIRED` | 没有 `publish` scope、token 未开启 `allow_agent_submit`，或未带 `confirmed = true` | 告诉用户去界面确认 |
+| `HIGH_RISK_REQUIRES_UI` | 高风险平台只能由人在界面提交（REST 与 MCP 同样适用） | 停下，告知用户 |
+| `HUMAN_ONLY` | 该操作只接受人的会话：审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit` | 停下，告知用户去界面操作 |
+| `STALE_PAYLOAD` | 目标预填之后内容已变，确认作废 | 重新 `prepare_publish`，再等人确认 |
 | `AGENT_EDITS_UNREVIEWED` | 变体有未经人审的 agent 修改 | 等用户在界面审 |
 | `CHANNEL_DOWN` | 通道不可用 | 建议手动通道或修复通道 |
 | `RATE_LIMITED` | 超出频控 | 退避 |
 
 ## 4. 人在环上的发布
 
-这是整个 agent 设计的核心约束，规则按**平台风险等级 × token scope** 决定 `confirm_publish` 的结果：
+这是整个 agent 设计的核心约束。**默认情况下 agent 只能把目标推到 `ready`，提交只能由人的会话完成。** 唯一的例外是用户事先、逐 token 显式开启 `allow_agent_submit`（默认关，只能由人的会话开启），此时再按**平台风险等级**决定 `confirm_publish` 的结果：
 
-| 平台风险等级 | token scope | `prepare_publish` | `confirm_publish` |
+| 平台风险等级 | token | `prepare_publish` | `confirm_publish` |
 | --- | --- | --- | --- |
-| 任意 | 无 `publish` | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
-| `low`（X、知乎） | `publish` 且请求 `confirmed = true` | 停在 `ready` | **允许**提交，审计记 `confirmed_via = mcp` |
-| `medium`（B站） | `publish` 且 `confirmed = true` | 停在 `ready` | 允许，审计额外标记 `agent_direct`，总览可见 |
+| 任意 | 无 `publish` scope，或 `allow_agent_submit = false`（默认） | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
+| `low`（X、知乎） | `publish` + `allow_agent_submit` + 请求带 `confirmed = true` | 停在 `ready` | 允许提交，审计记 `confirmed_via = mcp`（经 REST 则 `api`） |
+| `medium`（B站） | 同上 | 停在 `ready` | 允许，审计额外标记 `agent_direct`，总览可见 |
 | `high`（小红书） | 任意 | 停在 `ready` | **一律拒绝**：`HIGH_RISK_REQUIRES_UI`，只能人在界面点 |
 
-两条配套规则：
+### 4.1 闸门按"操作者"判定，不按入口
 
-1. **agent 改过的变体要人审。** `write_variant` 写入后变体 `status = draft` 且 `validation.agent_modified = true`；用户在界面审阅并点"通过"后才变 `approved`。`prepare_publish` 遇到未审的 agent 修改直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
+规则实现在 `services/publishing.py` 等业务层，入口层（`routes/`、`mcp/`、`worker.py`）只负责把请求者翻译成一个 `Actor`：**人的会话**（Cookie 会话，或桌面模式下带启动凭据的 webview）或 **token**（Bearer）。同一规则对 REST 与 MCP 一视同仁——否则带 `publish` scope 的 token 直接调 `POST /publish-targets/{id}/confirm` 就能绕过 MCP 层的限制。
+
+| 操作 | 人的会话 | token |
+| --- | --- | --- |
+| 提交 `ready` 的目标 | 允许（任意风险等级） | 仅上表允许的组合 |
+| 审批 / 撤回变体（`approve` / `unapprove`） | 允许 | **拒绝** `HUMAN_ONLY`——否则 agent 可以给自己的改动盖章，绕过 `AGENT_EDITS_UNREVIEWED` |
+| 创建 / 修改 stdio 类 MCP 通道、`browser` 通道 | 允许（需勾选风险确认） | **拒绝** `HUMAN_ONLY`——stdio 通道等于任意命令执行 |
+| 创建 token、开启 `allow_agent_submit` | 允许 | **拒绝** `HUMAN_ONLY`——token 不能给自己或别的 token 提权 |
+| 在发布任务上勾选"到点自动提交"（[05 §6](05-内容与同步发布.md#6-排期与日历)） | 允许（仅 `low` 平台） | **拒绝** `HUMAN_ONLY` |
+
+### 4.2 配套规则
+
+1. **agent 改过的变体要人审。** `write_variant` 写入后变体回到 `draft` 并标记 `agent_modified`；用户在界面审阅并点"通过"后才变 `approved`，标记随之清除。`prepare_publish` 遇到未审的 agent 修改直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
 2. **谁确认的必须可查。** 每个目标记录 `confirmed_by` 与 `confirmed_via`（`ui` | `api` | `mcp`），写入 `audit_logs` 的 `publish.confirm`。
+3. **确认只对当时看到的内容有效。** 目标预填时记录 `payload_sha256`；提交前重新计算，不一致则拒绝（`STALE_PAYLOAD`），目标回到 `pending` 重新预填（见 [03 §5.4](03-数据模型.md#54-publish_targetsstate)）。
 
-`confirmed = true` 这个显式参数的意义是：让 agent 必须在上下文里明确表达"用户已经同意"，而不是因为调用顺序而顺带发布。
+关于 `confirmed = true`：它只是让 agent 在上下文里明确表达"用户已经同意"，避免因调用顺序顺带发布，**不是认证手段**——agent 可以自己填它。真正的闸门是人事先开启的 `allow_agent_submit` 与平台风险等级。威胁模型与桌面模式的凭据见 [11 §3](11-安全合规与风控.md#3-权限令牌与审计)。
 
 ## 5. 作为 MCP client
 
@@ -167,7 +182,7 @@ flowchart LR
 | 2 母稿 | 由选题创建内容，写母稿 | `create_content` | 改母稿 |
 | 3 变体 | 读能力表与账号档案，为每个平台写一版并校验 | `get_platform_capabilities` `get_account` `write_variant` `validate_variant` | 审阅，点"通过" |
 | 4 发布准备 | 创建任务，预填到 `ready` | `prepare_publish` | 在发布中心看预填结果 |
-| 5 发布 | 低风险平台可代提交；高风险平台告知用户 | `confirm_publish` | 界面确认 |
+| 5 发布 | 默认停在 `ready` 告知用户；仅当 token 已开启 `allow_agent_submit` 且平台为 `low` / `medium` 时可代提交，`high` 平台永远告知用户 | `confirm_publish` | 界面确认 |
 | 6 回流 | 定期读指标，更新周报 | `get_content_performance` `get_history_analytics` | 看周报 |
 | 7 复盘 | 归纳话题 / 形式规律，写回选题池 | `suggest_topics` `add_idea` | 决定下一轮 |
 

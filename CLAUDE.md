@@ -47,8 +47,12 @@ Checks: `uv run ruff check banyan tests && uv run ruff format --check banyan tes
   an MCP tool is written into `docs/` in the same pull request as the code.
 - **No platform passwords, ever.** Credentials are channel-held sessions or API tokens, and
   tokens are encrypted at rest (see `docs/11-安全合规与风控.md`).
-- **Nothing publishes without a human confirmation.** Every publish path goes through the
-  `ready` state and an explicit submit. Agents get no shortcut.
+- **Nothing publishes without a human decision.** Every publish path ends in an explicit submit
+  made from a human session (the manual channel's equivalent: the human publishes and pastes
+  the link back). Agents get no shortcut by default: agent-submit is a per-token opt-in
+  (`allow_agent_submit`, off by default), only for `low`/`medium` risk platforms, never for
+  `high`. The gate is enforced in `services/` by *who is acting* (human session vs token), never
+  per entry point, so REST, MCP and the worker cannot disagree (`docs/08-MCP与Agent.md` §4).
 - **Portable SQL only.** Models use SQLAlchemy generic types; dialect-specific SQL lives in
   `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `migrations/` and nowhere else. Never use
   arrays, `SKIP LOCKED`, `ON CONFLICT`, `jsonb` operators or `PRAGMA` outside those files. CI
