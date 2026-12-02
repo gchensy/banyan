@@ -59,7 +59,21 @@ WriteSession = Annotated[Session, Depends(write_session)]
 
 
 def client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+    """The real client address. Behind a reverse proxy every request comes from the proxy, which
+    would let one person's failed sign-ins throttle everyone; so when the peer is a trusted proxy
+    (``BANYAN_TRUSTED_PROXIES``), take the right-most X-Forwarded-For entry it did not add itself."""
+    peer = request.client.host if request.client else None
+    settings: Settings = request.app.state.settings
+    trusted = settings.trusted_proxy_ips
+    if peer is None or peer not in trusted:
+        return peer
+    forwarded = [
+        part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()
+    ]
+    for address in reversed(forwarded):
+        if address not in trusted:
+            return address
+    return peer
 
 
 def current_actor(request: Request, db: DatabaseDep, settings: SettingsDep, keys: KeysDep) -> Actor:

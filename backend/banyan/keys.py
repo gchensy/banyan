@@ -10,6 +10,7 @@ import base64
 import binascii
 import os
 import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +78,15 @@ def _write_file(path: Path, secret_key: str, encryption_key: str) -> None:
         handle.write(body)
 
 
+def _wait_for_keys(path: Path, attempts: int = 40, delay: float = 0.05) -> tuple[str, str]:
+    for _ in range(attempts):
+        values = _read_file(path)
+        if values.get("BANYAN_SECRET_KEY") and values.get("BANYAN_ENCRYPTION_KEY"):
+            return values["BANYAN_SECRET_KEY"], values["BANYAN_ENCRYPTION_KEY"]
+        time.sleep(delay)
+    raise InvalidKeys(f"{path} exists but has no keys in it; delete it only if nothing was ever encrypted")
+
+
 def load_keys(settings: Settings) -> Keys:
     path = settings.data_dir / FILE_NAME
     from_file: dict[str, str] = _read_file(path) if path.exists() else {}
@@ -90,9 +100,8 @@ def load_keys(settings: Settings) -> Keys:
         try:
             _write_file(path, secret_key, encryption_key)
         except FileExistsError:
-            # Another process won the race; use what it wrote.
-            from_file = _read_file(path)
-            secret_key, encryption_key = from_file["BANYAN_SECRET_KEY"], from_file["BANYAN_ENCRYPTION_KEY"]
+            # Another process won the race; use what it wrote once it has finished writing.
+            secret_key, encryption_key = _wait_for_keys(path)
         source = "generated"
     else:
         # One key given, the other missing: generating the missing one could orphan encrypted data.

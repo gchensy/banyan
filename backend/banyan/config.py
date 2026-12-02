@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     port: int = Field(default=8010, ge=1, le=65535)
     # Comma-separated Host header names (any port). Guards against DNS rebinding.
     allowed_hosts: str = ",".join(LOOPBACK_HOSTS)
+    # Comma-separated IPs of reverse proxies whose X-Forwarded-For is believed. Empty: none, the
+    # socket peer is the client.
+    trusted_proxies: str = ""
     web_dir: Path | None = None
 
     # Both keys are optional: when unset they are generated on first start and kept in
@@ -52,6 +55,10 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{(self.data_dir / 'banyan.db').resolve()}"
+
+    @property
+    def trusted_proxy_ips(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in self.trusted_proxies.split(",") if p.strip())
 
     @property
     def allowed_host_names(self) -> frozenset[str]:

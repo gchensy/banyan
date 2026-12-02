@@ -3,7 +3,6 @@
 import uuid
 
 from fastapi import APIRouter, Query, Request, status
-from sqlalchemy import func, select
 
 from .. import audit
 from ..deps import Admin, ReadSession, WriteSession, client_ip
@@ -23,11 +22,7 @@ def list_users(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[UserOut]:
-    query = select(User)
-    if status_ is not None:
-        query = query.where(User.status == status_)
-    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = session.scalars(query.order_by(User.created_at).limit(limit).offset(offset)).all()
+    rows, total = identity.list_users(session, status=status_, limit=limit, offset=offset)
     return Page[UserOut](items=[UserOut.model_validate(r) for r in rows], total=total)
 
 

@@ -378,3 +378,92 @@ def test_admins_read_the_audit_trail(client: TestClient, db: Database) -> None:
     add_user(db, "mel")
     login(client, "mel")
     assert client.get("/api/v1/audit-logs").status_code == 403
+
+
+# --- review fixes --------------------------------------------------------------------------------
+
+
+def test_spraying_many_accounts_from_one_address_is_throttled(client: TestClient, db: Database) -> None:
+    add_user(db, "ada")
+    for n in range(30):
+        response = client.post("/api/v1/auth/login", json={"login": f"user{n}", "password": "Winter2026!!"})
+        assert response.status_code == 401
+    blocked = client.post("/api/v1/auth/login", json={"login": "ada", "password": PASSWORD})
+    assert blocked.status_code == 429
+
+
+def test_behind_a_trusted_proxy_one_client_cannot_lock_out_another(db: Database, tmp_path: Path) -> None:
+    add_user(db, "ada")
+    # TestClient's peer address is "testclient"; declare it a trusted proxy.
+    with _client(db, tmp_path, trusted_proxies="testclient") as client:
+        attacker = {"X-Forwarded-For": "203.0.113.9"}
+        for _ in range(10):
+            client.post(
+                "/api/v1/auth/login", json={"login": "ada", "password": "wrong-wrong"}, headers=attacker
+            )
+        assert (
+            client.post(
+                "/api/v1/auth/login", json={"login": "ada", "password": PASSWORD}, headers=attacker
+            ).status_code
+            == 429
+        )
+        ada = {"X-Forwarded-For": "198.51.100.7"}
+        ok = client.post("/api/v1/auth/login", json={"login": "ada", "password": PASSWORD}, headers=ada)
+        assert ok.status_code == 200
+    with db.read_session() as session:
+        ips = set(session.scalars(select(AuditLog.ip).where(AuditLog.action.like("auth.login%"))))
+    assert ips == {"203.0.113.9", "198.51.100.7"}
+
+
+def test_forwarded_for_is_ignored_from_untrusted_peers(client: TestClient, db: Database) -> None:
+    add_user(db, "ada")
+    login(client, "ada")
+    with db.read_session() as session:
+        ip = session.scalar(select(AuditLog.ip).where(AuditLog.action == "auth.login"))
+    assert ip == "testclient"
+    client.post(
+        "/api/v1/auth/login",
+        json={"login": "ada", "password": PASSWORD},
+        headers={"X-Forwarded-For": "1.2.3.4"},
+    )
+    with db.read_session() as session:
+        assert "1.2.3.4" not in set(session.scalars(select(AuditLog.ip)))
+
+
+def test_admins_may_revoke_but_not_change_someone_elses_token(db: Database, tmp_path: Path) -> None:
+    add_user(db, "ada", role="admin")
+    add_user(db, "mel")
+    with _client(db, tmp_path) as admin, _client(db, tmp_path) as member:
+        login(admin, "ada")
+        login(member, "mel")
+        make_token(member, ["read", "publish"])
+        token_id = member.get("/api/v1/api-tokens").json()[0]["id"]
+        assert [t["id"] for t in admin.get("/api/v1/api-tokens", params={"all": "true"}).json()] == [token_id]
+        changed = admin.patch(
+            f"/api/v1/api-tokens/{token_id}", json={"allow_agent_submit": True}, headers=csrf(admin)
+        )
+        assert changed.status_code == 404
+        revoked = admin.delete(f"/api/v1/api-tokens/{token_id}", headers=csrf(admin))
+        assert revoked.status_code == 200 and revoked.json()["revoked_at"] is not None
+
+
+def test_setup_closes_once_an_admin_appears_some_other_way(client: TestClient, db: Database) -> None:
+    client.app.state.setup_gate.arm()  # type: ignore[attr-defined]
+    assert client.get("/api/v1/auth/setup").json()["needed"] is True
+    add_user(db, "root", role="admin")  # e.g. `banyan create-admin` while the server runs
+    assert client.get("/api/v1/auth/setup").json()["needed"] is False
+
+
+def test_failed_logins_never_store_what_was_typed(client: TestClient, db: Database) -> None:
+    ada = add_user(db, "ada")
+    client.post("/api/v1/auth/login", json={"login": "my-secret-pw", "password": "x"})
+    client.post("/api/v1/auth/login", json={"login": "ada", "password": "wrong-wrong"})
+    with db.read_session() as session:
+        rows = session.scalars(select(AuditLog).where(AuditLog.action == "auth.login_failed")).all()
+    assert "my-secret-pw" not in str([r.meta for r in rows])
+    assert {r.target_id for r in rows} == {None, str(ada.id)}
+
+
+def test_desktop_mode_refuses_to_start_until_the_shell_exists(db: Database, tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="P2"):
+        _client(db, tmp_path, desktop=True)

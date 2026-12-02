@@ -26,7 +26,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 资源 | 方法与路径 | 说明 | scope |
 | --- | --- | --- | --- |
 | 健康 | `GET /health` | 存活、版本、数据库方言；公开无鉴权，供容器健康检查与桌面端等待启动 | — |
-| 认证 | `POST /auth/login`（body `{"login": 用户名或邮箱, "password"}`；同一 IP + 账号 15 分钟内失败 10 次后 `429 TOO_MANY_ATTEMPTS`）· `POST /auth/logout` · `GET /auth/me`（返回用户与当前 actor：`kind`、`scopes`、`via`）· `POST /auth/password`（成功后该用户的其他会话全部失效） | 会话 | — |
+| 认证 | `POST /auth/login`（body `{"login": 用户名或邮箱, "password"}`；15 分钟内同一客户端地址 + 账号失败 10 次，或同一地址失败 30 次（防撒网式猜密码）后 `429 TOO_MANY_ATTEMPTS`；只按账号计数会让任何人都能故意把别人锁住，所以不这样做）· `POST /auth/logout` · `GET /auth/me`（返回用户与当前 actor：`kind`、`scopes`、`via`）· `POST /auth/password`（成功后该用户的其他会话全部失效） | 会话 | — |
 | 认证 | `POST /auth/signup` | 注册；`BANYAN_SIGNUP_MODE = approval` 时建出 `pending` 用户等管理员批准，`closed` 时 `403 SIGNUP_CLOSED`；还没有管理员时 `409 SETUP_REQUIRED` | — |
 | 初始化 | `GET /auth/setup` · `POST /auth/setup` | `GET` 返回 `{"needed": bool, "signup_mode": …}`；`POST` 凭启动日志里的一次性初始化码创建首个管理员并直接登录，之后返回 `409 SETUP_DONE` | — |
 | 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员；批准注册、停用都是改 `status`。停用会立即结束该用户的全部会话，其令牌随之失效；不能停用或降级最后一个活跃管理员（`409 LAST_ADMIN`） | admin |

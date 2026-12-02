@@ -8,13 +8,16 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, features
 from ..actors import ROLE_SCOPES, Actor, Via
 from ..clock import utcnow
+from ..config import Settings
 from ..db.base import Database
 from ..errors import ApiError, forbidden, human_only, not_found
 from ..models import ApiToken, User, UserSession
 from ..security import digest, hash_password, needs_rehash, new_api_token, new_session_token, verify_password
+from ..setup import SetupGate
+from .ratelimit import FailureLimiter
 from .scope import owned
 
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
@@ -126,7 +129,162 @@ def update_user(
     return user
 
 
+# --- first-run setup and sign-up -----------------------------------------------------------------
+
+
+def setup_needed(session: Session, gate: SetupGate) -> bool:
+    if gate.open and user_count(session) > 0:
+        gate.close()  # someone ran `banyan create-admin` while the server was up
+    return gate.open
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    user: User
+    token: str
+    session: UserSession
+
+
+def setup_admin(
+    session: Session,
+    gate: SetupGate,
+    *,
+    code: str,
+    username: str,
+    email: str,
+    password: str,
+    display_name: str,
+    days: int,
+    user_agent: str | None,
+    ip: str | None,
+) -> SignedIn:
+    """Create the first administrator with the one-time code and sign them in. Commits: the gate
+    must stay locked until the new user is visible to everyone else."""
+    with gate.lock:
+        if not gate.open or user_count(session) > 0:
+            gate.close()
+            raise ApiError(409, "SETUP_DONE", "Banyan already has an administrator")
+        if not gate.accepts(code):
+            raise ApiError(403, "INVALID_SETUP_CODE", "That is not the setup code from the server log")
+        user = create_user(
+            session,
+            username=username,
+            email=email,
+            password=password,
+            display_name=display_name,
+            role="admin",
+        )
+        audit.record(session, None, "auth.setup", target_type="user", target_id=user.id, ip=ip)
+        token, row = start_session(session, user, days=days, user_agent=user_agent)
+        session.commit()
+        gate.close()
+    return SignedIn(user, token, row)
+
+
+def signup(
+    session: Session,
+    settings: Settings,
+    *,
+    username: str,
+    email: str,
+    password: str,
+    display_name: str,
+    ip: str | None,
+) -> User:
+    if not features.enabled("signup", settings):
+        raise ApiError(403, "SIGNUP_CLOSED", "Self-service sign-up is disabled")
+    if user_count(session) == 0:
+        raise ApiError(409, "SETUP_REQUIRED", "Create the administrator with the setup code first")
+    user = create_user(
+        session,
+        username=username,
+        email=email,
+        password=password,
+        display_name=display_name,
+        status="pending" if settings.signup_mode == "approval" else "active",
+    )
+    audit.record(session, None, "auth.signup", target_type="user", target_id=user.id, ip=ip)
+    return user
+
+
+def list_users(session: Session, *, status: str | None, limit: int, offset: int) -> tuple[list[User], int]:
+    query = select(User)
+    if status is not None:
+        query = query.where(User.status == status)
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = session.scalars(query.order_by(User.created_at, User.id).limit(limit).offset(offset)).all()
+    return list(rows), total
+
+
 # --- sign-in -----------------------------------------------------------------------------------
+
+
+class LoginThrottle:
+    """Two limits, both keyed on the real client address (see ``deps.client_ip``):
+
+    * per address and account — stops guessing one person's password;
+    * per address — stops "password spraying" a few common passwords over many accounts.
+
+    Neither is keyed on the account alone, so nobody can lock someone else out by failing on
+    purpose from another address.
+    """
+
+    def __init__(self) -> None:
+        self.per_account = FailureLimiter(limit=10, window=15 * 60)
+        self.per_address = FailureLimiter(limit=30, window=15 * 60)
+
+    def check(self, ip: str | None, login: str) -> None:
+        wait = max(self.per_account.blocked_for(f"{ip}|{login}"), self.per_address.blocked_for(str(ip)))
+        if wait:
+            raise ApiError(
+                429,
+                "TOO_MANY_ATTEMPTS",
+                "Too many failed sign-ins; try again later",
+                {"retry_after": int(wait) + 1},
+            )
+
+    def failed(self, ip: str | None, login: str) -> None:
+        self.per_account.fail(f"{ip}|{login}")
+        self.per_address.fail(str(ip))
+
+    def succeeded(self, ip: str | None, login: str) -> None:
+        self.per_account.reset(f"{ip}|{login}")
+
+
+def sign_in(
+    session: Session,
+    throttle: LoginThrottle,
+    *,
+    login: str,
+    password: str,
+    days: int,
+    user_agent: str | None,
+    ip: str | None,
+) -> SignedIn:
+    key = login.strip().lower()
+    throttle.check(ip, key)
+    try:
+        user = authenticate(session, key, password)
+    except ApiError as error:
+        if error.code == "INVALID_CREDENTIALS":
+            throttle.failed(ip, key)
+            _record_failed_login(session, key, ip)
+            session.commit()
+        raise
+    throttle.succeeded(ip, key)
+    token, row = start_session(session, user, days=days, user_agent=user_agent)
+    audit.record(session, None, "auth.login", target_type="user", target_id=user.id, ip=ip)
+    return SignedIn(user, token, row)
+
+
+def _record_failed_login(session: Session, login: str, ip: str | None) -> None:
+    """Audit a failed sign-in without keeping what was typed: people sometimes type their password
+    into the username box. A known account is referenced by id, anything else by a short hash."""
+    user_id = session.scalar(select(User.id).where(or_(User.username == login, User.email == login)))
+    if user_id is not None:
+        audit.record(session, None, "auth.login_failed", target_type="user", target_id=user_id, ip=ip)
+    else:
+        audit.record(session, None, "auth.login_failed", ip=ip, login_sha256=digest(login)[:16])
 
 
 def authenticate(session: Session, login: str, password: str) -> User:
@@ -300,9 +458,11 @@ def create_token(
     return NewToken(token, secret)
 
 
-def _token_for(session: Session, actor: Actor, token_id: uuid.UUID) -> ApiToken:
+def _token_for(session: Session, actor: Actor, token_id: uuid.UUID, *, admin_may: bool) -> ApiToken:
+    """Only the owner may change a token; an administrator may also revoke it (docs/09 §2), but
+    never change it — turning on someone else's agent-submit is that person's decision."""
     token = session.get(ApiToken, token_id)
-    if token is None or (token.user_id != actor.user_id and not actor.is_admin):
+    if token is None or (token.user_id != actor.user_id and not (admin_may and actor.is_admin)):
         raise not_found("API token")
     return token
 
@@ -318,7 +478,7 @@ def update_token(
 ) -> ApiToken:
     if not actor.is_human:
         raise human_only()
-    token = _token_for(session, actor, token_id)
+    token = _token_for(session, actor, token_id, admin_may=False)
     if token.revoked_at is not None:
         raise ApiError(409, "TOKEN_REVOKED", "A revoked token cannot be changed")
     changes: dict[str, object] = {}
@@ -336,7 +496,7 @@ def update_token(
 def revoke_token(session: Session, actor: Actor, token_id: uuid.UUID, *, ip: str | None = None) -> ApiToken:
     if not actor.is_human:
         raise human_only()
-    token = _token_for(session, actor, token_id)
+    token = _token_for(session, actor, token_id, admin_may=True)
     if token.revoked_at is None:
         token.revoked_at = utcnow()
         audit.record(session, actor, "token.revoked", target_type="api_token", target_id=token.id, ip=ip)

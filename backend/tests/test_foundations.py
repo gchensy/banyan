@@ -125,3 +125,12 @@ def test_create_admin_command(
     finally:
         db.dispose()
     os.environ.pop("BANYAN_ADMIN_PASSWORD", None)
+
+
+def test_a_key_file_being_written_by_another_process_is_waited_for(tmp_path: Path) -> None:
+    path = tmp_path / keys.FILE_NAME
+    path.write_text("")
+    with pytest.raises(keys.InvalidKeys, match="no keys"):
+        keys._wait_for_keys(path, attempts=2, delay=0.01)
+    path.write_text("BANYAN_SECRET_KEY=" + "s" * 40 + "\nBANYAN_ENCRYPTION_KEY=e\n")
+    assert keys._wait_for_keys(path, attempts=1) == ("s" * 40, "e")

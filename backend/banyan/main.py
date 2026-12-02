@@ -14,7 +14,6 @@ from .keys import load_keys
 from .middleware import RequestGuardMiddleware
 from .routes import audit_logs, auth, health, tokens, users
 from .services import identity
-from .services.ratelimit import FailureLimiter
 from .worker import Worker
 
 API_PREFIX = "/api/v1"
@@ -23,6 +22,10 @@ API_PREFIX = "/api/v1"
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     """Build the app. Passing ``db`` lets the caller own the database (tests, the CLI)."""
     settings = settings or get_settings()
+    if settings.desktop:
+        # The desktop shell signs its webview in with a per-launch secret (docs/13 §4.1); until that
+        # exists (roadmap P2), desktop mode would start with no way to sign in at all.
+        raise RuntimeError("BANYAN_DESKTOP is not supported yet; it arrives with the desktop shell (P2)")
     # Fail at start-up, not on the first request, if the keys are unusable.
     keys = load_keys(settings)
 
@@ -31,7 +34,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         database = db or Database(settings.resolved_database_url)
         app.state.db = database
         with database.read_session() as session:
-            if identity.user_count(session) == 0 and not settings.desktop:
+            if identity.user_count(session) == 0:
                 setup.announce(app.state.setup_gate.arm())
         stop = asyncio.Event()
         worker_task = asyncio.create_task(Worker(database).run(stop)) if settings.run_worker else None
@@ -55,7 +58,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.settings = settings
     app.state.keys = keys
     app.state.setup_gate = setup.SetupGate()
-    app.state.login_limiter = FailureLimiter()
+    app.state.login_throttle = identity.LoginThrottle()
     install_error_handlers(app)
     app.add_middleware(RequestGuardMiddleware, allowed=settings.allowed_host_names)
     for router in (health.router, auth.router, users.router, tokens.router, audit_logs.router):

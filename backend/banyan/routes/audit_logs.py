@@ -3,12 +3,11 @@
 import uuid
 
 from fastapi import APIRouter, Query
-from sqlalchemy import func, select
 
 from ..deps import Admin, ReadSession
-from ..models import AuditLog
 from ..schemas.common import Page
 from ..schemas.identity import AuditLogOut
+from ..services import audit_logs as audit_service
 
 router = APIRouter(prefix="/audit-logs", tags=["audit"])
 
@@ -24,17 +23,13 @@ def list_audit_logs(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[AuditLogOut]:
-    query = select(AuditLog)
-    if actor_id is not None:
-        query = query.where(AuditLog.actor_id == actor_id)
-    if action is not None:
-        query = query.where(AuditLog.action == action)
-    if target_type is not None:
-        query = query.where(AuditLog.target_type == target_type)
-    if target_id is not None:
-        query = query.where(AuditLog.target_id == target_id)
-    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = session.scalars(
-        query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit).offset(offset)
+    rows, total = audit_service.list_audit_logs(
+        session,
+        actor_id=actor_id,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        limit=limit,
+        offset=offset,
     )
     return Page[AuditLogOut](items=[AuditLogOut.model_validate(r) for r in rows], total=total)
