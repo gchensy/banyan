@@ -23,7 +23,7 @@ cd backend && uv sync
 uv run banyan serve                      # UI + API + MCP on http://127.0.0.1:8010, worker in-process
 uv run banyan seed-demo                  # demo user, accounts, content, materials
 uv run banyan worker                     # optional: separate worker process
-uv run banyan mcp --token $TOKEN         # MCP server over stdio for agents
+BANYAN_TOKEN=… uv run banyan mcp         # MCP server over stdio for agents (token via env, not argv)
 uv run banyan db check · db backup       # dialect, migration status, consistent snapshot
 
 # Frontend — hot reload, proxies /api/* and /mcp to 8010
@@ -47,12 +47,20 @@ Checks: `uv run ruff check banyan tests && uv run ruff format --check banyan tes
   an MCP tool is written into `docs/` in the same pull request as the code.
 - **No platform passwords, ever.** Credentials are channel-held sessions or API tokens, and
   tokens are encrypted at rest (see `docs/11-安全合规与风控.md`).
-- **Nothing publishes without a human confirmation.** Every publish path goes through the
-  `ready` state and an explicit submit. Agents get no shortcut.
+- **Nothing publishes without a human decision.** Every publish path ends in an explicit submit
+  made from a human session (the manual channel's equivalent: the human publishes and pastes
+  the link back). Agents get no shortcut by default: agent-submit is a per-token opt-in
+  (`allow_agent_submit`, off by default), only for `low`/`medium` risk platforms, never for
+  `high`. The gate is enforced in `services/` by *who is acting* (human session vs token), never
+  per entry point, so REST, MCP and the worker cannot disagree (`docs/08-MCP与Agent.md` §4).
 - **Portable SQL only.** Models use SQLAlchemy generic types; dialect-specific SQL lives in
   `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `migrations/` and nowhere else. Never use
-  arrays, `SKIP LOCKED`, `ON CONFLICT`, `jsonb` operators or `PRAGMA` outside those files. CI
-  runs the tests on both databases — keep it green on both (`docs/03-数据模型.md` §2).
+  arrays, `SKIP LOCKED`, `ON CONFLICT`, `RETURNING`, `ILIKE`, `jsonb` operators or `PRAGMA` outside
+  those files; upserts go through `banyan/db/ops.py`, timestamps through `UTCDateTime`. CI runs the
+  tests on both databases — keep it green on both (`docs/03-数据模型.md` §2).
+- **Services stay synchronous.** `services/` is sync and never imports `channels/`; anything that
+  awaits a channel lives in `flows/` and reaches services via `asyncio.to_thread`. Never hold a
+  database transaction across a network call (`docs/02-系统架构.md` §3).
 - **The frontend is statically exported.** No Next middleware, no route handlers, no SSR, no
   `next/image` optimisation. Auth redirects are client-side; the API is the final gate. The
   backend serves the export, so production is one process on one port (`docs/10-前端设计.md`).
@@ -69,8 +77,9 @@ Same as the sibling project kivi-ui, so the two feel like one codebase:
 - Pydantic v2 models define every request and response; routes stay thin, logic lives in
   `services/`; SQLAlchemy 2 ORM with typed `Mapped[]` columns; Alembic migrations with
   `render_as_batch`, branching on dialect only inside the migration.
-- Platform adapters implement the `Publisher` / `Collector` protocols; add a platform by adding
-  a capability entry plus one adapter file, not by editing the core.
+- Channel adapters (`banyan/channels/`) implement the `Publisher` / `Collector` protocols. Add a
+  platform by adding a capability entry to the registry (plus channel-specific mapping only where
+  a channel needs it), not by editing the core.
 - Frontend: Next.js App Router, BoardUI components copied under `web/components/` (keep the
   MIT notice), project components under `web/components/banyan/`, semantic colour tokens only,
   `cx()` for class merging, all UI strings through the i18n layer (zh-CN and en).

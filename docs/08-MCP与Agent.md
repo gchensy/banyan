@@ -3,7 +3,7 @@
 ## 1. 目标
 
 - Banyan **既是 MCP server 也是 MCP client**：对 agent 来说它是一套工具；对社区 MCP 服务来说它是一个调用方
-- agent 能跑完"选题 → 母稿 → 变体 → 校验 → 发布准备 → 数据回流"的整个闭环，**但发不出最后一下**
+- agent 能跑完"选题 → 母稿 → 变体 → 校验 → 发布准备 → 数据回流"的整个闭环，**但默认发不出最后一下**（代提交是用户逐 token 显式开启的例外，见 §4）
 - agent 做的每件事都可追溯
 
 ## 2. 两个方向
@@ -17,12 +17,12 @@ flowchart LR
     zc["ZCode"]
   end
   agents -- "MCP：stdio 或 Streamable HTTP<br/>Bearer token + scope" --> server["Banyan MCP server"]
-  server --> svc["services（与 REST 共用）"]
+  server --> svc["services / flows（与 REST 共用）"]
   svc -- "MCP client" --> ext["外部 MCP 服务<br/>小红书 MCP 等"]
   svc -- "Publisher / Collector" --> other["MultiPost · 官方 API · 手动"]
 ```
 
-左边进来的是 agent 的调用，右边出去的是 Banyan 把外部 MCP 服务当通道用。两件事共用 `services/`，所以 agent 的行为和界面完全一致。
+左边进来的是 agent 的调用，右边出去的是 Banyan 把外部 MCP 服务当通道用。两件事共用同一套业务层（同步的 `services/` 与调用通道的 `flows/`，见 [02 §3](02-系统架构.md#3-后端分层)），所以 agent 的行为和界面完全一致。
 
 ## 3. 作为 MCP server
 
@@ -30,48 +30,59 @@ flowchart LR
 
 | 传输 | 地址 | 适用 |
 | --- | --- | --- |
-| stdio | `banyan mcp --token $BANYAN_TOKEN` | 本机 agent：Claude Code、Codex、Hermes、ZCode |
-| stdio（Docker） | `docker exec -i banyan banyan mcp --token $BANYAN_TOKEN` | 宿主机上的 agent 连容器里的实例 |
+| stdio | `banyan mcp`，令牌从环境变量 `BANYAN_TOKEN` 读取 | 本机 agent：Claude Code、Codex、Hermes、ZCode |
+| stdio（Docker） | `docker exec -i -e BANYAN_TOKEN banyan banyan mcp` | 宿主机上的 agent 连容器里的实例 |
 | Streamable HTTP | `http://127.0.0.1:8010/mcp` | 远程或容器内的 agent；远程访问经 SSH 隧道或带 HTTPS 的反向代理，**不要直接暴露到公网** |
 
-令牌在"设置 → API 令牌"创建，只显示一次，库中只存哈希。`scopes`：
+令牌不放在命令行参数里，因为命令行会出现在进程列表中。令牌在"设置 → API 令牌"创建，只显示一次，库中只存哈希。`scopes`（实际权限还要和令牌所属用户的角色取交集，见 [03 §8](03-数据模型.md#8-多用户与权限)）：
 
 | scope | 允许 |
 | --- | --- |
 | `read` | 所有只读工具与 resources |
 | `write` | 创建内容、写变体、上传素材、管理选题 / 对标、`prepare_publish` |
-| `publish` | `confirm_publish`（仍受 §4 约束） |
-| `admin` | 用户、通道、令牌管理 |
+| `publish` | 有资格调用 `confirm_publish`；实际能否提交还要看 token 是否开启 `allow_agent_submit`（默认关）和平台风险等级，见 §4 |
+| `admin` | 经 REST 做管理类操作：用户、通道（stdio 与 `browser` 通道除外）、Webhook、审计查询。MCP 不提供管理类工具；创建令牌、开启代提交只接受人的会话，任何 scope 都做不到 |
 
 每次调用写一行 `agent_runs`（工具名、脱敏后的参数、耗时、结果摘要）；**改变状态**的动作另写 `audit_logs`（`actor_type = agent`）。
 
 ### 3.2 工具清单
 
-命名统一 `动词_名词`，参数用 Pydantic 定义，工具描述写清"需要什么 scope、会不会改变状态"。agent 只读描述就应该会用。
+命名统一 `动词_名词`，参数用 Pydantic 定义，工具描述写清"需要什么 scope、会不会改变状态"。agent 只读描述就应该会用。工具名与 REST 资源一一对应，但不要求字面相同（REST 用资源路径，工具用动词）。
 
 | 分组 | 工具 | scope | 改变状态 | 用途 |
 | --- | --- | --- | --- | --- |
-| 平台 | `get_platform_capabilities` | read | 否 | 返回能力注册表：字数、媒体、标签写法、风险等级。**写变体前必读** |
+| 平台 | `get_platform_capabilities` | read | 否 | 返回能力注册表：按内容类型的字数、媒体、标签写法、风险等级。**写变体前必读** |
 | 账号 | `list_accounts` · `get_account` | read | 否 | 账号、状态、档案 |
+| 账号 | `create_account` · `update_account` | write | 是 | 建手动账号；改档案（定位、更新频率、备注） |
 | 账号 | `get_account_analytics` | read | 否 | 增长曲线、平台对比 |
 | 账号 | `record_account_snapshot` | write | 是 | 回填一条账号快照 |
-| 内容 | `list_contents` · `get_content` | read | 否 | 母稿与变体 |
-| 内容 | `create_content` | write | 是 | 从母稿 / 选题创建内容 |
-| 内容 | `write_variant` | write | 是 | 写入某平台变体并自动校验 |
+| 内容 | `list_contents` · `get_content` | read | 否 | 母稿与变体（含每个变体的 `version`） |
+| 内容 | `create_content` · `update_content` | write | 是 | 从母稿 / 选题创建内容；修改母稿 |
+| 内容 | `write_variant` | write | 是 | 写入某平台变体并自动校验。必须带读到的 `expected_version`，对不上返回 `VERSION_CONFLICT`，不会覆盖人刚改过的内容 |
 | 内容 | `validate_variant` | read | 否 | 只跑校验 |
 | 发布 | `prepare_publish` | write | 是 | 创建任务并预填，停在 `ready` |
-| 发布 | `confirm_publish` | **publish** | 是 | 提交，受 §4 约束 |
-| 发布 | `cancel_publish` | write | 是 | 取消目标 |
+| 发布 | `confirm_publish` | **publish** | 是 | 提交；默认拒绝，需 `allow_agent_submit`，受 §4 约束 |
+| 发布 | `cancel_publish` · `retry_publish` | write | 是 | 取消目标；重试 `failed` 的目标（重新预填，之后仍要确认） |
+| 发布 | `reschedule_publish` | write | 是 | 改任务或目标的 `scheduled_at`（只对还没开始预填的目标生效） |
 | 发布 | `list_publish_jobs` · `get_publish_job` | read | 否 | 状态 |
 | 数据 | `get_content_performance` | read | 否 | 一篇内容各平台指标 |
 | 数据 | `get_history_analytics` · `get_top_contents` | read | 否 | 各维度分析、Top N |
 | 数据 | `record_post_metrics` | write | 是 | 手动回填帖子指标 |
-| 数据 | `suggest_topics` | write | 是 | 生成候选选题写入 `inbox` |
+| 数据 | `get_topic_context` | read | 否 | 选题上下文包：账号档案、Top / Bottom、选题池现状、对标库。agent 据此自己想选题，再用 `add_idea` 写入 |
+| 数据 | `suggest_topics` | write | 是 | 跑服务端的规则版选题建议，结果写入 `inbox` |
+| 数据 | `list_reports` · `get_report` | read | 否 | 周报 |
+| 数据 | `generate_report` | write | 是 | 立即生成本周周报 |
 | 素材 | `list_materials` · `get_material` · `list_tagsets` · `list_hooks` | read | 否 | |
-| 素材 | `upload_material` | write | 是 | 本地路径上传或写入文本素材 |
+| 素材 | `upload_material` · `update_material` | write | 是 | 本地路径上传或写入文本素材；修改标题、标签、版权 |
 | 选题 / 对标 | `list_ideas` · `add_idea` · `update_idea` | read / write | 写入时是 | |
-| 选题 / 对标 | `list_bookmarks` · `add_bookmark` | read / write | 写入时是 | |
-| 系统 | `check_channel_health` | read | 否 | 通道健康 |
+| 选题 / 对标 | `list_bookmarks` · `add_bookmark` · `update_bookmark` | read / write | 写入时是 | `update_bookmark` 用于填拆解（`hook` / `structure` / `takeaway`） |
+| 系统 | `check_channel_health` | read | 否 | 读取通道最近一次健康检查的结果（不触发检查；触发检查是 admin 的 REST 操作 `POST /channels/{id}/check`） |
+
+**有意不提供工具的界面能力**（原则 5 的例外）：
+
+- 只接受人的会话的操作（§4.1）：人审变体、创建 stdio / `browser` 通道、创建令牌、开启代提交、勾选自动提交、核实结果未知的目标、手动通道回填"已发出"
+- 管理与设置：用户、令牌、通道、Webhook、审计日志、词表
+- CSV 导入（上传文件、确认列映射、预览，是交互式流程；agent 回填数据用 `record_account_snapshot` / `record_post_metrics`）实现时用一个测试对照 REST 路由表和工具表，新增的界面能力要么有工具，要么进这份例外清单。
 
 ### 3.3 Resources
 
@@ -95,29 +106,47 @@ flowchart LR
 | `code` | 含义 | agent 该怎么办 |
 | --- | --- | --- |
 | `VALIDATION_FAILED` | 变体校验不通过，`details` 带问题列表 | 改稿后重试 |
-| `CONFIRM_REQUIRED` | 没有 `publish` scope 或未显式确认 | 告诉用户去界面确认 |
-| `HIGH_RISK_REQUIRES_UI` | 高风险平台只能在界面提交 | 停下，告知用户 |
+| `CONFIRM_REQUIRED` | 没有 `publish` scope、token 未开启 `allow_agent_submit`，或未带 `confirmed = true` | 告诉用户去界面确认 |
+| `HIGH_RISK_REQUIRES_UI` | 高风险平台只能由人在界面提交（REST 与 MCP 同样适用） | 停下，告知用户 |
+| `HUMAN_ONLY` | 该操作只接受人的会话：审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit`、勾选自动提交、核实结果未知的目标、手动通道回填已发出（§4.1） | 停下，告知用户去界面操作 |
+| `STALE_PAYLOAD` | 目标预填之后内容已变，确认作废 | 等变体重新人审、重新预填，再等人确认 |
+| `VERSION_CONFLICT` | 写变体时带的版本已过期（人或别的调用方刚改过） | 重新 `get_content`，在新版本上改 |
 | `AGENT_EDITS_UNREVIEWED` | 变体有未经人审的 agent 修改 | 等用户在界面审 |
 | `CHANNEL_DOWN` | 通道不可用 | 建议手动通道或修复通道 |
 | `RATE_LIMITED` | 超出频控 | 退避 |
 
 ## 4. 人在环上的发布
 
-这是整个 agent 设计的核心约束，规则按**平台风险等级 × token scope** 决定 `confirm_publish` 的结果：
+这是整个 agent 设计的核心约束。**默认情况下 agent 只能把目标推到 `ready`，提交只能由人的会话完成。** 唯一的例外是用户事先、逐 token 显式开启 `allow_agent_submit`（默认关，只能由人的会话开启），此时再按**平台风险等级**决定 `confirm_publish` 的结果：
 
-| 平台风险等级 | token scope | `prepare_publish` | `confirm_publish` |
+| 平台风险等级 | token | `prepare_publish` | `confirm_publish` |
 | --- | --- | --- | --- |
-| 任意 | 无 `publish` | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
-| `low`（X、知乎） | `publish` 且请求 `confirmed = true` | 停在 `ready` | **允许**提交，审计记 `confirmed_via = mcp` |
-| `medium`（B站） | `publish` 且 `confirmed = true` | 停在 `ready` | 允许，审计额外标记 `agent_direct`，总览可见 |
+| 任意 | 无 `publish` scope，或 `allow_agent_submit = false`（默认） | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
+| `low`（X、知乎） | `publish` + `allow_agent_submit` + 请求带 `confirmed = true` | 停在 `ready` | 允许提交，审计记 `confirmed_via = mcp`（经 REST 则 `api`） |
+| `medium`（B站） | 同上 | 停在 `ready` | 允许，审计额外标记 `agent_direct`，总览可见 |
 | `high`（小红书） | 任意 | 停在 `ready` | **一律拒绝**：`HIGH_RISK_REQUIRES_UI`，只能人在界面点 |
 
-两条配套规则：
+### 4.1 闸门按"操作者"判定，不按入口
 
-1. **agent 改过的变体要人审。** `write_variant` 写入后变体 `status = draft` 且 `validation.agent_modified = true`；用户在界面审阅并点"通过"后才变 `approved`。`prepare_publish` 遇到未审的 agent 修改直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
+规则实现在 `services/publishing.py` 等业务层，入口层（`routes/`、`mcp/`、`worker.py`）只负责把请求者翻译成一个 `Actor`：**人的会话**（Cookie 会话，或桌面模式下带启动凭据的 webview）或 **token**（Bearer）。同一规则对 REST 与 MCP 一视同仁——否则带 `publish` scope 的 token 直接调 `POST /publish-targets/{id}/confirm` 就能绕过 MCP 层的限制。
+
+| 操作 | 人的会话 | token |
+| --- | --- | --- |
+| 提交 `ready` 的目标 | 允许（任意风险等级） | 仅上表允许的组合 |
+| 审批 / 撤回变体（`approve` / `unapprove`） | 允许 | **拒绝** `HUMAN_ONLY`——否则 agent 可以给自己的改动盖章，绕过 `AGENT_EDITS_UNREVIEWED` |
+| 创建 / 修改 stdio 类 MCP 通道、`browser` 通道 | 允许（需勾选风险确认） | **拒绝** `HUMAN_ONLY`——stdio 通道等于任意命令执行 |
+| 创建 token、开启 `allow_agent_submit` | 允许 | **拒绝** `HUMAN_ONLY`——token 不能给自己或别的 token 提权 |
+| 在发布任务上勾选"到点自动提交"（[05 §6](05-内容与同步发布.md#6-排期与日历)） | 允许（仅 `low` 平台） | **拒绝** `HUMAN_ONLY` |
+| 核实结果未知的目标（`resolve`：标记已发出 / 未发出） | 允许 | **拒绝** `HUMAN_ONLY`——要人去平台上看过才算数，标错了会导致重复发布 |
+| 手动通道回填"已发出"（`manual-done`） | 允许 | **拒绝** `HUMAN_ONLY`——只有亲手发布的人能声明它已经发出 |
+
+### 4.2 配套规则
+
+1. **agent 改过的变体要人审。** `write_variant` 写入后变体回到 `draft`，并在 `content_variants.agent_modified_at` 记下时间（单独一列，不放在每次校验都会重写的 `validation` 里）；校验通过到 `valid`，用户在界面审阅并点"通过"后才变 `approved`，`agent_modified_at` 随之清空。`prepare_publish` 只接受 `approved` 的变体，遇到 `agent_modified_at` 非空的直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
 2. **谁确认的必须可查。** 每个目标记录 `confirmed_by` 与 `confirmed_via`（`ui` | `api` | `mcp`），写入 `audit_logs` 的 `publish.confirm`。
+3. **确认只对当时看到的内容有效。** 目标预填时记录 `payload_sha256`；提交前重新计算，不一致则拒绝（`STALE_PAYLOAD`），目标回到 `pending` 重新预填（见 [03 §5.4](03-数据模型.md#54-publish_targetsstate)）。
 
-`confirmed = true` 这个显式参数的意义是：让 agent 必须在上下文里明确表达"用户已经同意"，而不是因为调用顺序而顺带发布。
+关于 `confirmed = true`：它只是让 agent 在上下文里明确表达"用户已经同意"，避免因调用顺序顺带发布，**不是认证手段**——agent 可以自己填它。真正的闸门是人事先开启的 `allow_agent_submit` 与平台风险等级。威胁模型与桌面模式的凭据见 [11 §3](11-安全合规与风控.md#3-权限令牌与审计)。
 
 ## 5. 作为 MCP client
 
@@ -163,13 +192,13 @@ flowchart LR
 
 | 步骤 | agent 做什么 | 工具 | 人做什么 |
 | --- | --- | --- | --- |
-| 1 选题 | 读选题池、Top / Bottom、对标库，生成候选 | `list_ideas` `get_top_contents` `list_bookmarks` `suggest_topics` | 在看板里筛、排期 |
+| 1 选题 | 读选题上下文，生成候选并写入选题池 | `get_topic_context` `list_ideas` `add_idea` | 在看板里筛、排期 |
 | 2 母稿 | 由选题创建内容，写母稿 | `create_content` | 改母稿 |
 | 3 变体 | 读能力表与账号档案，为每个平台写一版并校验 | `get_platform_capabilities` `get_account` `write_variant` `validate_variant` | 审阅，点"通过" |
 | 4 发布准备 | 创建任务，预填到 `ready` | `prepare_publish` | 在发布中心看预填结果 |
-| 5 发布 | 低风险平台可代提交；高风险平台告知用户 | `confirm_publish` | 界面确认 |
+| 5 发布 | 默认停在 `ready` 告知用户；仅当 token 已开启 `allow_agent_submit` 且平台为 `low` / `medium` 时可代提交，`high` 平台永远告知用户 | `confirm_publish` | 界面确认 |
 | 6 回流 | 定期读指标，更新周报 | `get_content_performance` `get_history_analytics` | 看周报 |
-| 7 复盘 | 归纳话题 / 形式规律，写回选题池 | `suggest_topics` `add_idea` | 决定下一轮 |
+| 7 复盘 | 归纳话题 / 形式规律，写回选题池 | `get_history_analytics` `get_topic_context` `add_idea` | 决定下一轮 |
 
 一段典型的用户指令：
 
@@ -187,7 +216,7 @@ agent 的动作：`list_ideas` → `create_content` → `get_platform_capabiliti
 - **永远不要**试图绕过确认；收到 `HIGH_RISK_REQUIRES_UI` 或 `CONFIRM_REQUIRED` 就停下来告诉用户
 - 回填数据时标明来源是手动
 
-安装方式与麦田相同：把仓库里的安装指引交给 agent，由它自己放进自己的 skill 目录。
+安装方式：把仓库里的安装指引交给 agent，由它自己放进自己的 skill 目录。
 
 ## 8. 频控与滥用防护
 
@@ -199,7 +228,7 @@ agent 的动作：`list_ideas` → `create_content` → `get_platform_capabiliti
 | 外部 MCP 调用 | 每通道并发 ≤ 2，单次超时默认 120 秒 |
 | 留存 | `agent_runs` 保留 90 天；`audit_logs` 永久 |
 
-## 9. 待定事项
+## 9. 已定事项
 
-- 是否采用 MCP 的 elicitation 让 server 主动向用户要确认：等主流客户端支持后再做，当前靠界面
-- 远程 agent 的 OAuth 授权：v1 用静态令牌
+- **elicitation**（让 server 主动向用户要确认）：v1 不做，确认一律在界面完成；阶段 P4 结束时看主流客户端的支持情况再评估
+- **远程 agent 的 OAuth 授权**：v1 只用静态令牌；搁置到阶段 P5

@@ -10,11 +10,14 @@
 | 分页 | `limit`（默认 20，最大 100）+ `offset`；响应带 `total` |
 | 排序 / 过滤 | `sort=field` 或 `sort=-field`；过滤用 query 参数，字段名与列名一致 |
 | 时间 | 入参接受 ISO 8601（可带时区），出参一律 UTC |
-| 幂等 | 创建类 POST 支持 `Idempotency-Key` 头；**创建发布任务必须带** |
-| 鉴权 | Web：会话 Cookie（`HttpOnly`、`SameSite = Lax`）+ CSRF 校验（同源 + 双提交 Cookie）；Agent：`Authorization: Bearer banyan_…` + scope |
+| 幂等 | v1 只有创建发布任务支持 `Idempotency-Key` 头，而且**必须带**。键存在 `publish_jobs.idempotency_key`：同一用户同一个键再次请求，返回已有的任务（`200`）；请求体不同返回 `409 IDEMPOTENCY_CONFLICT` |
+| 并发写 | 变体写入带版本：`PUT /contents/{id}/variants/{platform}` 要求 `If-Match: <version>`，版本过期返回 `409 VERSION_CONFLICT` |
+| 鉴权 | Web：会话 Cookie（`HttpOnly`、`SameSite = Lax`）+ CSRF 校验（同源 + 双提交 Cookie）；Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)）。所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里 |
 | 界面 | 生产环境由后端同源托管在 `/`：除 `/api`、`/mcp` 外的路径一律回退到 `index.html`，交给前端路由 |
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
+
+**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的 webview）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit`、勾选 `auto_submit`、`resolve` 结果未知的目标、手动通道的 `manual-done`）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
 
 ## 2. 端点总表
 
@@ -22,41 +25,50 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | --- | --- | --- | --- |
 | 健康 | `GET /health` | 存活、版本、数据库方言；公开无鉴权，供容器健康检查与桌面端等待启动 | — |
 | 认证 | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/password` | 会话 | — |
-| 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员 | admin |
-| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `DELETE /api-tokens/{id}` | 明文只在创建时返回一次 | admin |
+| 认证 | `POST /auth/signup` | 注册；`BANYAN_SIGNUP_MODE = approval` 时建出 `pending` 用户等管理员批准，`closed` 时 `403` | — |
+| 初始化 | `GET /auth/setup` · `POST /auth/setup` | 用户表为空时返回需要初始化；`POST` 凭启动日志里的一次性初始化码创建首个管理员，之后永久失效 | — |
+| 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员；批准注册、停用都是改 `status` | admin |
+| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `PATCH /api-tokens/{id}` · `DELETE /api-tokens/{id}` | 每个用户管理自己的令牌，admin 可查看、吊销所有人的。明文只在创建时返回一次；创建与 `PATCH`（含 `allow_agent_submit`）**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | 人的会话 |
+| 本人数据 | `GET /me/export` | 导出自己的全部数据（JSON，[11 §4](11-安全合规与风控.md#4-数据保护)） | read |
 | 平台 | `GET /platforms` | 能力注册表 | read |
-| 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD | read / write |
+| 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD；`PATCH` 里的 `is_default` 设为该平台的默认账号（同平台其他账号自动取消） | read / write |
 | 账号 | `POST /accounts/{id}/check` | 立即健康检查 | write |
 | 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
 | 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
-| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 stdio 类 MCP 通道时返回待确认的命令 | admin |
+| 账号 | `PATCH /accounts/{id}/channels/{channel_id}` · `DELETE /accounts/{id}/channels/{channel_id}` | 设默认发布 / 采集通道（`is_default_publish` / `is_default_collect`）；解除挂接 | write |
+| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 / 修改 stdio 类 MCP 通道与 `browser` 通道**只接受人的会话**（返回待确认的命令，需勾选风险确认），token 调用 `403 HUMAN_ONLY` | admin |
 | 通道 | `POST /channels/{id}/check` | 健康检查并刷新 `capabilities` | admin |
-| 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步） | admin |
-| 通道 | `POST /channels/{id}/link` | 把远端账号挂接为本地账号（body：`remote_account_ids[]`） | admin |
+| 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步）；member 只能对共享通道调用 | admin，共享通道 write |
+| 通道 | `POST /channels/{id}/link` | 把远端账号挂接为调用者自己的本地账号（body：`remote_account_ids[]`）；member 只能挂到 `is_shared` 的通道 | admin，共享通道 write |
 | 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD | read / write |
-| 内容 | `PUT /contents/{id}/variants/{platform}` | 写入 / 覆盖变体，自动校验 | write |
+| 内容 | `PUT /contents/{id}/variants/{platform}` | 写入 / 覆盖变体，自动校验；必须带 `If-Match: <version>` | write |
 | 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验 | read |
-| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审 | write |
+| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | write |
 | 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填） | write |
 | 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` | 列表 / 详情（含 targets） | read |
-| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`） | publish |
-| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标 | publish / write |
-| 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填 `post_url` | write |
+| 发布 | `PATCH /publish-jobs/{id}` · `PATCH /publish-targets/{id}` | 改期（`scheduled_at`，日历拖拽用）；只对还没开始预填的目标生效 | write |
+| 发布 | `POST /publish-jobs/{id}/cancel` | 取消任务中所有还能取消的目标 | write |
+| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`）。只限 `low` / `medium` 平台的目标，含 `high` 目标时整个请求 `422`（高风险平台必须逐个确认）。人的会话可用；token 仅在 [08 §4](08-MCP与Agent.md#4-人在环上的发布) 允许的组合下可用 | publish |
+| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上。预填之后内容已变则 `409 STALE_PAYLOAD` | publish / write |
+| 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻；**只接受人的会话** | write |
+| 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
 | 分析 | `GET /analytics/overview` | 总览卡片 | read |
 | 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比 | read |
 | 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围 | read |
-| 分析 | `GET /analytics/top` | `metric`、`window`、`limit` | read |
+| 分析 | `GET /analytics/top` | `metric`、`window_kind`、`limit` | read |
 | 分析 | `GET /analytics/export.csv` | 导出 | read |
 | 周报 | `GET /reports` · `GET /reports/{id}` · `POST /reports/generate` | read / write |
 | 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` | 帖子快照查询 / 回填 | read / write |
 | 导入 | `POST /metric-imports`（multipart）→ `GET /metric-imports/{id}`（预览）→ `POST /metric-imports/{id}/commit` | CSV 导入三步 | write |
+| 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
 | 素材 | `GET /materials` · `POST /materials`（multipart 或 JSON 文本类）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
 | 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | | read / write |
+| 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`） | read / write |
 | Webhook | `GET /webhooks` · `POST /webhooks` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` | | admin |
 | 审计 | `GET /audit-logs` | 按 actor、action、target 过滤 | admin |
-| MCP | `POST /mcp` | Streamable HTTP 入口 | token |
+| MCP | `POST /mcp` · `GET /mcp` · `DELETE /mcp` | Streamable HTTP 入口（不在 `/api/v1` 前缀下）；校验 `Origin` | token |
 
 ## 3. 关键示例
 
@@ -75,7 +87,7 @@ Content-Type: application/json
     { "platform": "xiaohongshu" },
     { "platform": "x" },
     { "platform": "bilibili", "account_id": "0198a1c3-…" },
-    { "platform": "zhihu" }
+    { "platform": "zhihu", "channel_id": "0198a1c5-…", "auto_submit": false }
   ],
   "scheduled_at": null
 }
@@ -84,15 +96,17 @@ Content-Type: application/json
 ```json
 {
   "id": "0198a1d0-…",
-  "status": "pending",
+  "status": "active",
   "targets": [
-    { "id": "0198a1d1-…", "platform": "xiaohongshu", "account": {"display_name": "…"}, "channel": "manual", "state": "validating" },
-    { "id": "0198a1d2-…", "platform": "x", "account": {"display_name": "…"}, "channel": "multipost", "state": "filling" }
+    { "id": "0198a1d1-…", "platform": "xiaohongshu", "account": {"display_name": "…"}, "channel": "manual", "state": "pending" },
+    { "id": "0198a1d2-…", "platform": "x", "account": {"display_name": "…"}, "channel": "multipost", "state": "pending" }
   ]
 }
 ```
 
-未指定 `account_id` 时取该平台的默认账号；变体未 `approved` 或校验不通过时整个请求 `422 VALIDATION_FAILED`，并指出是哪个平台。
+任务状态由目标汇总（[03 §5.3](03-数据模型.md#53-publish_jobsstatus)）：有未到的 `scheduled_at` 时是 `scheduled`，否则创建后即为 `active`。目标刚创建时都是 `pending`，由 worker 推进。
+
+未指定 `account_id` 时取该平台的默认账号（`accounts.is_default`），没有默认账号则 `422`；未指定 `channel_id` 时按 [05 §5.6](05-内容与同步发布.md#56-通道选择策略) 选择。变体不是 `approved` 时整个请求 `422 VALIDATION_FAILED`，并指出是哪个平台。`auto_submit` 只对 `low` 平台、只在人的会话里可以为 `true`，否则 `403 HUMAN_ONLY` 或 `422`。
 
 ### 确认提交
 
@@ -132,13 +146,14 @@ v1 不引入 WebSocket：发布中心每 3 秒轮询 `GET /publish-jobs/{id}`，
 | --- | --- |
 | `publish.ready` | 任一目标进入 `ready` 或 `awaiting_manual` |
 | `publish.success` · `publish.failed` | 目标进入终态 |
+| `publish.unknown` | 目标进入 `unknown`（提交结果未知，需要人核实） |
 | `account.expired` | 健康检查失败 |
 | `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏） |
 | `report.generated` | 周报生成 |
 
-签名：`X-Banyan-Signature: sha256=<HMAC-SHA256(secret, body)>`，另带 `X-Banyan-Event` 与 `X-Banyan-Delivery`。失败重试 5 次（指数退避），每次投递写一行 `webhook_deliveries`。飞书 / 邮件的适配放在接收端，Banyan 只发通用 JSON。
+签名：`X-Banyan-Timestamp: <unix 秒>` 与 `X-Banyan-Signature: sha256=<HMAC-SHA256(secret, timestamp + "." + body)>`，另带 `X-Banyan-Event` 与 `X-Banyan-Delivery`。签名里带时间戳是为了防重放：接收端应拒绝与当前时间相差超过 5 分钟的请求，并按 `X-Banyan-Delivery` 去重。失败重试 5 次（指数退避），每次投递写一行 `webhook_deliveries`。Webhook 地址不能指向内网或回环地址（[11 §8](11-安全合规与风控.md#8-安全开发生命周期)）。飞书 / 邮件的适配放在接收端，Banyan 只发通用 JSON。
 
-## 7. 待定事项
+## 7. 已定事项
 
-- 批量操作端点（批量确认已覆盖；批量更新标签等按需再加）
-- 是否为分析接口提供缓存头（数据按天变，可 `Cache-Control: max-age=300`）
+- **批量操作端点**：v1 只有批量确认；其他批量操作搁置，按需再加
+- **分析接口缓存头**：v1 不加，搁置到阶段 P3 视性能再定
