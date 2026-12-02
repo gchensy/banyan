@@ -42,18 +42,16 @@ without ever giving the agent a free hand to publish.
 2. **Fill first, confirm, then submit.** Nothing is published without a human "go". Agent-submit is an explicit per-token opt-in (off by default) and never available for high-risk platforms.
 3. **One source of truth.** A fact about a platform or an account lives in exactly one place.
 4. **Everything is audited.** Especially what agents did.
-5. **Agents are first-class users.** Every capability in the UI has an MCP tool behind it.
+5. **Agents are first-class users.** Every capability in the UI has an MCP tool behind it, except the few a human must do in person (approving a draft, confirming a high-risk post, creating tokens).
 
 ## Run it
 
 One code base, three shapes. All of them serve the UI, the REST API and MCP on a single port:
 
 ```bash
-# Docker: one process, one volume, SQLite by default
-docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data \
-  -e BANYAN_SECRET_KEY="$(openssl rand -hex 32)" \
-  -e BANYAN_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
-  ghcr.io/gchensy/banyan:latest
+# Docker: one process, one volume, SQLite by default.
+# Keys are generated on first start and kept in the volume; see docs/13 §3.2 to supply your own.
+docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan:latest
 ```
 
 | Shape | Database | Best for |

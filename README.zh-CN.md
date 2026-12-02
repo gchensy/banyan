@@ -37,18 +37,16 @@
 2. **先填、再确认、后提交。** 没有人点"发"，什么都不会发出去。agent 代提交需要用户逐 token 显式开启（默认关），高风险平台永远不行。
 3. **事实单一来源。** 一个关于平台或账号的事实只存在一个地方。
 4. **一切可审计。** 尤其是 agent 做过的事。
-5. **Agent 是一等用户。** 界面里每个能力背后都有一个 MCP 工具。
+5. **Agent 是一等用户。** 界面里每个能力背后都有一个 MCP 工具，只有少数必须由人亲自做的操作除外（人审、高风险平台的确认、创建令牌）。
 
 ## 怎么跑
 
 一份代码，三种形态。界面、REST API、MCP 都在同一个端口上：
 
 ```bash
-# Docker：一个进程、一个卷，默认 SQLite
-docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data \
-  -e BANYAN_SECRET_KEY="$(openssl rand -hex 32)" \
-  -e BANYAN_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
-  ghcr.io/gchensy/banyan:latest
+# Docker：一个进程、一个卷，默认 SQLite。
+# 密钥在首次启动时生成并保存在卷里；想自己提供见 docs/13 §3.2
+docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan:latest
 ```
 
 | 形态 | 数据库 | 适合 |

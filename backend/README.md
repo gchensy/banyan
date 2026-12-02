@@ -10,8 +10,9 @@ FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic. Runs on **SQLite by default** or
 > P1 in [`docs/12-路线图.md`](../docs/12-路线图.md).
 
 Planned entry points (CLI `banyan`): `serve` (UI + API + MCP on one port, worker in-process),
-`worker`, `mcp` (stdio MCP server), `db upgrade|check|backup|restore`, `create-admin`,
-`seed-demo`, `check`, `import-markdown`.
+`worker`, `mcp` (stdio MCP server; token from `BANYAN_TOKEN`), `db upgrade|check|backup|restore|export|import`,
+`create-admin`, `seed-demo`, `rotate-key`, `import-markdown`.
 
-In production the backend also serves the exported frontend from `BANYAN_WEB_DIR`, so one
-process handles the UI, `/api/v1` and `/mcp`.
+In production the backend also serves the exported frontend — from the copy packaged in
+`banyan/static/`, or from `BANYAN_WEB_DIR` when set — so one process handles the UI, `/api/v1`
+and `/mcp`.
