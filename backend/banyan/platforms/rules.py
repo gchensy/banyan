@@ -77,6 +77,7 @@ def count(text: str, counter: str) -> int:
 # --- tags ----------------------------------------------------------------------------------------
 
 _TAG_EDGES = re.compile(r"^[#＃\s]+|[#＃\s]+$")
+_TAG_BREAKERS = re.compile(r"[#＃\s]")
 
 
 def normalise_tag(raw: str) -> str:
@@ -84,19 +85,34 @@ def normalise_tag(raw: str) -> str:
     return _TAG_EDGES.sub("", raw)
 
 
-def render_tags(tags: Iterable[str], syntax: TagSyntax) -> str:
-    """The tags as they go into the post body; ``list`` platforms take tags in a separate field."""
-    words = [w for w in (normalise_tag(t) for t in tags) if w]
-    if syntax == "hash":
-        return " ".join(f"#{w}" for w in words)
-    if syntax == "hash_wrapped":
-        return " ".join(f"#{w}#" for w in words)
-    return ""
+def clean_tags(tags: Iterable[str]) -> list[str]:
+    """Normalised, non-empty, de-duplicated (ignoring case), first occurrence wins."""
+    seen: set[str] = set()
+    words: list[str] = []
+    for tag in tags:
+        word = normalise_tag(tag)
+        if word and word.casefold() not in seen:
+            seen.add(word.casefold())
+            words.append(word)
+    return words
+
+
+def render_tag(word: str, syntax: TagSyntax) -> str:
+    return f"#{word}#" if syntax == "hash_wrapped" else f"#{word}"
+
+
+def render_tags(tags: Iterable[str], syntax: TagSyntax, *, skip_in: str = "") -> str:
+    """The tags as they go into the post body; ``list`` platforms take tags in a separate field.
+    Tags already written in ``skip_in`` (the body) are not added a second time."""
+    if syntax == "list":
+        return ""
+    rendered = (render_tag(word, syntax) for word in clean_tags(tags))
+    return " ".join(r for r in rendered if r not in skip_in)
 
 
 def compose_body(body: str, tags: Sequence[str], syntax: TagSyntax) -> str:
     """The body exactly as it will be posted: in-body tag syntaxes append the rendered tags."""
-    rendered = render_tags(tags, syntax)
+    rendered = render_tags(tags, syntax, skip_in=body)
     if not rendered:
         return body
     return f"{body.rstrip()}\n\n{rendered}" if body.strip() else rendered
@@ -293,7 +309,21 @@ def validate(
 
     issues.extend(_check_media(rules, draft.media))
 
-    tag_count = len([t for t in draft.tags if normalise_tag(t)])
+    tags = clean_tags(draft.tags)
+    if rules.tag_syntax != "list":
+        # In the body a space or a '#' ends the hashtag: "#open source" tags only "open".
+        for i, word in enumerate(tags):
+            if _TAG_BREAKERS.search(word):
+                issues.append(
+                    Issue(
+                        "block",
+                        "tag_invalid",
+                        f"'{word}' cannot be a hashtag here: no spaces or '#' inside a tag",
+                        f"tags[{i}]",
+                        {"tag": word},
+                    )
+                )
+    tag_count = len(tags)
     if rules.tag_max is not None and tag_count > rules.tag_max:
         issues.append(
             Issue(
@@ -305,10 +335,21 @@ def validate(
             )
         )
 
-    searchable = "\n".join([title, body, *draft.thread])
-    for rule, terms in (("sensitive_word", sensitive_terms), ("commercial_word", commercial_terms)):
-        for term, offset in find_terms(searchable, terms):
-            issues.append(Issue("info", rule, f"Contains '{term}'", "text", {"term": term, "offset": offset}))
+    # Searched field by field, so `path` + `offset` point at the exact spot for the editor.
+    fields = [
+        ("title", draft.title),
+        ("body", body),
+        *((f"thread[{i}]", t) for i, t in enumerate(draft.thread)),
+    ]
+    for rule, terms in (
+        ("sensitive_word", list(sensitive_terms)),
+        ("commercial_word", list(commercial_terms)),
+    ):
+        for path, text in fields:
+            for term, offset in find_terms(text, terms):
+                issues.append(
+                    Issue("info", rule, f"Contains '{term}'", path, {"term": term, "offset": offset})
+                )
 
     ok = not any(issue.level == "block" for issue in issues)
     return Validation(ok, issues, {"title": title_len, "body": body_len})

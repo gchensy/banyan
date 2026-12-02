@@ -88,7 +88,9 @@ name ends in `_test` to also run every database test on PostgreSQL — CI does).
 Same as the sibling project kivi-ui, so the two feel like one codebase:
 
 - Python 3.11+, `ruff` with line length 110, rules `E, F, I, B, UP` (ignore `B008` for FastAPI
-  parameter defaults), `mypy` strict on `banyan/`.
+  parameter defaults), `mypy` strict on `banyan/`. Exception: vendored third-party code under
+  `banyan/platforms/vendor/` is kept as published, excluded from ruff and mypy, and listed in
+  `THIRD_PARTY_NOTICES.md`.
 - Pydantic v2 models define every request and response; routes stay thin, logic lives in
   `services/`; SQLAlchemy 2 ORM with typed `Mapped[]` columns; Alembic migrations with
   `render_as_batch`, branching on dialect only inside the migration.

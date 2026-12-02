@@ -254,3 +254,43 @@ def test_platforms_endpoint_needs_read_and_lists_rules(db: Database, tmp_path: P
     )
     assert by_code["x"]["content_types"]["dynamic"]["body_counter"] == "x_weighted"
     assert by_code["bilibili"]["content_types"]["article"]["title_max"] is None
+
+
+# --- review fixes --------------------------------------------------------------------------------
+
+
+def test_word_list_hits_point_into_the_right_field() -> None:
+    draft = VariantDraft("dynamic", title="广告测试", body="正文里的合作", media=[IMAGE], thread=())
+    result = validate("xiaohongshu", draft, commercial_terms=["广告", "合作"])
+    hits = [(i.path, i.params["term"], i.params["offset"]) for i in result.issues]
+    assert hits == [("title", "广告", 0), ("body", "合作", 4)]
+    x = validate(
+        "x", VariantDraft("dynamic", body="hi", thread=["no", "广告 here"]), sensitive_terms=["广告"]
+    )
+    assert [(i.path, i.params["offset"]) for i in x.issues] == [("thread[1]", 0)]
+
+
+@pytest.mark.parametrize("bad", ["open source", "a#b", "全角　空格"])
+def test_hashtags_with_spaces_or_hashes_block_on_in_body_platforms(bad: str) -> None:
+    result = validate("x", VariantDraft("dynamic", body="hi", tags=[bad]))
+    assert rules_hit(result)["tag_invalid"] == "block"
+    listed = validate("bilibili", VariantDraft("video", title="t", body="x", tags=[bad]))
+    assert "tag_invalid" not in rules_hit(listed)  # a tag field takes any text
+
+
+def test_duplicate_tags_render_and_count_once() -> None:
+    assert render_tags(["AI", "#ai#", "开源", "#开源"], "hash") == "#AI #开源"
+    result = validate("x", VariantDraft("dynamic", body="hi", tags=["a", "A", "b"]))
+    assert result.ok and result.issues == []
+    assert result.word_count["body"] == len("hi\n\n#a #b")
+
+
+def test_tags_already_in_the_body_are_not_appended_again() -> None:
+    assert (
+        compose_body("写在正文里 #开源#", ["开源", "效率"], "hash_wrapped") == "写在正文里 #开源#\n\n#效率#"
+    )
+    assert compose_body("all in #a #b", ["a", "b"], "hash") == "all in #a #b"
+
+
+def test_platform_capabilities_are_hashable() -> None:
+    assert len({p: p.code for p in PLATFORMS.values()}) == 4

@@ -58,7 +58,9 @@ class ContentRules:
     tag_max: int | None = None
 
 
-@dataclass(frozen=True)
+# eq=False: identity equality and hash. The registry holds one instance per platform, and the
+# MappingProxyType field would make a field-wise hash raise TypeError.
+@dataclass(frozen=True, eq=False)
 class PlatformCapability:
     code: str
     name_zh: str
