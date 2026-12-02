@@ -13,8 +13,9 @@ docs are the source of truth for names, states and boundaries.
 ## Status
 
 Roadmap P1 in progress (see `docs/12-路线图.md` §2). The backend skeleton exists: db layer,
-job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL. `web/` and
-`desktop/` are still placeholders. Commands marked *(planned)* arrive with their features.
+job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL. The `web/` skeleton
+exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`).
+`desktop/` is still a placeholder. Commands marked *(planned)* arrive with their features.
 
 ## Commands
 
@@ -34,6 +35,7 @@ scripts/dev-db.sh start
 # Frontend — hot reload, proxies /api/* and /mcp to 8010
 cd web && pnpm install && pnpm dev       # http://127.0.0.1:3010
 pnpm build                               # static export to web/out
+pnpm gen:api                             # lib/api-types.ts from the running backend's OpenAPI
 
 # Docker
 docker build -t banyan .                 # single-process image; serves the exported UI
@@ -44,7 +46,7 @@ scripts/build-desktop.sh                 # PyInstaller sidecar + tauri build
 
 Checks (in `backend/`): `uv run ruff check banyan tests && uv run ruff format --check banyan tests`,
 `uv run mypy`, `uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to a database whose
-name ends in `_test` to also run every database test on PostgreSQL — CI does). Frontend, later:
+name ends in `_test` to also run every database test on PostgreSQL — CI does). Frontend (in `web/`):
 `pnpm typecheck && pnpm build`.
 
 ## Rules
@@ -69,7 +71,8 @@ name ends in `_test` to also run every database test on PostgreSQL — CI does).
   database transaction across a network call (`docs/02-系统架构.md` §3).
 - **The frontend is statically exported.** No Next middleware, no route handlers, no SSR, no
   `next/image` optimisation. Auth redirects are client-side; the API is the final gate. The
-  backend serves the export, so production is one process on one port (`docs/10-前端设计.md`).
+  backend serves the export, so production is one process on one port. In-app links go through
+  `history.pushState` (`AppLink`), never `<Link>` or `router.push()` (`docs/10-前端设计.md` §10).
 - **Names are shared across layers.** Platform codes, content types, states and tool names
   listed in `docs/02-系统架构.md` and `docs/03-数据模型.md` are used verbatim in Python,
   TypeScript and SQL. Rename in the docs first.

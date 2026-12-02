@@ -3,15 +3,43 @@
 Next.js 16 (App Router) · React 19 · Tailwind CSS 4 · BoardUI. **Client-rendered and statically
 exported** (`output: 'export'`).
 
-> Status: design phase. Routes, component mapping and page designs are in
-> [`docs/10-前端设计.md`](../docs/10-前端设计.md); the constraints of static export are in its
-> §10.
+Routes, component mapping and page designs are in [`docs/10-前端设计.md`](../docs/10-前端设计.md);
+the constraints of static export, and how deep links work, are in its §10.
 
-Layout follows the sibling project kivi-ui: BoardUI source (MIT) under
-`components/{base,application,foundations}` with its license file, project components under
-`components/banyan/`, generated API types in `lib/api-types.ts`.
+```bash
+pnpm install
+pnpm dev          # http://127.0.0.1:3010; proxies /api/* and /mcp to the backend on 8010
+pnpm typecheck
+pnpm build        # static export to out/
+pnpm gen:api      # regenerate lib/api-types.ts from a running backend's /api/openapi.json
+```
 
-The difference from kivi-ui is deliberate: no Node process in production. `pnpm build` writes
-`web/out/`, which the backend serves. Dynamic paths go through a catch-all client page
-(`app/[[...slug]]/page.tsx`) instead of server-rendered route segments. In development
-`pnpm dev` still gives hot reload on port 3010 and proxies `/api/*` and `/mcp` to 8010.
+## Layout
+
+| Path | What |
+| --- | --- |
+| `app/[[...slug]]/page.tsx` | The only page: exported once as `out/index.html`, which the backend serves for every UI path |
+| `components/banyan/routes.tsx` | The route table, matched against `usePathname()`; add a screen here |
+| `components/banyan/link.tsx` | `AppLink`, `appLink()`, `navigate()`: in-app navigation through `history.pushState` |
+| `components/banyan/` | Project components (shell, screens) |
+| `components/{base,application,foundations}` | BoardUI source, MIT, see below |
+| `lib/api.ts` · `lib/api-types.ts` | The one fetch client; generated OpenAPI types (do not edit) |
+| `lib/i18n/` | zh-CN / en messages, the provider, and translations for BoardUI's built-in English copy |
+| `styles/` · `utils/` · `hooks/` | BoardUI tokens and helpers; `cx()` for class merging |
+
+Two rules that differ from a server-rendered Next app:
+
+- Navigate inside the app with `AppLink` / `appLink()` / `navigate()`, never `<Link>` or
+  `router.push()`; those fetch a per-path payload the export does not have and fall back to a full
+  page load.
+- Read route parameters from the `params` the route table passes to a screen, never `useParams()`.
+
+Production has no Node process: `pnpm build` writes `out/`, which the backend serves on the same
+port as the API. Next's version-matched documentation is in `node_modules/next/dist/docs/`.
+
+## BoardUI
+
+`components/base`, `components/foundations`, `components/application`, `styles/`, `utils/` and
+`hooks/` are copied from kivi-ui, which took them from [BoardUI](https://github.com/BoardUI/boardui)
+and modified them (CJK font stack, system theme default; marked `kivi-ui:` in the source). BoardUI
+is MIT licensed; its license is kept at [`components/BOARDUI-LICENSE`](components/BOARDUI-LICENSE).
