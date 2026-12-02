@@ -78,12 +78,26 @@ def claim(db: Database, worker_id: str, now: datetime | None = None) -> ClaimedJ
     return ClaimedJob(row.id, row.type, row.payload, row.attempts, row.max_attempts)
 
 
-def complete(db: Database, job_id: uuid.UUID) -> None:
+# Every outcome is recorded only while the job is still ``running`` under the same worker. A job
+# recovered as stale (requeued, re-claimed, or declared dead) no longer belongs to the worker that
+# started it, and that worker must not overwrite what happened since.
+LOST = "lost"
+
+
+def _owned(job_id: uuid.UUID, worker_id: str) -> Any:
+    return (Job.id == job_id) & (Job.state == "running") & (Job.worker_id == worker_id)
+
+
+def complete(db: Database, job_id: uuid.UUID, worker_id: str) -> bool:
+    """Mark the job done. False when this worker no longer owns it."""
     with db.session() as session:
-        session.execute(
-            update(Job).where(Job.id == job_id).values(state="done", finished_at=utcnow(), last_error=None)
+        result = session.execute(
+            update(Job)
+            .where(_owned(job_id, worker_id))
+            .values(state="done", finished_at=utcnow(), last_error=None)
         )
         session.commit()
+        return bool(getattr(result, "rowcount", 0))
 
 
 def backoff(attempts: int, base: timedelta) -> timedelta:
@@ -93,17 +107,19 @@ def backoff(attempts: int, base: timedelta) -> timedelta:
 def fail(
     db: Database,
     job_id: uuid.UUID,
+    worker_id: str,
     error: str,
     *,
     retry: bool = True,
     base_delay: timedelta = timedelta(seconds=30),
 ) -> str:
-    """Record a failed attempt. Returns the new state: ``queued`` (will retry), ``failed`` or ``dead``."""
+    """Record a failed attempt. Returns the new state: ``queued`` (will retry), ``failed``, ``dead``,
+    or ``lost`` when this worker no longer owns the job (nothing is changed then)."""
     now = utcnow()
     with db.session() as session:
-        job = session.get(Job, job_id)
+        job = session.scalars(select(Job).where(_owned(job_id, worker_id))).one_or_none()
         if job is None:
-            raise LookupError(f"job {job_id} not found")
+            return LOST
         job.last_error = error[:2000]
         if not retry:
             job.state, job.finished_at = "failed", now
@@ -117,12 +133,12 @@ def fail(
         return job.state
 
 
-def heartbeat(db: Database, job_id: uuid.UUID) -> None:
+def heartbeat(db: Database, job_id: uuid.UUID, worker_id: str) -> bool:
+    """Refresh the job's heartbeat. False when this worker no longer owns it."""
     with db.session() as session:
-        session.execute(
-            update(Job).where(Job.id == job_id, Job.state == "running").values(heartbeat_at=utcnow())
-        )
+        result = session.execute(update(Job).where(_owned(job_id, worker_id)).values(heartbeat_at=utcnow()))
         session.commit()
+        return bool(getattr(result, "rowcount", 0))
 
 
 def recover_stale(db: Database, older_than: timedelta, now: datetime | None = None) -> list[ClaimedJob]:

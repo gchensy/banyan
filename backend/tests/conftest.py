@@ -13,6 +13,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from banyan import jobs, migrate
+from banyan.db import postgres
 from banyan.db.base import Base, Database
 
 PG_URL = os.environ.get("BANYAN_TEST_DATABASE_URL", "")
@@ -25,8 +26,7 @@ def _reset_postgres(url: str) -> None:
     db = Database(url, poolclass=NullPool)
     try:
         with db.engine.begin() as connection:
-            connection.exec_driver_sql("DROP SCHEMA public CASCADE")
-            connection.exec_driver_sql("CREATE SCHEMA public")
+            postgres.reset_public_schema(connection)
     finally:
         db.dispose()
 

@@ -13,12 +13,14 @@ MIN_VERSION = 16
 STATEMENT_TIMEOUT_MS = 30_000
 
 
-def make_engine(url: str, *, poolclass: Any = None) -> Engine:
-    kwargs: dict[str, Any] = {
-        "pool_pre_ping": True,
+def make_engine(
+    url: str, *, poolclass: Any = None, statement_timeout_ms: int | None = STATEMENT_TIMEOUT_MS
+) -> Engine:
+    """``statement_timeout_ms=None`` for migrations: an index build on a big table may take minutes."""
+    kwargs: dict[str, Any] = {"pool_pre_ping": True}
+    if statement_timeout_ms is not None:
         # Keeps one runaway analytics query from holding a pooled connection forever.
-        "connect_args": {"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"},
-    }
+        kwargs["connect_args"] = {"options": f"-c statement_timeout={statement_timeout_ms}"}
     if poolclass is None:
         kwargs.update(pool_size=5, max_overflow=5)
     else:
@@ -28,6 +30,12 @@ def make_engine(url: str, *, poolclass: Any = None) -> Engine:
 
 def server_version(connection: Connection) -> str:
     return str(connection.exec_driver_sql("SHOW server_version").scalar())
+
+
+def reset_public_schema(connection: Connection) -> None:
+    """Drop every table by recreating ``public``. Only the test suite calls this, on a ``*_test`` database."""
+    connection.exec_driver_sql("DROP SCHEMA public CASCADE")
+    connection.exec_driver_sql("CREATE SCHEMA public")
 
 
 def server_version_ok(connection: Connection) -> bool:

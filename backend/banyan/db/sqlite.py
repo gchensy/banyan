@@ -47,15 +47,22 @@ def make_engine(url: str, *, begin: BeginMode = "IMMEDIATE", poolclass: Any = No
         kwargs["poolclass"] = poolclass
     engine = create_engine(url, **kwargs)
 
+    pragmas = [
+        "journal_mode = WAL",
+        "foreign_keys = ON",
+        f"busy_timeout = {BUSY_TIMEOUT_MS}",
+        "synchronous = NORMAL",
+    ]
+    if begin == "DEFERRED":
+        # The deferred engine is for reads only: a read-then-write transaction on it would fail
+        # with "database is locked" under concurrent writers instead of waiting. Make that a loud
+        # error at the first write rather than a rare one in production.
+        pragmas.append("query_only = ON")
+
     @event.listens_for(engine, "connect")
     def _on_connect(dbapi_connection: sqlite3.Connection, _record: ConnectionPoolEntry) -> None:
         dbapi_connection.isolation_level = None
-        for pragma in (
-            "journal_mode = WAL",
-            "foreign_keys = ON",
-            f"busy_timeout = {BUSY_TIMEOUT_MS}",
-            "synchronous = NORMAL",
-        ):
+        for pragma in pragmas:
             dbapi_connection.execute(f"PRAGMA {pragma}")
 
     @event.listens_for(engine, "begin")
@@ -70,6 +77,13 @@ def make_engine(url: str, *, begin: BeginMode = "IMMEDIATE", poolclass: Any = No
 
 def server_version(connection: Connection) -> str:
     return sqlite3.sqlite_version
+
+
+def pragma(connection: Connection, name: str) -> Any:
+    """Read one pragma's value (diagnostics and tests)."""
+    if not name.isidentifier():
+        raise ValueError(f"not a pragma name: {name!r}")
+    return connection.exec_driver_sql(f"PRAGMA {name}").scalar()
 
 
 def json_supported(connection: Connection) -> bool:

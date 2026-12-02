@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.exc import StatementError
+from sqlalchemy.exc import OperationalError, StatementError
 
 from banyan import migrate
 from banyan.db import sqlite
@@ -95,8 +95,8 @@ def test_sqlite_foreign_keys_and_wal_are_on(sqlite_url: str) -> None:
     db = Database(sqlite_url)
     try:
         with db.engine.connect() as connection:
-            assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
-            assert connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+            assert sqlite.pragma(connection, "foreign_keys") == 1
+            assert sqlite.pragma(connection, "journal_mode") == "wal"
             assert sqlite.json_supported(connection)
     finally:
         db.dispose()
@@ -137,6 +137,18 @@ def test_sqlite_read_then_write_transactions_wait_instead_of_failing(sqlite_url:
     finally:
         db.dispose()
     assert errors == []
+
+
+def test_sqlite_read_sessions_refuse_writes(sqlite_url: str) -> None:
+    migrate.upgrade(sqlite_url)
+    db = Database(sqlite_url)
+    try:
+        with db.read_session() as session:
+            session.add(Job(type="sneaky"))
+            with pytest.raises(OperationalError, match="readonly"):
+                session.commit()
+    finally:
+        db.dispose()
 
 
 def test_sqlite_refuses_memory_databases() -> None:

@@ -9,7 +9,9 @@ import logging
 import os
 import socket
 import time
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any, TypeVar
 
 from . import jobs
 from .db import queue
@@ -17,6 +19,8 @@ from .db.base import Database
 from .db.queue import ClaimedJob
 
 log = logging.getLogger("banyan.worker")
+T = TypeVar("T")
+RECORD_ATTEMPTS = 3
 
 
 class Worker:
@@ -60,22 +64,30 @@ class Worker:
     async def run(self, stop: asyncio.Event) -> None:
         running: set[asyncio.Task[None]] = set()
         next_tick = 0.0
+        errors = 0
         while not stop.is_set():
-            if time.monotonic() >= next_tick:
-                await self.run_ticks()
-                next_tick = time.monotonic() + self.tick_interval
-            claimed_any = False
-            while len(running) < self.concurrency:
-                claimed = await asyncio.to_thread(queue.claim, self.db, self.worker_id)
-                if claimed is None:
-                    break
-                claimed_any = True
-                task = asyncio.create_task(self._execute(claimed))
-                running.add(task)
-                task.add_done_callback(running.discard)
-            if not claimed_any:
+            try:
+                if time.monotonic() >= next_tick:
+                    await self.run_ticks()
+                    next_tick = time.monotonic() + self.tick_interval
+                claimed_any = False
+                while len(running) < self.concurrency:
+                    claimed = await asyncio.to_thread(queue.claim, self.db, self.worker_id)
+                    if claimed is None:
+                        break
+                    claimed_any = True
+                    task = asyncio.create_task(self._execute(claimed))
+                    running.add(task)
+                    task.add_done_callback(running.discard)
+                errors = 0
+                delay = 0.0 if claimed_any else self.poll_interval
+            except Exception:  # noqa: BLE001 - a database hiccup must not stop the worker for good
+                errors += 1
+                delay = min(self.poll_interval * (1 << min(errors, 6)), 60.0)
+                log.exception("worker loop failed; retrying in %.1fs", delay)
+            if delay:
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=self.poll_interval)
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:
                     pass
         if running:
@@ -84,37 +96,58 @@ class Worker:
     async def _execute(self, claimed: ClaimedJob) -> None:
         spec = jobs.REGISTRY.get(claimed.type)
         if spec is None:
-            await asyncio.to_thread(
-                queue.fail, self.db, claimed.id, f"no handler for job type {claimed.type!r}", retry=False
-            )
+            await self._record(queue.fail, claimed, f"no handler for job type {claimed.type!r}", retry=False)
             return
         beat = asyncio.create_task(self._heartbeat(claimed))
         try:
             await spec.handler(self.db, claimed)
         except jobs.JobFailed as error:
-            state = await asyncio.to_thread(queue.fail, self.db, claimed.id, str(error), retry=False)
+            state = await self._record(queue.fail, claimed, str(error), retry=False)
         except Exception as error:  # noqa: BLE001 - every failure is recorded on the job
             log.warning("job %s (%s) failed", claimed.id, claimed.type, exc_info=True)
-            state = await asyncio.to_thread(
+            state = await self._record(
                 queue.fail,
-                self.db,
-                claimed.id,
+                claimed,
                 f"{type(error).__name__}: {error}",
                 retry=True,
                 base_delay=spec.base_delay,
             )
         else:
-            await asyncio.to_thread(queue.complete, self.db, claimed.id)
-            state = "done"
+            state = "done" if await self._record(queue.complete, claimed) else queue.LOST
         finally:
             beat.cancel()
-        if state == "dead":
+        if state == queue.LOST:
+            log.warning(
+                "job %s (%s) was taken over while running; its outcome was not recorded",
+                claimed.id,
+                claimed.type,
+            )
+        elif state == "dead":
             await self._on_dead(claimed)
+
+    async def _record(self, fn: Callable[..., T], claimed: ClaimedJob, *args: Any, **kwargs: Any) -> T:
+        """Record a job's outcome, retrying briefly: losing it would leave the job ``running`` and
+        get it re-run by stale recovery even though the handler already did its work."""
+        for attempt in range(RECORD_ATTEMPTS):
+            try:
+                return await asyncio.to_thread(fn, self.db, claimed.id, self.worker_id, *args, **kwargs)
+            except Exception:  # noqa: BLE001 - retried, then re-raised
+                if attempt == RECORD_ATTEMPTS - 1:
+                    log.exception("could not record the outcome of job %s (%s)", claimed.id, claimed.type)
+                    raise
+                await asyncio.sleep(0.5 * (attempt + 1))
+        raise AssertionError("unreachable")
 
     async def _heartbeat(self, claimed: ClaimedJob) -> None:
         while True:
             await asyncio.sleep(self.heartbeat_interval)
-            await asyncio.to_thread(queue.heartbeat, self.db, claimed.id)
+            try:
+                owned = await asyncio.to_thread(queue.heartbeat, self.db, claimed.id, self.worker_id)
+            except Exception:  # noqa: BLE001 - keep beating; one failed beat must not end the heartbeat
+                log.warning("heartbeat for job %s failed", claimed.id, exc_info=True)
+                continue
+            if not owned:
+                return
 
     async def _on_dead(self, job: ClaimedJob) -> None:
         spec = jobs.REGISTRY.get(job.type)

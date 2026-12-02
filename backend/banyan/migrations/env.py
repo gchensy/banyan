@@ -44,7 +44,7 @@ def run_online() -> None:
     if connection is not None:
         run_on(connection)
         return
-    db = Database(get_settings().resolved_database_url, poolclass=NullPool)
+    db = Database(get_settings().resolved_database_url, poolclass=NullPool, for_migrations=True)
     try:
         with db.engine.connect() as fresh:
             run_on(fresh)

@@ -45,13 +45,15 @@ def dialect_module(name: str) -> ModuleType:
 class Database:
     """One database: a read-write engine and, on SQLite, a separate read-only one."""
 
-    def __init__(self, url: str, *, poolclass: Any = None) -> None:
+    def __init__(self, url: str, *, poolclass: Any = None, for_migrations: bool = False) -> None:
+        """``for_migrations`` lifts PostgreSQL's per-statement timeout (long DDL is expected)."""
         self.url = url
         if url.startswith("sqlite"):
             self.engine = sqlite.make_engine(url, begin="IMMEDIATE", poolclass=poolclass)
             self.read_engine = sqlite.make_engine(url, begin="DEFERRED", poolclass=poolclass)
         elif url.startswith("postgresql"):
-            self.engine = postgres.make_engine(url, poolclass=poolclass)
+            timeout = None if for_migrations else postgres.STATEMENT_TIMEOUT_MS
+            self.engine = postgres.make_engine(url, poolclass=poolclass, statement_timeout_ms=timeout)
             self.read_engine = self.engine
         else:
             raise ValueError("BANYAN_DATABASE_URL must be a sqlite:// or postgresql+psycopg:// URL")

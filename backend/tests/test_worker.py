@@ -1,6 +1,11 @@
 import asyncio
+from typing import Any
+
+import pytest
+from sqlalchemy.exc import OperationalError
 
 from banyan import jobs
+from banyan.db import queue
 from banyan.db.base import Database
 from banyan.db.queue import ClaimedJob
 from banyan.models import Job
@@ -62,6 +67,65 @@ def test_the_dead_hook_runs_when_attempts_run_out(db: Database, registry: dict[s
     asyncio.run(Worker(db).run_once())
     assert _state(db, job_id) == "dead"
     assert died == ["test.once"]
+
+
+def test_the_loop_survives_database_errors(
+    db: Database, registry: dict[str, jobs.JobType], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[int] = []
+
+    @jobs.job_type("test.after_hiccup")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        done.append(1)
+
+    _enqueue(db, "test.after_hiccup")
+    real_claim = queue.claim
+    calls = {"n": 0}
+
+    def flaky_claim(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise OperationalError("UPDATE jobs", {}, Exception("database is locked"))
+        return real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "claim", flaky_claim)
+
+    async def main() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(Worker(db, poll_interval=0.01).run(stop))
+        for _ in range(300):
+            if done:
+                break
+            await asyncio.sleep(0.02)
+        stop.set()
+        await task
+
+    asyncio.run(main())
+    assert done == [1]
+
+
+def test_a_failed_heartbeat_does_not_stop_the_heartbeat(
+    db: Database, registry: dict[str, jobs.JobType], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    beats: list[str] = []
+    real_heartbeat = queue.heartbeat
+
+    def flaky_heartbeat(*args: Any) -> bool:
+        beats.append("try")
+        if len(beats) == 1:
+            raise OperationalError("UPDATE jobs", {}, Exception("database is locked"))
+        return real_heartbeat(*args)
+
+    monkeypatch.setattr(queue, "heartbeat", flaky_heartbeat)
+
+    @jobs.job_type("test.slow")
+    async def slow(_db: Database, _job: ClaimedJob) -> None:
+        await asyncio.sleep(0.2)
+
+    job_id = _enqueue(db, "test.slow")
+    asyncio.run(Worker(db, heartbeat_interval=0.02).run_once())
+    assert len(beats) >= 3
+    assert _state(db, job_id) == "done"
 
 
 def test_run_loop_processes_jobs_and_ticks_until_stopped(

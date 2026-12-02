@@ -49,12 +49,12 @@ def test_failures_retry_with_backoff_then_die(db: Database) -> None:
         job_id = queue.enqueue(session, "t", max_attempts=2)
         session.commit()
     assert queue.claim(db, "w") is not None
-    assert queue.fail(db, job_id, "boom") == "queued"
+    assert queue.fail(db, job_id, "w", "boom") == "queued"
     with db.read_session() as session:
         assert session.get_one(Job, job_id).run_after > datetime.now(UTC)
     assert queue.claim(db, "w") is None  # backing off
     assert queue.claim(db, "w", now=datetime.now(UTC) + timedelta(hours=1)) is not None
-    assert queue.fail(db, job_id, "boom again") == "dead"
+    assert queue.fail(db, job_id, "w", "boom again") == "dead"
 
 
 def test_a_non_retriable_failure_ends_failed(db: Database) -> None:
@@ -62,7 +62,30 @@ def test_a_non_retriable_failure_ends_failed(db: Database) -> None:
         job_id = queue.enqueue(session, "t")
         session.commit()
     queue.claim(db, "w")
-    assert queue.fail(db, job_id, "pointless", retry=False) == "failed"
+    assert queue.fail(db, job_id, "w", "pointless", retry=False) == "failed"
+
+
+def test_a_worker_that_lost_its_job_cannot_record_an_outcome(db: Database) -> None:
+    with db.session() as session:
+        once = queue.enqueue(session, "publish.submit", max_attempts=1)
+        again = queue.enqueue(session, "t", max_attempts=3)
+        session.commit()
+    queue.claim(db, "slow")
+    queue.claim(db, "slow")
+    with db.session() as session:
+        session.execute(update(Job).values(heartbeat_at=datetime.now(UTC) - timedelta(hours=1)))
+        session.commit()
+    queue.recover_stale(db, timedelta(minutes=10))  # `once` is dead, `again` is requeued
+    retaken = queue.claim(db, "fast")
+    assert retaken is not None and retaken.id == again
+
+    assert queue.complete(db, once, "slow") is False
+    assert queue.fail(db, again, "slow", "late") == queue.LOST
+    assert queue.heartbeat(db, again, "slow") is False
+    assert queue.complete(db, again, "fast") is True
+    with db.read_session() as session:
+        assert session.get_one(Job, once).state == "dead"
+        assert session.get_one(Job, again).state == "done"
 
 
 def test_backoff_doubles_and_is_capped() -> None:
