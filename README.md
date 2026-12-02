@@ -30,7 +30,7 @@ without ever giving the agent a free hand to publish.
 | --- | --- |
 | Accounts | Connect accounts without storing a password; see login health and follower growth |
 | Content | One master draft, one validated variant per platform, human review before anything ships |
-| Cross-posting | Fill-then-confirm publishing through pluggable channels: manual, MultiPost local API, MCP servers, official APIs |
+| Cross-posting | Fill-then-confirm publishing through pluggable channels: manual, Banyan's own fill-only browser extension, community MCP servers, the X API |
 | Analytics | Per-post metrics over time, per-account growth, and "which platform won for this topic" |
 | Materials | Images, covers, hooks, tag sets and competitor bookmarks, with usage history |
 | MCP & Agent | Banyan is both an MCP server (your agent runs the content loop) and an MCP client (community servers become channels) |
@@ -57,7 +57,7 @@ docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan
 | Shape | Database | Best for |
 | --- | --- | --- |
 | Docker | SQLite (default) or PostgreSQL | servers, NAS, always-on |
-| Desktop app · macOS / Windows / Linux (Tauri) | SQLite | individuals; talks to a local MultiPost |
+| Desktop app · macOS / Windows / Linux (Tauri) | SQLite | individuals; can launch local stdio MCP servers |
 | CLI · `uv tool install banyan-platform` | SQLite | developers |
 
 ## Stack

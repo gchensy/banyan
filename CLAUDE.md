@@ -62,6 +62,11 @@ name ends in `_test` to also run every database test on PostgreSQL — CI does).
   (`allow_agent_submit`, off by default), only for `low`/`medium` risk platforms, never for
   `high`. The gate is enforced in `services/` by *who is acting* (human session vs token), never
   per entry point, so REST, MCP and the worker cannot disagree (`docs/08-MCP与Agent.md` §4).
+- **Only what platforms make easy.** Automate a platform only where it is open and stable: the X API,
+  existing community MCP servers (B站, 知乎…), and the browser extension that fills publish pages
+  but never submits. No server-side browser automation, no dependency on MultiPost, no
+  home-grown platform APIs; anything hard to keep working is left to the human with copy
+  guidance (`docs/02-系统架构.md` §1, `docs/05-内容与同步发布.md` §5).
 - **Portable SQL only.** Models use SQLAlchemy generic types; dialect-specific SQL lives in
   `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `banyan/migrations/` and nowhere else. Never use
   arrays, `SKIP LOCKED`, `ON CONFLICT`, `RETURNING`, `ILIKE`, `jsonb` operators or `PRAGMA` outside
@@ -102,6 +107,7 @@ docs/        design documents (Chinese), numbered in reading order
 backend/     FastAPI + SQLAlchemy + Pydantic   (package: banyan, distribution: banyan-platform)
 web/         Next.js 16 + BoardUI, static export
 desktop/     Tauri 2 shell + PyInstaller sidecar packaging
+extension/   (P2) Banyan browser extension: fills publish pages only, never submits
 Dockerfile   multi-stage build, single-process runtime
 scripts/     dev-db.sh (optional PostgreSQL), build-desktop.sh, screenshots
 skills/      agent skills (banyan-ops)

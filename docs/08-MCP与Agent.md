@@ -19,7 +19,7 @@ flowchart LR
   agents -- "MCP：stdio 或 Streamable HTTP<br/>Bearer token + scope" --> server["Banyan MCP server"]
   server --> svc["services / flows（与 REST 共用）"]
   svc -- "MCP client" --> ext["外部 MCP 服务<br/>小红书 MCP 等"]
-  svc -- "Publisher / Collector" --> other["MultiPost · 官方 API · 手动"]
+  svc -- "Publisher / Collector" --> other["浏览器扩展 · X 官方 API · 手动"]
 ```
 
 左边进来的是 agent 的调用，右边出去的是 Banyan 把外部 MCP 服务当通道用。两件事共用同一套业务层（同步的 `services/` 与调用通道的 `flows/`，见 [02 §3](02-系统架构.md#3-后端分层)），所以 agent 的行为和界面完全一致。
@@ -41,7 +41,7 @@ flowchart LR
 | `read` | 所有只读工具与 resources |
 | `write` | 创建内容、写变体、上传素材、管理选题 / 对标、`prepare_publish` |
 | `publish` | 有资格调用 `confirm_publish`；实际能否提交还要看 token 是否开启 `allow_agent_submit`（默认关）和平台风险等级，见 §4 |
-| `admin` | 经 REST 做管理类操作：用户、通道（stdio 与 `browser` 通道除外）、Webhook、审计查询。MCP 不提供管理类工具；创建令牌、开启代提交只接受人的会话，任何 scope 都做不到 |
+| `admin` | 经 REST 做管理类操作：用户、通道（stdio 类 MCP 通道与扩展配对除外）、Webhook、审计查询。MCP 不提供管理类工具；创建令牌、开启代提交只接受人的会话，任何 scope 都做不到 |
 
 每次调用写一行 `agent_runs`（工具名、脱敏后的参数、耗时、结果摘要）；**改变状态**的动作另写 `audit_logs`（`actor_type = agent`）。
 
@@ -80,7 +80,7 @@ flowchart LR
 
 **有意不提供工具的界面能力**（原则 5 的例外）：
 
-- 只接受人的会话的操作（§4.1）：人审变体、创建 stdio / `browser` 通道、创建令牌、开启代提交、勾选自动提交、核实结果未知的目标、手动通道回填"已发出"
+- 只接受人的会话的操作（§4.1）：人审变体、创建 stdio 类 MCP 通道、配对浏览器扩展、创建令牌、开启代提交、勾选自动提交、核实结果未知的目标、手动通道回填"已发出"
 - 管理与设置：用户、令牌、通道、Webhook、审计日志、词表
 - CSV 导入（上传文件、确认列映射、预览，是交互式流程；agent 回填数据用 `record_account_snapshot` / `record_post_metrics`）实现时用一个测试对照 REST 路由表和工具表，新增的界面能力要么有工具，要么进这份例外清单。
 
@@ -108,7 +108,7 @@ flowchart LR
 | `VALIDATION_FAILED` | 变体校验不通过，`details` 带问题列表 | 改稿后重试 |
 | `CONFIRM_REQUIRED` | 没有 `publish` scope、token 未开启 `allow_agent_submit`，或未带 `confirmed = true` | 告诉用户去界面确认 |
 | `HIGH_RISK_REQUIRES_UI` | 高风险平台只能由人在界面提交（REST 与 MCP 同样适用） | 停下，告知用户 |
-| `HUMAN_ONLY` | 该操作只接受人的会话：审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit`、勾选自动提交、核实结果未知的目标、手动通道回填已发出（§4.1） | 停下，告知用户去界面操作 |
+| `HUMAN_ONLY` | 该操作只接受人的会话：审批变体、创建 / 修改 stdio 类 MCP 通道、配对浏览器扩展、创建 token、开启 `allow_agent_submit`、勾选自动提交、核实结果未知的目标、手动通道回填已发出（§4.1） | 停下，告知用户去界面操作 |
 | `STALE_PAYLOAD` | 目标预填之后内容已变，确认作废 | 等变体重新人审、重新预填，再等人确认 |
 | `VERSION_CONFLICT` | 写变体时带的版本已过期（人或别的调用方刚改过） | 重新 `get_content`，在新版本上改 |
 | `AGENT_EDITS_UNREVIEWED` | 变体有未经人审的 agent 修改 | 等用户在界面审 |
@@ -117,7 +117,7 @@ flowchart LR
 
 ## 4. 人在环上的发布
 
-这是整个 agent 设计的核心约束。**默认情况下 agent 只能把目标推到 `ready`，提交只能由人的会话完成。** 唯一的例外是用户事先、逐 token 显式开启 `allow_agent_submit`（默认关，只能由人的会话开启），此时再按**平台风险等级**决定 `confirm_publish` 的结果：
+这是整个 agent 设计的核心约束。**默认情况下 agent 只能把目标推到 `ready`，提交只能由人的会话完成。** 唯一的例外是用户事先、逐 token 显式开启 `allow_agent_submit`（默认关，只能由人的会话开启），此时再按**平台风险等级**决定 `confirm_publish` 的结果。代提交只对会替你提交的通道（`mcp`、`api`）有意义：手动通道与浏览器扩展的目标没有 `ready`，发布本来就由人在平台页面上完成。
 
 | 平台风险等级 | token | `prepare_publish` | `confirm_publish` |
 | --- | --- | --- | --- |
@@ -134,7 +134,8 @@ flowchart LR
 | --- | --- | --- |
 | 提交 `ready` 的目标 | 允许（任意风险等级） | 仅上表允许的组合 |
 | 审批 / 撤回变体（`approve` / `unapprove`） | 允许 | **拒绝** `HUMAN_ONLY`——否则 agent 可以给自己的改动盖章，绕过 `AGENT_EDITS_UNREVIEWED` |
-| 创建 / 修改 stdio 类 MCP 通道、`browser` 通道 | 允许（需勾选风险确认） | **拒绝** `HUMAN_ONLY`——stdio 通道等于任意命令执行 |
+| 创建 / 修改 stdio 类 MCP 通道 | 允许（需勾选风险确认） | **拒绝** `HUMAN_ONLY`——stdio 通道等于任意命令执行 |
+| 配对浏览器扩展 | 允许 | **拒绝** `HUMAN_ONLY`——扩展在你登录了平台的浏览器里运行 |
 | 创建 token、开启 `allow_agent_submit` | 允许 | **拒绝** `HUMAN_ONLY`——token 不能给自己或别的 token 提权 |
 | 在发布任务上勾选"到点自动提交"（[05 §6](05-内容与同步发布.md#6-排期与日历)） | 允许（仅 `low` 平台） | **拒绝** `HUMAN_ONLY` |
 | 核实结果未知的目标（`resolve`：标记已发出 / 未发出） | 允许 | **拒绝** `HUMAN_ONLY`——要人去平台上看过才算数，标错了会导致重复发布 |
@@ -176,7 +177,7 @@ flowchart LR
 
 - 只连接用户自己添加的服务；stdio 命令在界面上完整展示，保存前需确认
 - MCP 服务是**任意代码**（stdio）或**任意远端**（HTTP）：界面明确提示；默认关闭，逐个开启
-- 容器形态下拉不起宿主机上的 stdio 服务，所以 Docker 里默认只接 HTTP 传输的 sidecar；stdio 类服务只在桌面客户端与命令行形态可用（见 [13 §5](13-部署与客户端.md#5-本机通道multipost-与-stdio-mcp的网络边界)）
+- 容器形态下拉不起宿主机上的 stdio 服务，所以 Docker 里默认只接 HTTP 传输的 sidecar；stdio 类服务只在桌面客户端与命令行形态可用（见 [13 §5](13-部署与客户端.md#5-本机-stdio-mcp-服务与浏览器扩展的网络边界)）
 - 工具返回按 JSON Schema 解析，已知字段入库，其余进 `raw`；解析失败不重试，记日志
 - 调用超时、并发上限与频控见 §8
 
@@ -195,7 +196,7 @@ flowchart LR
 | 1 选题 | 读选题上下文，生成候选并写入选题池 | `get_topic_context` `list_ideas` `add_idea` | 在看板里筛、排期 |
 | 2 母稿 | 由选题创建内容，写母稿 | `create_content` | 改母稿 |
 | 3 变体 | 读能力表与账号档案，为每个平台写一版并校验 | `get_platform_capabilities` `get_account` `write_variant` `validate_variant` | 审阅，点"通过" |
-| 4 发布准备 | 创建任务，预填到 `ready` | `prepare_publish` | 在发布中心看预填结果 |
+| 4 发布准备 | 创建任务并预填（MCP / API 通道停在 `ready`，扩展与手动通道停在待人发布） | `prepare_publish` | 在发布中心看预填结果，去平台上发布扩展与手动的目标 |
 | 5 发布 | 默认停在 `ready` 告知用户；仅当 token 已开启 `allow_agent_submit` 且平台为 `low` / `medium` 时可代提交，`high` 平台永远告知用户 | `confirm_publish` | 界面确认 |
 | 6 回流 | 定期读指标，更新周报 | `get_content_performance` `get_history_analytics` | 看周报 |
 | 7 复盘 | 归纳话题 / 形式规律，写回选题池 | `get_history_analytics` `get_topic_context` `add_idea` | 决定下一轮 |
