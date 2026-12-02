@@ -4,16 +4,32 @@
 ``alembic`` CLI (backend/alembic.ini) falls back to the configured database URL.
 """
 
+from typing import Any
+
 from alembic import context
-from sqlalchemy import Connection
+from alembic.autogenerate.api import AutogenContext
+from sqlalchemy import JSON, Connection
 from sqlalchemy.pool import NullPool
 
 from banyan import models  # noqa: F401  (registers tables on Base.metadata)
 from banyan.config import get_settings
 from banyan.db import sqlite
 from banyan.db.base import Base, Database
+from banyan.db.types import UTCDateTime
 
 target_metadata = Base.metadata
+
+
+def render_item(kind: str, obj: Any, autogen_context: AutogenContext) -> str | bool:
+    """Write Banyan's portable types the way hand-written migrations do (autogenerate only)."""
+    if kind == "type":
+        if isinstance(obj, UTCDateTime):
+            autogen_context.imports.add("from banyan.db.types import UTCDateTime")
+            return "UTCDateTime()"
+        if isinstance(obj, JSON):
+            autogen_context.imports.add("from banyan.db.types import JSONType")
+            return "JSONType"
+    return False
 
 
 def run_on(connection: Connection) -> None:
@@ -27,6 +43,7 @@ def run_on(connection: Connection) -> None:
             target_metadata=target_metadata,
             render_as_batch=True,
             compare_type=True,
+            render_item=render_item,
         )
         with context.begin_transaction():
             context.run_migrations()

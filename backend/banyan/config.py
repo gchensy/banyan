@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     allowed_hosts: str = ",".join(LOOPBACK_HOSTS)
     web_dir: Path | None = None
 
+    # Both keys are optional: when unset they are generated on first start and kept in
+    # $BANYAN_DATA_DIR/secrets.env (see banyan/keys.py and docs/02 §8).
+    secret_key: str | None = None
+    encryption_key: str | None = None
+    cookie_secure: bool = False
+    session_days: int = Field(default=30, ge=1, le=365)
+
     signup_mode: Literal["approval", "open", "closed"] = "approval"
     run_worker: bool = True
     timezone: str = "Asia/Shanghai"

@@ -12,7 +12,9 @@
 | 时间 | 入参接受 ISO 8601（可带时区），出参一律 UTC |
 | 幂等 | v1 只有创建发布任务支持 `Idempotency-Key` 头，而且**必须带**。键存在 `publish_jobs.idempotency_key`：同一用户同一个键再次请求，返回已有的任务（`200`）；请求体不同返回 `409 IDEMPOTENCY_CONFLICT` |
 | 并发写 | 变体写入带版本：`PUT /contents/{id}/variants/{platform}` 要求 `If-Match: <version>`，版本过期返回 `409 VERSION_CONFLICT` |
-| 鉴权 | Web：会话 Cookie（`HttpOnly`、`SameSite = Lax`）+ CSRF 校验（同源 + 双提交 Cookie）；Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)）。所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里 |
+| 鉴权 | Web：会话 Cookie `banyan_session`（`HttpOnly`、`SameSite = Lax`，`BANYAN_COOKIE_SECURE` 时加 `Secure`）。改状态的请求还要带 `X-CSRF-Token` 头，值等于可读 Cookie `banyan_csrf`；它是用 `BANYAN_SECRET_KEY` 对会话 id 做的 HMAC（绑定会话的双提交），对不上返回 `403 CSRF_FAILED`。Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)），带令牌的请求不用 CSRF 头。两者同时出现时以令牌为准 |
+| 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用 |
+| 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段） |
 | 界面 | 生产环境由后端同源托管在 `/`：除 `/api`、`/mcp` 外的路径一律回退到 `index.html`，交给前端路由 |
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
@@ -24,11 +26,11 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 资源 | 方法与路径 | 说明 | scope |
 | --- | --- | --- | --- |
 | 健康 | `GET /health` | 存活、版本、数据库方言；公开无鉴权，供容器健康检查与桌面端等待启动 | — |
-| 认证 | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/password` | 会话 | — |
-| 认证 | `POST /auth/signup` | 注册；`BANYAN_SIGNUP_MODE = approval` 时建出 `pending` 用户等管理员批准，`closed` 时 `403` | — |
-| 初始化 | `GET /auth/setup` · `POST /auth/setup` | 用户表为空时返回需要初始化；`POST` 凭启动日志里的一次性初始化码创建首个管理员，之后永久失效 | — |
-| 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员；批准注册、停用都是改 `status` | admin |
-| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `PATCH /api-tokens/{id}` · `DELETE /api-tokens/{id}` | 每个用户管理自己的令牌，admin 可查看、吊销所有人的。明文只在创建时返回一次；创建与 `PATCH`（含 `allow_agent_submit`）**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | 人的会话 |
+| 认证 | `POST /auth/login`（body `{"login": 用户名或邮箱, "password"}`；同一 IP + 账号 15 分钟内失败 10 次后 `429 TOO_MANY_ATTEMPTS`）· `POST /auth/logout` · `GET /auth/me`（返回用户与当前 actor：`kind`、`scopes`、`via`）· `POST /auth/password`（成功后该用户的其他会话全部失效） | 会话 | — |
+| 认证 | `POST /auth/signup` | 注册；`BANYAN_SIGNUP_MODE = approval` 时建出 `pending` 用户等管理员批准，`closed` 时 `403 SIGNUP_CLOSED`；还没有管理员时 `409 SETUP_REQUIRED` | — |
+| 初始化 | `GET /auth/setup` · `POST /auth/setup` | `GET` 返回 `{"needed": bool, "signup_mode": …}`；`POST` 凭启动日志里的一次性初始化码创建首个管理员并直接登录，之后返回 `409 SETUP_DONE` | — |
+| 用户 | `GET /users` · `POST /users` · `PATCH /users/{id}` | 管理员；批准注册、停用都是改 `status`。停用会立即结束该用户的全部会话，其令牌随之失效；不能停用或降级最后一个活跃管理员（`409 LAST_ADMIN`） | admin |
+| API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `PATCH /api-tokens/{id}` · `DELETE /api-tokens/{id}` | 每个用户管理自己的令牌，admin 用 `?all=true` 可查看所有人的、并可吊销。明文（`banyan_…`）只在创建时返回一次；scope 必须是自己角色 scope 的子集。这组端点**全部只接受人的会话**，token 调用 `403 HUMAN_ONLY` | 人的会话 |
 | 本人数据 | `GET /me/export` | 导出自己的全部数据（JSON，[11 §4](11-安全合规与风控.md#4-数据保护)） | read |
 | 平台 | `GET /platforms` | 能力注册表 | read |
 | 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD；`PATCH` 里的 `is_default` 设为该平台的默认账号（同平台其他账号自动取消） | read / write |

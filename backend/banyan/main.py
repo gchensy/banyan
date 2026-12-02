@@ -6,11 +6,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import __version__
+from . import __version__, setup
 from .config import Settings, get_settings
 from .db.base import Database
-from .middleware import HostCheckMiddleware
-from .routes import health
+from .errors import install_error_handlers
+from .keys import load_keys
+from .middleware import RequestGuardMiddleware
+from .routes import audit_logs, auth, health, tokens, users
+from .services import identity
+from .services.ratelimit import FailureLimiter
 from .worker import Worker
 
 API_PREFIX = "/api/v1"
@@ -19,12 +23,16 @@ API_PREFIX = "/api/v1"
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     """Build the app. Passing ``db`` lets the caller own the database (tests, the CLI)."""
     settings = settings or get_settings()
+    # Fail at start-up, not on the first request, if the keys are unusable.
+    keys = load_keys(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database = db or Database(settings.resolved_database_url)
         app.state.db = database
-        app.state.settings = settings
+        with database.read_session() as session:
+            if identity.user_count(session) == 0 and not settings.desktop:
+                setup.announce(app.state.setup_gate.arm())
         stop = asyncio.Event()
         worker_task = asyncio.create_task(Worker(database).run(stop)) if settings.run_worker else None
         try:
@@ -44,6 +52,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
     )
-    app.add_middleware(HostCheckMiddleware, allowed=settings.allowed_host_names)
-    app.include_router(health.router, prefix=API_PREFIX)
+    app.state.settings = settings
+    app.state.keys = keys
+    app.state.setup_gate = setup.SetupGate()
+    app.state.login_limiter = FailureLimiter()
+    install_error_handlers(app)
+    app.add_middleware(RequestGuardMiddleware, allowed=settings.allowed_host_names)
+    for router in (health.router, auth.router, users.router, tokens.router, audit_logs.router):
+        app.include_router(router, prefix=API_PREFIX)
     return app
