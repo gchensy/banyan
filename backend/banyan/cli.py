@@ -1,11 +1,13 @@
-"""Command line: ``banyan serve | worker | db upgrade|check|backup``.
+"""Command line: ``banyan serve | worker | create-admin | db upgrade|check|backup``.
 
-More commands (create-admin, seed-demo, mcp, rotate-key, ...) arrive with their features.
+More commands (seed-demo, mcp, rotate-key, ...) arrive with their features.
 """
 
 import argparse
 import asyncio
 import contextlib
+import getpass
+import os
 import signal
 import sys
 from pathlib import Path
@@ -62,6 +64,49 @@ def worker(args: argparse.Namespace) -> int:
     finally:
         db.dispose()
     return 0
+
+
+def create_admin(args: argparse.Namespace) -> int:
+    """The alternative to the setup code: create an administrator from the server's shell."""
+    from . import audit
+    from .db.base import Database
+    from .errors import ApiError
+    from .migrate import upgrade
+    from .services import identity
+
+    settings = _settings(args)
+    upgrade(settings.resolved_database_url, backup_dir=settings.data_dir / "backups")
+    password = os.environ.get("BANYAN_ADMIN_PASSWORD")
+    if not password:
+        password = getpass.getpass("Password (10+ characters): ")
+        if password != getpass.getpass("Repeat password: "):
+            print("passwords do not match", file=sys.stderr)
+            return 1
+    if len(password) < 10:
+        print("the password must be at least 10 characters", file=sys.stderr)
+        return 1
+    db = Database(settings.resolved_database_url)
+    try:
+        with db.session() as session:
+            user = identity.create_user(
+                session,
+                username=args.username,
+                email=args.email,
+                password=password,
+                display_name=args.display_name or args.username,
+                role="admin",
+            )
+            audit.record(
+                session, None, "user.created", target_type="user", target_id=user.id, role="admin", via="cli"
+            )
+            session.commit()
+            print(f"administrator '{user.username}' created")
+            return 0
+    except ApiError as error:
+        print(error.message, file=sys.stderr)
+        return 1
+    finally:
+        db.dispose()
 
 
 def db_upgrade(args: argparse.Namespace) -> int:
@@ -135,6 +180,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("worker", help="run the job worker as its own process")
     common(p)
     p.set_defaults(func=worker)
+
+    p = commands.add_parser(
+        "create-admin", help="create an administrator (password from BANYAN_ADMIN_PASSWORD or a prompt)"
+    )
+    common(p)
+    p.add_argument("--username", required=True)
+    p.add_argument("--email", required=True)
+    p.add_argument("--display-name")
+    p.set_defaults(func=create_admin)
 
     db = commands.add_parser("db", help="database maintenance").add_subparsers(
         dest="db_command", required=True
