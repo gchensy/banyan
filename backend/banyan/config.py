@@ -1,0 +1,56 @@
+"""Settings, read from ``BANYAN_*`` environment variables (docs/02 §8)."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="BANYAN_", env_file=".env", extra="ignore")
+
+    data_dir: Path = Path("data")
+    # Empty means SQLite at $BANYAN_DATA_DIR/banyan.db; a PostgreSQL URL switches dialect.
+    database_url: str = ""
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=8010, ge=1, le=65535)
+    # Comma-separated Host header names (any port). Guards against DNS rebinding.
+    allowed_hosts: str = ",".join(LOOPBACK_HOSTS)
+    web_dir: Path | None = None
+
+    signup_mode: Literal["approval", "open", "closed"] = "approval"
+    run_worker: bool = True
+    timezone: str = "Asia/Shanghai"
+    mcp_http_enabled: bool = True
+    max_upload_mb: int = Field(default=200, ge=1)
+    desktop: bool = False
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(f"BANYAN_TIMEZONE is not a known IANA time zone: {value}") from error
+        return value
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{(self.data_dir / 'banyan.db').resolve()}"
+
+    @property
+    def allowed_host_names(self) -> frozenset[str]:
+        return frozenset(h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
