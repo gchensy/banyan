@@ -1,0 +1,83 @@
+"""Declarative base, engines and sessions. The dialect is chosen from the URL, nowhere else."""
+
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from types import ModuleType
+from typing import Any
+
+from sqlalchemy import MetaData, Uuid
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from . import postgres, sqlite
+from .types import JSONType, UTCDateTime
+
+# Named constraints are required for Alembic's batch mode on SQLite to alter them later.
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_N_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+    type_annotation_map = {
+        uuid.UUID: Uuid(as_uuid=True),
+        datetime: UTCDateTime(),
+        dict[str, Any]: JSONType,
+        list[str]: JSONType,
+        list[Any]: JSONType,
+    }
+
+
+def dialect_module(name: str) -> ModuleType:
+    if name == "sqlite":
+        return sqlite
+    if name == "postgresql":
+        return postgres
+    raise ValueError(f"unsupported database dialect {name!r}")
+
+
+class Database:
+    """One database: a read-write engine and, on SQLite, a separate read-only one."""
+
+    def __init__(self, url: str, *, poolclass: Any = None, for_migrations: bool = False) -> None:
+        """``for_migrations`` lifts PostgreSQL's per-statement timeout (long DDL is expected)."""
+        self.url = url
+        if url.startswith("sqlite"):
+            self.engine = sqlite.make_engine(url, begin="IMMEDIATE", poolclass=poolclass)
+            self.read_engine = sqlite.make_engine(url, begin="DEFERRED", poolclass=poolclass)
+        elif url.startswith("postgresql"):
+            timeout = None if for_migrations else postgres.STATEMENT_TIMEOUT_MS
+            self.engine = postgres.make_engine(url, poolclass=poolclass, statement_timeout_ms=timeout)
+            self.read_engine = self.engine
+        else:
+            raise ValueError("BANYAN_DATABASE_URL must be a sqlite:// or postgresql+psycopg:// URL")
+        self.dialect: str = self.engine.dialect.name
+        self._sessions = sessionmaker(self.engine, expire_on_commit=False)
+        self._read_sessions = sessionmaker(self.read_engine, expire_on_commit=False)
+
+    @property
+    def module(self) -> ModuleType:
+        return dialect_module(self.dialect)
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        """A read-write session. Keep it short: never hold it across a network call."""
+        with self._sessions() as session:
+            yield session
+
+    @contextmanager
+    def read_session(self) -> Iterator[Session]:
+        """A session for reads only (analytics, listings); does not take SQLite's write lock."""
+        with self._read_sessions() as session:
+            yield session
+
+    def dispose(self) -> None:
+        self.engine.dispose()
+        if self.read_engine is not self.engine:
+            self.read_engine.dispose()

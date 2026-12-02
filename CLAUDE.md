@@ -12,19 +12,24 @@ docs are the source of truth for names, states and boundaries.
 
 ## Status
 
-Design phase. `backend/`, `web/` and `desktop/` are placeholders until roadmap P1 starts (see
-`docs/12-路线图.md`). The commands below are the intended ones.
+Roadmap P1 in progress (see `docs/12-路线图.md` §2). The backend skeleton exists: db layer,
+job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL. `web/` and
+`desktop/` are still placeholders. Commands marked *(planned)* arrive with their features.
 
-## Commands (planned)
+## Commands
 
 ```bash
 # Backend — SQLite by default, no external service needed
 cd backend && uv sync
-uv run banyan serve                      # UI + API + MCP on http://127.0.0.1:8010, worker in-process
-uv run banyan seed-demo                  # demo user, accounts, content, materials
+uv run banyan serve                      # API on http://127.0.0.1:8010, migrates first, worker in-process
 uv run banyan worker                     # optional: separate worker process
-BANYAN_TOKEN=… uv run banyan mcp         # MCP server over stdio for agents (token via env, not argv)
-uv run banyan db check · db backup       # dialect, migration status, consistent snapshot
+uv run banyan db upgrade · db check · db backup   # migrate, dialect + migration status, SQLite snapshot
+uv run banyan seed-demo                  # (planned) demo user, accounts, content, materials
+BANYAN_TOKEN=… uv run banyan mcp         # (planned) MCP over stdio for agents (token via env, not argv)
+uv run alembic revision --autogenerate --rev-id 0002 -m "…"   # next number; keeps 0001, 0002, … in order
+
+# Optional PostgreSQL on 127.0.0.1:5434 (prints the URLs to export)
+scripts/dev-db.sh start
 
 # Frontend — hot reload, proxies /api/* and /mcp to 8010
 cd web && pnpm install && pnpm dev       # http://127.0.0.1:3010
@@ -37,8 +42,9 @@ docker build -t banyan .                 # single-process image; serves the expo
 scripts/build-desktop.sh                 # PyInstaller sidecar + tauri build
 ```
 
-Checks: `uv run ruff check banyan tests && uv run ruff format --check banyan tests`, `mypy banyan`,
-`uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to also run on PostgreSQL),
+Checks (in `backend/`): `uv run ruff check banyan tests && uv run ruff format --check banyan tests`,
+`uv run mypy`, `uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to a database whose
+name ends in `_test` to also run every database test on PostgreSQL — CI does). Frontend, later:
 `pnpm typecheck && pnpm build`.
 
 ## Rules
@@ -54,7 +60,7 @@ Checks: `uv run ruff check banyan tests && uv run ruff format --check banyan tes
   `high`. The gate is enforced in `services/` by *who is acting* (human session vs token), never
   per entry point, so REST, MCP and the worker cannot disagree (`docs/08-MCP与Agent.md` §4).
 - **Portable SQL only.** Models use SQLAlchemy generic types; dialect-specific SQL lives in
-  `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `migrations/` and nowhere else. Never use
+  `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `banyan/migrations/` and nowhere else. Never use
   arrays, `SKIP LOCKED`, `ON CONFLICT`, `RETURNING`, `ILIKE`, `jsonb` operators or `PRAGMA` outside
   those files; upserts go through `banyan/db/ops.py`, timestamps through `UTCDateTime`. CI runs the
   tests on both databases — keep it green on both (`docs/03-数据模型.md` §2).

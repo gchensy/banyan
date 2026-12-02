@@ -10,8 +10,8 @@ Accounts · Content · Cross-posting · Analytics · Materials · MCP
 
 </div>
 
-> **Status: design phase.** There is no code yet. The design lives in [`docs/`](docs/README.md)
-> and is the thing to review first.
+> **Status: early development (roadmap P1).** The backend skeleton runs; most features are not
+> built yet. The design lives in [`docs/`](docs/README.md) and is the thing to read first.
 
 ## Why "Banyan"
 

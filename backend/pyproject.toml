@@ -1,0 +1,55 @@
+[project]
+name = "banyan-platform"
+version = "0.1.0"
+description = "Banyan: self-hosted, agent-friendly social media manager"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    # RFC 9562 UUID v7. Python 3.14 ships uuid.uuid7(); older interpreters use this package.
+    "uuid6>=2024.7.10; python_version < '3.14'",
+]
+
+[project.scripts]
+banyan = "banyan.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6", "mypy>=1.11"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["banyan"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # FastAPI uses Query()/Depends() in parameter defaults
+
+[tool.ruff.lint.isort]
+known-first-party = ["banyan"]
+known-local-folder = ["queue_helpers"]
+
+[tool.mypy]
+strict = true
+packages = ["banyan"]
+exclude = ["banyan/migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["uuid6"]
+ignore_missing_imports = true
