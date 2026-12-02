@@ -1,12 +1,14 @@
 """Everything PostgreSQL-specific. One of the three places dialect SQL may live (docs/03 §2)."""
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Engine, Table, create_engine, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import ColumnElement, Connection, Engine, Table, cast, create_engine, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.sql.dml import Insert
 
 MIN_VERSION = 16
@@ -58,6 +60,13 @@ def upsert_statement(
             set_={col: stmt.excluded[col] for col in update_cols},
         )
     return stmt.on_conflict_do_nothing(index_elements=list(conflict_cols), index_where=index_where)
+
+
+def json_array_contains(
+    column: ColumnElement[Any] | QueryableAttribute[Any], value: str
+) -> ColumnElement[bool]:
+    """``value`` is one of the elements of the JSONB array in ``column`` (``@>``)."""
+    return column.op("@>")(cast(literal(json.dumps([value])), JSONB))
 
 
 def claim_job(connection: Connection, jobs: Table, worker_id: str, now: datetime) -> uuid.UUID | None:

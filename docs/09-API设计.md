@@ -14,7 +14,8 @@
 | 并发写 | 变体写入带版本：`PUT /contents/{id}/variants/{platform}` 要求 `If-Match: <version>`，版本过期返回 `409 VERSION_CONFLICT` |
 | 鉴权 | Web：会话 Cookie `banyan_session`（`HttpOnly`、`SameSite = Lax`，`BANYAN_COOKIE_SECURE` 时加 `Secure`）。改状态的请求还要带 `X-CSRF-Token` 头，值等于可读 Cookie `banyan_csrf`；它是用 `BANYAN_SECRET_KEY` 对会话 id 做的 HMAC（绑定会话的双提交），对不上返回 `403 CSRF_FAILED`。Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)），带令牌的请求不用 CSRF 头。两者同时出现时以令牌为准 |
 | 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用。带 `Authorization` 头的请求不做 Origin 检查（阶段 P2 随扩展实现）：浏览器扩展从 `chrome-extension://` 发来的请求要能通过，而跨站网页不经 CORS 预检发不出自定义的 `Authorization` 头，所以这不放宽 CSRF 防护 |
-| 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段） |
+| 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段）、`REQUEST_TOO_LARGE` / `FILE_TOO_LARGE`（413）、`UNSUPPORTED_MEDIA_TYPE`（415） |
+| 请求体上限 | 读取前就检查：JSON 请求体 ≤ 1 MiB；素材上传 ≤ `BANYAN_MAX_UPLOAD_MB` 加 64 KiB 的 multipart 余量。超出返回 `413 REQUEST_TOO_LARGE`；文件本身超过上限返回 `413 FILE_TOO_LARGE` |
 | 界面 | 生产环境由后端同源托管在 `/`：除 `/api`、`/mcp` 外的路径一律回退到 `index.html`，交给前端路由 |
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
@@ -38,7 +39,8 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
 | 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
 | 账号 | `PATCH /accounts/{id}/channels/{channel_id}` · `DELETE /accounts/{id}/channels/{channel_id}` | 设默认发布 / 采集通道（`is_default_publish` / `is_default_collect`）；解除挂接 | write |
-| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 / 修改 stdio 类 MCP 通道与创建扩展通道（返回一次性配对码）**只接受人的会话**，stdio 命令需勾选风险确认；token 调用 `403 HUMAN_ONLY` | admin |
+| 通道 | `GET /channels` · `GET /channels/{id}` | 调用者能看到的通道：内置 `manual`（`built_in: true`）、自己建的、共享的 | read |
+| 通道 | `POST /channels` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | 增删改（P2 起，随扩展、MCP、API 通道）；创建 / 修改 stdio 类 MCP 通道与创建扩展通道（返回一次性配对码）**只接受人的会话**，stdio 命令需勾选风险确认；token 调用 `403 HUMAN_ONLY` | admin |
 | 通道 | `POST /channels/{id}/check` | 健康检查并刷新 `capabilities` | admin |
 | 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步）；member 只能对共享通道调用 | admin，共享通道 write |
 | 通道 | `POST /channels/{id}/link` | 把远端账号挂接为调用者自己的本地账号（body：`remote_account_ids[]`）；member 只能挂到 `is_shared` 的通道 | admin，共享通道 write |
@@ -65,7 +67,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` | 帖子快照查询 / 回填 | read / write |
 | 导入 | `POST /metric-imports`（multipart）→ `GET /metric-imports/{id}`（预览）→ `POST /metric-imports/{id}/commit` | CSV 导入三步 | write |
 | 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
-| 素材 | `GET /materials` · `POST /materials`（multipart 或 JSON 文本类）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD | read / write |
+| 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201` | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
 | 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | | read / write |
@@ -136,9 +138,9 @@ POST /api/v1/publish-targets/0198a1d1…/confirm
 
 ## 4. 文件上传
 
-- 素材：`multipart/form-data`，字段 `file` 与可选 `title` `tags` `license`；上限 `BANYAN_MAX_UPLOAD_MB`
+- 素材：`multipart/form-data`，字段 `file` 与可选 `title` `tags`（逗号分隔，中英文逗号都行，最多 50 个）`license` `license_expires_on` `source_url`；上限 `BANYAN_MAX_UPLOAD_MB`。类型按文件字节识别（[07 §3](07-素材库与选题.md#3-上传与处理)）
 - CSV 导入：同上，返回 `metric_imports.id` 供预览与提交
-- 下载 `GET /materials/{id}/file` 走鉴权，不做公开直链；缩略图 `?variant=thumb`
+- 下载 `GET /materials/{id}/file` 走鉴权，不做公开直链；缩略图 `?variant=thumb`（最长边 512 的 WebP，只有图片有）。响应带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`，浏览器不会把存下的文件当网页执行
 
 ## 5. 轮询与实时
 

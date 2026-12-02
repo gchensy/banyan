@@ -15,6 +15,7 @@ from sqlalchemy.pool import NullPool
 from banyan import jobs, migrate
 from banyan.db import postgres
 from banyan.db.base import Base, Database
+from banyan.models import MANUAL_CHANNEL_ID
 
 PG_URL = os.environ.get("BANYAN_TEST_DATABASE_URL", "")
 
@@ -56,7 +57,10 @@ def db(_database: Database) -> Database:
     """The session's database, emptied before each test."""
     with _database.session() as session:
         for table in reversed(Base.metadata.sorted_tables):
-            session.execute(delete(table))
+            statement = delete(table)
+            if table.name == "channels":  # keep the built-in manual channel from migration 0003
+                statement = statement.where(table.c.id != MANUAL_CHANNEL_ID)
+            session.execute(statement)
         session.commit()
     return _database
 
