@@ -1,0 +1,89 @@
+# CLAUDE.md
+
+This file gives AI coding agents (Claude Code, Codex, ZCode, Hermes, …) the context they need
+to work in this repository.
+
+## What Banyan is
+
+Banyan is a self-hosted, agent-friendly social media manager: accounts, one-draft-many-platform
+content, fill-then-confirm cross-posting, analytics, a material library, and MCP in both
+directions (server and client). Read `docs/README.md` before touching anything; the design
+docs are the source of truth for names, states and boundaries.
+
+## Status
+
+Design phase. `backend/`, `web/` and `desktop/` are placeholders until roadmap P1 starts (see
+`docs/12-路线图.md`). The commands below are the intended ones.
+
+## Commands (planned)
+
+```bash
+# Backend — SQLite by default, no external service needed
+cd backend && uv sync
+uv run banyan serve                      # UI + API + MCP on http://127.0.0.1:8010, worker in-process
+uv run banyan seed-demo                  # demo user, accounts, content, materials
+uv run banyan worker                     # optional: separate worker process
+uv run banyan mcp --token $TOKEN         # MCP server over stdio for agents
+uv run banyan db check · db backup       # dialect, migration status, consistent snapshot
+
+# Frontend — hot reload, proxies /api/* and /mcp to 8010
+cd web && pnpm install && pnpm dev       # http://127.0.0.1:3010
+pnpm build                               # static export to web/out
+
+# Docker
+docker build -t banyan .                 # single-process image; serves the exported UI
+
+# Desktop (macOS / Windows / Linux)
+scripts/build-desktop.sh                 # PyInstaller sidecar + tauri build
+```
+
+Checks: `uv run ruff check banyan tests && uv run ruff format --check banyan tests`, `mypy banyan`,
+`uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to also run on PostgreSQL),
+`pnpm typecheck && pnpm build`.
+
+## Rules
+
+- **Design first.** A change to a module boundary, a state machine, a platform capability or
+  an MCP tool is written into `docs/` in the same pull request as the code.
+- **No platform passwords, ever.** Credentials are channel-held sessions or API tokens, and
+  tokens are encrypted at rest (see `docs/11-安全合规与风控.md`).
+- **Nothing publishes without a human confirmation.** Every publish path goes through the
+  `ready` state and an explicit submit. Agents get no shortcut.
+- **Portable SQL only.** Models use SQLAlchemy generic types; dialect-specific SQL lives in
+  `banyan/db/sqlite.py`, `banyan/db/postgres.py` and `migrations/` and nowhere else. Never use
+  arrays, `SKIP LOCKED`, `ON CONFLICT`, `jsonb` operators or `PRAGMA` outside those files. CI
+  runs the tests on both databases — keep it green on both (`docs/03-数据模型.md` §2).
+- **The frontend is statically exported.** No Next middleware, no route handlers, no SSR, no
+  `next/image` optimisation. Auth redirects are client-side; the API is the final gate. The
+  backend serves the export, so production is one process on one port (`docs/10-前端设计.md`).
+- **Names are shared across layers.** Platform codes, content types, states and tool names
+  listed in `docs/02-系统架构.md` and `docs/03-数据模型.md` are used verbatim in Python,
+  TypeScript and SQL. Rename in the docs first.
+
+## Conventions
+
+Same as the sibling project kivi-ui, so the two feel like one codebase:
+
+- Python 3.11+, `ruff` with line length 110, rules `E, F, I, B, UP` (ignore `B008` for FastAPI
+  parameter defaults), `mypy` strict on `banyan/`.
+- Pydantic v2 models define every request and response; routes stay thin, logic lives in
+  `services/`; SQLAlchemy 2 ORM with typed `Mapped[]` columns; Alembic migrations with
+  `render_as_batch`, branching on dialect only inside the migration.
+- Platform adapters implement the `Publisher` / `Collector` protocols; add a platform by adding
+  a capability entry plus one adapter file, not by editing the core.
+- Frontend: Next.js App Router, BoardUI components copied under `web/components/` (keep the
+  MIT notice), project components under `web/components/banyan/`, semantic colour tokens only,
+  `cx()` for class merging, all UI strings through the i18n layer (zh-CN and en).
+- Comments explain *why*. Match the density and tone of the surrounding code.
+
+## Repository map
+
+```
+docs/        design documents (Chinese), numbered in reading order
+backend/     FastAPI + SQLAlchemy + Pydantic   (package: banyan, distribution: banyan-platform)
+web/         Next.js 16 + BoardUI, static export
+desktop/     Tauri 2 shell + PyInstaller sidecar packaging
+Dockerfile   multi-stage build, single-process runtime
+scripts/     dev-db.sh (optional PostgreSQL), build-desktop.sh, screenshots
+skills/      agent skills (banyan-ops)
+```

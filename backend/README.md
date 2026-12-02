@@ -1,0 +1,17 @@
+# banyan backend
+
+FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic. Runs on **SQLite by default** or **PostgreSQL**
+(set `BANYAN_DATABASE_URL`). Package name `banyan`, distribution name `banyan-platform`
+(PyPI's `banyan` is taken).
+
+> Status: design phase. Nothing here runs yet; the planned layout is in
+> [`docs/02-系统架构.md`](../docs/02-系统架构.md#3-后端分层), the database rules in
+> [`docs/03-数据模型.md`](../docs/03-数据模型.md#2-可移植性规则), and the first milestone is
+> P1 in [`docs/12-路线图.md`](../docs/12-路线图.md).
+
+Planned entry points (CLI `banyan`): `serve` (UI + API + MCP on one port, worker in-process),
+`worker`, `mcp` (stdio MCP server), `db upgrade|check|backup|restore`, `create-admin`,
+`seed-demo`, `check`, `import-markdown`.
+
+In production the backend also serves the exported frontend from `BANYAN_WEB_DIR`, so one
+process handles the UI, `/api/v1` and `/mcp`.

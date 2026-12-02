@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 本地数据：上传的素材、SQLite、日志
+data/
+*.log
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/
