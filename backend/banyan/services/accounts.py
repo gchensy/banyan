@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import audit
@@ -72,6 +73,17 @@ def _make_default(session: Session, account: Account) -> None:
     account.is_default = True
 
 
+def _flush(session: Session) -> None:
+    """The checks above are read-then-write; on PostgreSQL two requests can both pass them. The
+    partial unique indexes catch the loser, which gets a 409 instead of a 500."""
+    try:
+        session.flush()
+    except IntegrityError as error:
+        raise ApiError(
+            409, "ACCOUNT_CONFLICT", "Another change to these accounts happened at the same time; try again"
+        ) from error
+
+
 def _profile_url(platform: str, handle: str | None) -> str | None:
     capability = get_platform(platform)
     if capability is None or handle is None:
@@ -124,8 +136,6 @@ def create_account(
         cadence=(fields.get("cadence") or "").strip(),
         notes=_clean(fields.get("notes")),
     )
-    session.add(account)
-    session.flush()
     has_default = session.scalar(
         select(Account.id).where(
             Account.owner_id == actor.user_id,
@@ -134,8 +144,9 @@ def create_account(
             Account.deleted_at.is_(None),
         )
     )
-    if has_default is None:
-        account.is_default = True  # the first account on a platform is its default
+    account.is_default = has_default is None  # the first account on a platform is its default
+    session.add(account)
+    _flush(session)
     audit.record(
         session,
         actor,
@@ -157,6 +168,7 @@ def update_account(
     ip: str | None = None,
 ) -> Account:
     account = get_account(session, actor, account_id)
+    old_handle = account.handle
     applied: list[str] = []
     for name in EDITABLE:
         if name not in changes:
@@ -174,6 +186,14 @@ def update_account(
         if getattr(account, name) != value:
             setattr(account, name, value)
             applied.append(name)
+    if (
+        account.handle != old_handle
+        and "profile_url" not in changes
+        and account.profile_url == _profile_url(account.platform_code, old_handle)
+    ):
+        # The link was derived from the old handle, so it follows the new one.
+        account.profile_url = _profile_url(account.platform_code, account.handle)
+        applied.append("profile_url")
     if "status" in changes and changes["status"] != account.status:
         # People may switch an account off and on; expiring/expired come from health checks.
         if changes["status"] not in ("active", "disabled"):
@@ -186,6 +206,7 @@ def update_account(
     elif changes.get("is_default") is False and account.is_default:
         account.is_default = False
         applied.append("is_default")
+    _flush(session)
     if applied:
         audit.record(
             session,
@@ -203,8 +224,24 @@ def delete_account(session: Session, actor: Actor, account_id: uuid.UUID, *, ip:
     """Soft delete: history and snapshots stay for analytics; channel links (and, later, stored
     credentials) go at once (docs/11 §4)."""
     account = get_account(session, actor, account_id)
+    was_default = account.is_default
     account.deleted_at = utcnow()
     account.is_default = False
+    session.flush()
+    if was_default:
+        # Hand the default to the oldest remaining account, active ones first, so publishing
+        # without a chosen account keeps working.
+        successor = session.scalar(
+            owned(
+                select(Account).where(
+                    Account.platform_code == account.platform_code, Account.deleted_at.is_(None)
+                ),
+                Account.owner_id,
+                actor,
+            ).order_by((Account.status == "active").desc(), Account.created_at, Account.id)
+        )
+        if successor is not None:
+            successor.is_default = True
     for link in session.scalars(select(AccountChannel).where(AccountChannel.account_id == account.id)):
         session.delete(link)
     audit.record(session, actor, "account.deleted", target_type="account", target_id=account.id, ip=ip)

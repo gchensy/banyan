@@ -389,3 +389,55 @@ def test_upload_tags_and_tag_filters(client: TestClient) -> None:
     assert client.get("/api/v1/materials", params={"tag": "#"}).json()["total"] == 1  # blank: no filter
     too_many = upload(client, "b.png", png(11, 11), tags=",".join(f"t{i}" for i in range(51)))
     assert too_many.status_code == 422 and too_many.json()["error"]["code"] == "TOO_MANY_TAGS"
+
+
+# --- review fixes --------------------------------------------------------------------------------
+
+
+def test_heic_and_damaged_images_are_refused(client: TestClient, tmp_path: Path) -> None:
+    heic = upload(client, "IMG_0001.HEIC", b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic")
+    assert heic.status_code == 415
+    avif = upload(client, "a.avif", b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf")
+    assert avif.status_code == 415
+    data = png(200, 200, "red")
+    cut = upload(client, "cut.png", data[: len(data) // 2])
+    assert cut.status_code == 422 and cut.json()["error"]["code"] == "INVALID_IMAGE"
+    assert not list((tmp_path / "media").rglob("*.*"))
+
+
+def test_deleting_the_default_account_hands_the_default_on(client: TestClient) -> None:
+    h = csrf(client)
+    first = client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "a"}, headers=h).json()
+    second = client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "b"}, headers=h).json()
+    third = client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "c"}, headers=h).json()
+    client.patch(f"/api/v1/accounts/{second['id']}", json={"status": "disabled"}, headers=h)
+    client.delete(f"/api/v1/accounts/{first['id']}", headers=h)
+    defaults = [a["handle"] for a in client.get("/api/v1/accounts").json()["items"] if a["is_default"]]
+    assert defaults == ["c"]  # active accounts first, then the oldest
+    client.delete(f"/api/v1/accounts/{third['id']}", headers=h)
+    assert client.get(f"/api/v1/accounts/{second['id']}").json()["is_default"] is True
+
+
+def test_a_derived_profile_link_follows_the_handle(client: TestClient) -> None:
+    h = csrf(client)
+    derived = client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "old"}, headers=h).json()
+    renamed = client.patch(f"/api/v1/accounts/{derived['id']}", json={"handle": "new"}, headers=h).json()
+    assert renamed["profile_url"] == "https://x.com/new"
+    custom = client.post(
+        "/api/v1/accounts",
+        json={"platform_code": "x", "handle": "me", "profile_url": "https://example.com/me"},
+        headers=h,
+    ).json()
+    kept = client.patch(f"/api/v1/accounts/{custom['id']}", json={"handle": "me2"}, headers=h).json()
+    assert kept["profile_url"] == "https://example.com/me"
+
+
+def test_a_lost_race_is_a_conflict_not_a_crash(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from banyan.services import accounts
+
+    h = csrf(client)
+    client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "dup"}, headers=h)
+    # as if another request inserted the same handle between our check and our insert
+    monkeypatch.setattr(accounts, "_ensure_handle_free", lambda *args: None)
+    raced = client.post("/api/v1/accounts", json={"platform_code": "x", "handle": "dup"}, headers=h)
+    assert raced.status_code == 409 and raced.json()["error"]["code"] == "ACCOUNT_CONFLICT"

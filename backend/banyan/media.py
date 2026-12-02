@@ -39,6 +39,27 @@ _PILLOW_FORMATS = {
 }
 
 
+# MP4 major brands. HEIC / AVIF (heic, heix, mif1, msf1, avif, avis) fall through to 415: platforms
+# do not take them, and converting them is not worth a dependency.
+_MP4_BRANDS = frozenset(
+    {
+        b"isom",
+        b"iso2",
+        b"iso4",
+        b"iso5",
+        b"iso6",
+        b"mp41",
+        b"mp42",
+        b"avc1",
+        b"dash",
+        b"M4V ",
+        b"MSNV",
+        b"3gp4",
+        b"3gp5",
+    }
+)
+
+
 @dataclass(frozen=True)
 class Sniffed:
     kind: str  # image | video | audio | document
@@ -120,12 +141,14 @@ def sniff(path: Path, filename: str = "") -> Sniffed:
         pass
     head = _head(path)
     if head[4:8] == b"ftyp":
+        # ISO-BMFF is shared by MP4 and by HEIC / AVIF stills, so go by the major brand.
         brand = head[8:12]
         if brand in (b"M4A ", b"M4B "):
             return Sniffed("audio", "audio/mp4", "m4a")
         if brand == b"qt  ":
             return Sniffed("video", "video/quicktime", "mov")
-        return Sniffed("video", "video/mp4", "mp4")
+        if brand in _MP4_BRANDS:
+            return Sniffed("video", "video/mp4", "mp4")
     if head.startswith(b"\x1a\x45\xdf\xa3"):
         return Sniffed("video", "video/webm", "webm")
     if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
@@ -162,10 +185,22 @@ def _is_text(path: Path, limit: int = 4 * CHUNK) -> bool:
     return not start.startswith(("<!doctype", "<html", "<svg", "<?xml", "<script"))
 
 
+# What Pillow raises for a file whose header is fine but whose data is not (truncated, corrupt).
+_DECODE_ERRORS = (OSError, ValueError, SyntaxError, EOFError)
+
+
+def _invalid_image(error: Exception) -> ApiError:
+    return ApiError(422, "INVALID_IMAGE", "The image could not be read; it may be damaged or cut off")
+
+
 def probe_image(path: Path) -> Probe:
-    with Image.open(path) as image:
-        upright = ImageOps.exif_transpose(image)
-        return Probe(width=upright.width, height=upright.height)
+    try:
+        with Image.open(path) as image:
+            upright = ImageOps.exif_transpose(image)
+            upright.load()
+            return Probe(width=upright.width, height=upright.height)
+    except _DECODE_ERRORS as error:
+        raise _invalid_image(error) from error
 
 
 def probe_av(path: Path) -> Probe:
@@ -212,12 +247,15 @@ def place(received: Received, data_dir: Path, material_id: uuid.UUID, sniffed: S
 
 def make_thumbnail(data_dir: Path, relative: Path) -> None:
     source = data_dir / relative
-    with Image.open(source) as image:
-        upright = ImageOps.exif_transpose(image)
-        upright.thumbnail((THUMB_EDGE, THUMB_EDGE))
-        if upright.mode not in ("RGB", "RGBA"):
-            upright = upright.convert("RGBA" if "transparency" in upright.info else "RGB")
-        upright.save(source.with_name("thumb.webp"), "WEBP", quality=82)
+    try:
+        with Image.open(source) as image:
+            upright = ImageOps.exif_transpose(image)
+            upright.thumbnail((THUMB_EDGE, THUMB_EDGE))
+            if upright.mode not in ("RGB", "RGBA"):
+                upright = upright.convert("RGBA" if "transparency" in upright.info else "RGB")
+            upright.save(source.with_name("thumb.webp"), "WEBP", quality=82)
+    except _DECODE_ERRORS as error:
+        raise _invalid_image(error) from error
 
 
 def remove_dir(data_dir: Path, material_id: uuid.UUID) -> None:
