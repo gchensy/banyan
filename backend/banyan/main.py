@@ -12,7 +12,7 @@ from .db.base import Database
 from .errors import install_error_handlers
 from .keys import load_keys
 from .middleware import RequestGuardMiddleware
-from .routes import audit_logs, auth, health, tokens, users
+from .routes import audit_logs, auth, health, platforms, tokens, users
 from .services import identity
 from .worker import Worker
 
@@ -61,6 +61,13 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.login_throttle = identity.LoginThrottle()
     install_error_handlers(app)
     app.add_middleware(RequestGuardMiddleware, allowed=settings.allowed_host_names)
-    for router in (health.router, auth.router, users.router, tokens.router, audit_logs.router):
+    for router in (
+        health.router,
+        auth.router,
+        users.router,
+        tokens.router,
+        audit_logs.router,
+        platforms.router,
+    ):
         app.include_router(router, prefix=API_PREFIX)
     return app

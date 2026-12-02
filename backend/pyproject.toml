@@ -39,6 +39,8 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+# Vendored third-party code is kept as published (see THIRD_PARTY_NOTICES.md).
+extend-exclude = ["banyan/platforms/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
@@ -51,8 +53,12 @@ known-local-folder = ["queue_helpers"]
 [tool.mypy]
 strict = true
 packages = ["banyan"]
-exclude = ["banyan/migrations/"]
+exclude = ["banyan/migrations/", "banyan/platforms/vendor/"]
 
 [[tool.mypy.overrides]]
 module = ["uuid6"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["banyan.platforms.vendor.*"]
+follow_imports = "skip"
