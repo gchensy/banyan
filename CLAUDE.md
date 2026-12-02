@@ -25,6 +25,7 @@ cd backend && uv sync
 uv run banyan serve                      # API on http://127.0.0.1:8010, migrates first, worker in-process
 uv run banyan worker                     # optional: separate worker process
 uv run banyan db upgrade · db check · db backup   # migrate, dialect + migration status, SQLite snapshot
+uv run banyan create-admin --username … --email …  # first admin without the setup code (BANYAN_ADMIN_PASSWORD or prompt)
 uv run banyan seed-demo                  # (planned) demo user, accounts, content, materials
 BANYAN_TOKEN=… uv run banyan mcp         # (planned) MCP over stdio for agents (token via env, not argv)
 uv run alembic revision --autogenerate --rev-id 0002 -m "…"   # next number; keeps 0001, 0002, … in order
