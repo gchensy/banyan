@@ -25,7 +25,7 @@
 | --- | --- |
 | 账号 | 接入账号但不保存密码；看登录健康度和粉丝增长 |
 | 内容 | 一份母稿，每个平台一份经过校验的变体，发出前必须人审 |
-| 同步发布 | 先填后发：可插拔的发布通道——手动、MultiPost 本地 API、MCP 服务、官方 API |
+| 同步发布 | 先填后发：可插拔的发布通道——手动、Banyan 自带的浏览器扩展（只预填）、社区 MCP 服务、X 官方 API |
 | 数据分析 | 单篇指标随时间变化、账号增长、"这个话题在哪个平台赢" |
 | 素材库 | 图片、封面、钩子、标签组、对标收藏，带使用记录 |
 | MCP 与 Agent | Banyan 既是 MCP server（让 agent 跑内容运营闭环），也是 MCP client（社区 MCP 服务变成发布通道） |
@@ -52,7 +52,7 @@ docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan
 | 形态 | 数据库 | 适合 |
 | --- | --- | --- |
 | Docker | SQLite（默认）或 PostgreSQL | 服务器、NAS、常驻运行 |
-| 桌面客户端 · macOS / Windows / Linux（Tauri） | SQLite | 个人创作者；能直接联动本机 MultiPost |
+| 桌面客户端 · macOS / Windows / Linux（Tauri） | SQLite | 个人创作者；能直接拉起本机的 stdio MCP 服务 |
 | 命令行 · `uv tool install banyan-platform` | SQLite | 开发者 |
 
 ## 技术栈

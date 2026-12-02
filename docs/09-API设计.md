@@ -13,13 +13,13 @@
 | 幂等 | v1 只有创建发布任务支持 `Idempotency-Key` 头，而且**必须带**。键存在 `publish_jobs.idempotency_key`：同一用户同一个键再次请求，返回已有的任务（`200`）；请求体不同返回 `409 IDEMPOTENCY_CONFLICT` |
 | 并发写 | 变体写入带版本：`PUT /contents/{id}/variants/{platform}` 要求 `If-Match: <version>`，版本过期返回 `409 VERSION_CONFLICT` |
 | 鉴权 | Web：会话 Cookie `banyan_session`（`HttpOnly`、`SameSite = Lax`，`BANYAN_COOKIE_SECURE` 时加 `Secure`）。改状态的请求还要带 `X-CSRF-Token` 头，值等于可读 Cookie `banyan_csrf`；它是用 `BANYAN_SECRET_KEY` 对会话 id 做的 HMAC（绑定会话的双提交），对不上返回 `403 CSRF_FAILED`。Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)），带令牌的请求不用 CSRF 头。两者同时出现时以令牌为准 |
-| 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用 |
+| 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用。带 `Authorization` 头的请求不做 Origin 检查（阶段 P2 随扩展实现）：浏览器扩展从 `chrome-extension://` 发来的请求要能通过，而跨站网页不经 CORS 预检发不出自定义的 `Authorization` 头，所以这不放宽 CSRF 防护 |
 | 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段） |
 | 界面 | 生产环境由后端同源托管在 `/`：除 `/api`、`/mcp` 外的路径一律回退到 `index.html`，交给前端路由 |
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
 
-**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的 webview）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 与 `browser` 通道、创建 token、开启 `allow_agent_submit`、勾选 `auto_submit`、`resolve` 结果未知的目标、手动通道的 `manual-done`）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
+**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的 webview）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 类 MCP 通道、配对浏览器扩展、创建 token、开启 `allow_agent_submit`、勾选 `auto_submit`、`resolve` 结果未知的目标、手动通道的 `manual-done`）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
 
 ## 2. 端点总表
 
@@ -38,10 +38,12 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
 | 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
 | 账号 | `PATCH /accounts/{id}/channels/{channel_id}` · `DELETE /accounts/{id}/channels/{channel_id}` | 设默认发布 / 采集通道（`is_default_publish` / `is_default_collect`）；解除挂接 | write |
-| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 / 修改 stdio 类 MCP 通道与 `browser` 通道**只接受人的会话**（返回待确认的命令，需勾选风险确认），token 调用 `403 HUMAN_ONLY` | admin |
+| 通道 | `GET /channels` · `POST /channels` · `GET /channels/{id}` · `PATCH /channels/{id}` · `DELETE /channels/{id}` | CRUD；创建 / 修改 stdio 类 MCP 通道与创建扩展通道（返回一次性配对码）**只接受人的会话**，stdio 命令需勾选风险确认；token 调用 `403 HUMAN_ONLY` | admin |
 | 通道 | `POST /channels/{id}/check` | 健康检查并刷新 `capabilities` | admin |
 | 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步）；member 只能对共享通道调用 | admin，共享通道 write |
 | 通道 | `POST /channels/{id}/link` | 把远端账号挂接为调用者自己的本地账号（body：`remote_account_ids[]`）；member 只能挂到 `is_shared` 的通道 | admin，共享通道 write |
+| 通道 | `POST /channels/{id}/accounts` | 把调用者已有的本地账号挂到浏览器扩展通道（body：`account_ids[]`）；扩展没有远端账号可列，所以不走上面两步 | write |
+| 浏览器扩展 | `GET /extension/tasks`（领任务，同时刷新通道健康）· `GET /extension/tasks/{id}/media/{n}`（下载素材）· `POST /extension/tasks/{id}/filled`（已填好，附没能填的字段）· `POST /extension/tasks/{id}/failed` · `POST /extension/tasks/{id}/published`（附回收到的 `post_url`） | 只接受扩展的配对凭据（`Authorization: Bearer banyan_ext_…`），只看得到本通道的任务，调不了其他 API（[05 §5.2](05-内容与同步发布.md#52-extensionbanyan-浏览器扩展只预填不提交)）。阶段 P2 实现 | 扩展凭据 |
 | 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD | read / write |
 | 内容 | `PUT /contents/{id}/variants/{platform}` | 写入 / 覆盖变体，自动校验；必须带 `If-Match: <version>` | write |
 | 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验 | read |
@@ -101,7 +103,7 @@ Content-Type: application/json
   "status": "active",
   "targets": [
     { "id": "0198a1d1-…", "platform": "xiaohongshu", "account": {"display_name": "…"}, "channel": "manual", "state": "pending" },
-    { "id": "0198a1d2-…", "platform": "x", "account": {"display_name": "…"}, "channel": "multipost", "state": "pending" }
+    { "id": "0198a1d2-…", "platform": "x", "account": {"display_name": "…"}, "channel": "extension", "state": "pending" }
   ]
 }
 ```
@@ -126,7 +128,7 @@ POST /api/v1/publish-targets/0198a1d1…/confirm
 {
   "error": {
     "code": "CHANNEL_DOWN",
-    "message": "通道「我的 MultiPost」不可用，请确认桌面客户端已启动",
+    "message": "通道「我的 Chrome 扩展」不在线，请打开装了扩展的浏览器",
     "details": { "channel_id": "0198…", "health": "down" }
   }
 }
