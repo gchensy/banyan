@@ -35,6 +35,34 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** Methods the backend lets through without a CSRF token (docs/09 §1). */
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const CSRF_COOKIE = "banyan_csrf";
+
+/**
+ * The session's CSRF token, from the readable cookie the backend sets at sign-in (the session cookie
+ * itself is HttpOnly). Read at request time, never cached: it changes with every sign-in.
+ */
+function csrfToken(): string | undefined {
+  for (const part of document.cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === CSRF_COOKIE) return decodeURIComponent(value.join("="));
+  }
+  return undefined;
+}
+
+/**
+ * Cookie-authenticated requests that change state echo the CSRF cookie in `X-CSRF-Token`, or the
+ * backend answers 403 CSRF_FAILED. A request with its own `Authorization` carries no ambient
+ * credentials and needs none (docs/09 §1, "鉴权").
+ */
+function csrfHeader(method: string, headers: Record<string, string> | undefined): Record<string, string> {
+  if (SAFE_METHODS.has(method)) return {};
+  if (headers && Object.keys(headers).some((name) => name.toLowerCase() === "authorization")) return {};
+  const token = csrfToken();
+  return token ? { "X-CSRF-Token": token } : {};
+}
+
 function parseError(status: number, statusText: string, payload: unknown): ApiError {
   const error = (payload as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
   if (error && typeof error.code === "string") {
@@ -47,16 +75,18 @@ function parseError(status: number, statusText: string, payload: unknown): ApiEr
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, signal } = options;
   const form = body instanceof FormData;
+  const method = (options.method ?? (body ? "POST" : "GET")).toUpperCase();
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      method: options.method ?? (body ? "POST" : "GET"),
+      method,
       credentials: "same-origin",
       signal,
       headers: {
         Accept: "application/json",
         // The browser sets the multipart boundary itself.
         ...(body && !form ? { "Content-Type": "application/json" } : {}),
+        ...csrfHeader(method, options.headers),
         ...options.headers,
       },
       body: body === undefined ? undefined : form ? body : JSON.stringify(body),
