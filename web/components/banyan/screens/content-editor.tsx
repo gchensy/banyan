@@ -646,6 +646,7 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
                         {r?.body_max ? (
                           <CountBar compact count={bodyCount(v)} max={r.body_max} label={t("editor.count.body")} />
                         ) : null}
+                        <TargetMarks targets={variant.targets} />
                       </span>
                     </Tab>
                   );
@@ -814,5 +815,22 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
         }}
       />
     </>
+  );
+}
+
+/**
+ * "已发 n / 失败 n" on a platform tab (docs/10 §4): from the variant's publish targets, which are not
+ * the variant's own status.
+ */
+function TargetMarks({ targets }: { targets: Variant["targets"] }) {
+  const { t } = useI18n();
+  const published = targets?.success ?? 0;
+  const failed = targets?.failed ?? 0;
+  if (!published && !failed) return null;
+  return (
+    <span className="flex items-center gap-1.5 text-caption-2-medium">
+      {published > 0 && <span className="text-status-lime-text">{t("editor.targets.published", { count: published })}</span>}
+      {failed > 0 && <span className="text-text-error-primary">{t("editor.targets.failed", { count: failed })}</span>}
+    </span>
   );
 }

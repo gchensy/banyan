@@ -37,9 +37,13 @@ export function formatDate(iso: string, locale: Locale): string {
 }
 
 /** A `date` (YYYY-MM-DD, no time zone) as the reader's calendar day. */
-export function formatDay(day: string, locale: Locale): string {
+export function formatDay(day: string, locale: Locale, withYear = true): string {
   const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+  return new Date(y, m - 1, d).toLocaleDateString(locale, {
+    ...(withYear ? { year: "numeric" } : {}),
+    month: "short",
+    day: "numeric",
+  });
 }
 
 /** Whole days from today until a YYYY-MM-DD date, in the reader's time zone; negative once past. */
@@ -98,22 +102,4 @@ export function fromLocalInput(value: string): string | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-/**
- * The calendar day of an instant that is a midnight in the server's time zone (`BANYAN_TIMEZONE`),
- * such as the start of a week in the overview. The browser does not know that zone, but a midnight
- * gives it away: the UTC time of day is the offset. Formatting in the reader's own zone instead would
- * show Sunday for a Monday whenever the two zones are far apart.
- */
-export function formatServerDay(iso: string, locale: Locale, withYear = true): string {
-  const at = new Date(iso);
-  const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
-  const offset = minutes === 0 ? 0 : minutes <= 12 * 60 ? -minutes : 24 * 60 - minutes;
-  return new Date(at.getTime() + offset * 60_000).toLocaleDateString(locale, {
-    timeZone: "UTC",
-    ...(withYear ? { year: "numeric" } : {}),
-    month: "short",
-    day: "numeric",
-  });
 }

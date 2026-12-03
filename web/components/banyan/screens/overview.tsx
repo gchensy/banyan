@@ -13,18 +13,19 @@ import type { ReactNode } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
 import { ButtonLink } from "@/components/base/buttons/button";
-import { api, API_BASE, type Schemas } from "@/lib/api";
-import { formatDate, formatDateTime, formatRelative, formatServerDay } from "@/lib/format";
+import { API_BASE, type Schemas } from "@/lib/api";
+import { formatDate, formatDateTime, formatDay, formatRelative } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
-import { platformName, useOverview, usePlatforms, type Platform, type PostMetrics, type Target } from "@/lib/queries";
+import { platformName, useOverview, usePlatforms, type Platform, type PostMetrics } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 import { directionalIconClass } from "@/utils/directional-icon";
 
 import { formatCount, formatRate, WINDOW_LABEL } from "../analytics/numbers";
-import { AppLink, appLink, navigate } from "../link";
+import { AppLink, appLink } from "../link";
 import { PageHeader, Panel } from "../page";
 import { PlatformMark } from "../platform-mark";
+import { targetErrorText } from "../publish/errors";
 import { ErrorState, Skeleton } from "../ui/states";
 
 type TargetTodo = Schemas["TargetTodo"];
@@ -98,7 +99,7 @@ export function OverviewScreen() {
           {t("overview.rankedNote", { count: data.cards.ranked_posts })}
         </p>
       )}
-      <ThisWeekPanel posts={data.this_week} weekStart={data.week_start} platforms={list} />
+      <ThisWeekPanel posts={data.this_week} weekStart={data.week_start_date} platforms={list} />
     </>
   );
 }
@@ -107,33 +108,12 @@ function PostMark({ code, platforms }: { code: string; platforms: Platform[] }) 
   return <PlatformMark code={code} platform={platforms.find((p) => p.code === code)} size="sm" />;
 }
 
-/**
- * Due and missed readings name a target but not its job, so the link looks the job up when used
- * (`GET /publish-targets/{id}`), then opens the job with that target's numbers.
- */
-function TargetLink({ targetId, jobId, children }: { targetId: string; jobId?: string; children: ReactNode }) {
-  if (jobId) {
-    return (
-      <AppLink href={`/publish/${jobId}?target=${targetId}`} className={ROW}>
-        {children}
-      </AppLink>
-    );
-  }
+/** A target on its job's page, highlighted, with its numbers open when it is published. */
+function TargetLink({ targetId, jobId, children }: { targetId: string; jobId: string; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      className={ROW}
-      onClick={async () => {
-        try {
-          const target = await api<Target>(`/publish-targets/${encodeURIComponent(targetId)}`);
-          navigate(`/publish/${target.job_id}?target=${targetId}`);
-        } catch {
-          navigate("/publish");
-        }
-      }}
-    >
+    <AppLink href={`/publish/${jobId}?target=${targetId}`} className={ROW}>
       {children}
-    </button>
+    </AppLink>
   );
 }
 
@@ -164,7 +144,7 @@ function TodoPanel({ todo, platforms }: { todo: Schemas["Todo"]; platforms: Plat
           <span className="truncate text-caption-1-regular text-text-tertiary">
             {platformName(platforms.find((p) => p.code === item.platform_code), item.platform_code, locale)} · {item.account_name} ·{" "}
             {formatRelative(item.updated_at, locale)}
-            {item.error ? ` · ${item.error}` : ""}
+            {targetErrorText(item, t) ? ` · ${targetErrorText(item, t)}` : ""}
           </span>
         </span>
         <RiArrowRightSLine className={cx("size-4 shrink-0 text-foreground-icon-tertiary", directionalIconClass(RiArrowRightSLine))} aria-hidden />
@@ -174,7 +154,7 @@ function TodoPanel({ todo, platforms }: { todo: Schemas["Todo"]; platforms: Plat
 
   const dueRow = (item: DueMetrics, missed: boolean) => (
     <li key={`${item.target_id}-${item.window_kind}`}>
-      <TargetLink targetId={item.target_id}>
+      <TargetLink targetId={item.target_id} jobId={item.job_id}>
         <PostMark code={item.platform_code} platforms={platforms} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body-2-medium text-text-primary">{item.content_title || t("contents.untitled")}</span>
@@ -329,8 +309,8 @@ function CadencePanel({ cadence, due, missed }: { cadence: Schemas["CadenceWeek"
     <Panel title={t("overview.cadence")}>
       <ul className="flex flex-col gap-2" aria-label={t("overview.cadence")}>
         {cadence.map((week) => (
-          <li key={week.week_start} className="flex items-center gap-2 text-caption-1-regular">
-            <span className="w-14 shrink-0 whitespace-nowrap text-text-tertiary">{formatServerDay(week.week_start, locale, false)}</span>
+          <li key={week.week_start_date} className="flex items-center gap-2 text-caption-1-regular">
+            <span className="w-14 shrink-0 whitespace-nowrap text-text-tertiary">{formatDay(week.week_start_date, locale, false)}</span>
             <span className="relative h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-background-tertiary-default">
               <span className="absolute inset-y-0 start-0 rounded-full bg-accent-500" style={{ width: `${(week.posts / max) * 100}%` }} />
             </span>
@@ -354,7 +334,7 @@ function CadencePanel({ cadence, due, missed }: { cadence: Schemas["CadenceWeek"
 function ThisWeekPanel({ posts, weekStart, platforms }: { posts: PostMetrics[]; weekStart: string; platforms: Platform[] }) {
   const { t, locale } = useI18n();
   return (
-    <Panel title={t("overview.thisWeek", { date: formatServerDay(weekStart, locale) })}>
+    <Panel title={t("overview.thisWeek", { date: formatDay(weekStart, locale) })}>
       {posts.length === 0 ? (
         <p className="text-body-2-regular text-text-tertiary">{t("overview.thisWeekEmpty")}</p>
       ) : (
@@ -402,7 +382,7 @@ function ThisWeekPanel({ posts, weekStart, platforms }: { posts: PostMetrics[]; 
                     {post.metrics ? (
                       `${t(WINDOW_LABEL[post.metrics.window_kind])} · ${formatRelative(post.metrics.captured_at, locale)}`
                     ) : (
-                      <TargetLink targetId={post.target_id}>
+                      <TargetLink targetId={post.target_id} jobId={post.job_id}>
                         <span className="ms-auto text-caption-1-medium text-text-secondary underline underline-offset-2">
                           {t("overview.enterNumbers")}
                         </span>
