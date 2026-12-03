@@ -21,7 +21,7 @@ pnpm gen:api      # regenerate lib/api-types.ts from a running backend's /api/op
 | `app/[[...slug]]/page.tsx` | The only page: exported once as `out/index.html`, which the backend serves for every UI path |
 | `components/banyan/routes.tsx` | The route table, matched against `usePathname()`; add a screen here |
 | `components/banyan/link.tsx` | `AppLink`, `appLink()`, `navigate()`: in-app navigation through `history.pushState` |
-| `components/banyan/` | Project components: shell, auth gate, screens, `materials/`, `contents/` (the editor's columns, drafts, issue copy) |
+| `components/banyan/` | Project components: shell, auth gate, screens, `materials/`, `contents/` (the editor's columns, drafts, issue copy), `publish/` (job dialog, target cards, manual package, metrics entry), `analytics/` |
 | `components/banyan/ui/` | Modal, drawer, notices, confirm, empty and error states (React Aria, BoardUI surfaces) |
 | `components/{base,application,foundations}` | BoardUI source, MIT, see below |
 | `lib/api.ts` · `lib/api-types.ts` | The one fetch client; generated OpenAPI types (do not edit) |

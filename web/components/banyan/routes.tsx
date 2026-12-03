@@ -14,6 +14,8 @@ import { LoginScreen } from "./screens/login";
 import { MaterialsScreen } from "./screens/materials";
 import { NotFoundScreen } from "./screens/not-found";
 import { OverviewScreen } from "./screens/overview";
+import { PublishScreen } from "./screens/publish";
+import { PublishJobScreen } from "./screens/publish-job";
 import { SetupScreen } from "./screens/setup";
 
 export interface ScreenProps {
@@ -33,6 +35,8 @@ export const ROUTES: readonly Route[] = [
   { path: "/", screen: OverviewScreen },
   { path: "/contents", screen: ContentsScreen },
   { path: "/contents/[id]", screen: ContentEditorScreen },
+  { path: "/publish", screen: PublishScreen },
+  { path: "/publish/[jobId]", screen: PublishJobScreen },
   { path: "/accounts", screen: AccountsScreen },
   { path: "/materials", screen: MaterialsScreen },
 ];

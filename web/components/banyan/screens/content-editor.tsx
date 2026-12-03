@@ -8,6 +8,7 @@ import {
   RiInboxUnarchiveLine,
   RiMore2Fill,
   RiRobot2Line,
+  RiSendPlaneLine,
 } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +35,7 @@ import {
 import { composeBody, countText, type ContentRules } from "@/lib/rules";
 import { useDebounced } from "@/lib/use-debounced";
 
+import { ContentPerformance } from "../analytics/content-performance";
 import { ChecksPanel } from "../contents/checks-panel";
 import { CountBar } from "../contents/count-bar";
 import {
@@ -52,6 +54,7 @@ import { VariantPanel, type FieldRefs } from "../contents/variant-panel";
 import { appLink, navigate } from "../link";
 import { PageHeader, Panel } from "../page";
 import { PlatformMark } from "../platform-mark";
+import { PublishDialog } from "../publish/publish-dialog";
 import type { ScreenProps } from "../routes";
 import { ConfirmDelete } from "../ui/confirm";
 import { Modal } from "../ui/modal";
@@ -172,6 +175,7 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
   const [newType, setNewType] = useState<ContentType | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const refs = useRef<FieldRefs>(new Map());
 
   const setContent = useCallback(
@@ -479,6 +483,14 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
             <ButtonLink variant="secondary" size="small" leadingIcon={RiArrowLeftLine} {...appLink("/contents")}>
               {t("common.back")}
             </ButtonLink>
+            <Button
+              size="small"
+              leadingIcon={RiSendPlaneLine}
+              disabled={!variants.some((v) => v.status === "approved") || archived}
+              onClick={() => setPublishing(true)}
+            >
+              {t("editor.publish")}
+            </Button>
             <Dropdown isOpen={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownTrigger
                 aria-label={t("editor.contentMenu")}
@@ -666,6 +678,10 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
           </Panel>
         )}
       </div>
+
+      {content.published_at && <ContentPerformance contentId={content.id} />}
+
+      {publishing && <PublishDialog content={content} platforms={platforms} onClose={() => setPublishing(false)} />}
 
       {merging && current && currentView && (
         <MergeDialog
