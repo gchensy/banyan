@@ -7,9 +7,10 @@ import { TemplateCopyProvider } from "@/components/foundations/template-copy/tem
 import { translateBoardUI } from "@/lib/i18n/boardui";
 import { I18nProvider, useI18n } from "@/lib/i18n/provider";
 
-import { AppShell } from "./app-shell";
-import { BanyanMark } from "./logo";
+import { useUnauthenticatedListener } from "./auth";
 import { RouteView } from "./routes";
+import { Splash } from "./splash";
+import { NoticeProvider } from "./ui/notice";
 
 const subscribeNever = () => () => {};
 
@@ -26,12 +27,9 @@ function useInBrowser(): boolean {
   );
 }
 
-function Splash() {
-  return (
-    <div className="flex h-dvh items-center justify-center bg-background-full">
-      <BanyanMark className="size-10 animate-pulse" />
-    </div>
-  );
+function AuthListener() {
+  useUnauthenticatedListener();
+  return null;
 }
 
 function BoardUICopy({ children }: { children: ReactNode }) {
@@ -51,9 +49,10 @@ export function App() {
     <QueryClientProvider client={client}>
       <I18nProvider>
         <BoardUICopy>
-          <AppShell>
+          <NoticeProvider>
+            <AuthListener />
             <RouteView />
-          </AppShell>
+          </NoticeProvider>
         </BoardUICopy>
       </I18nProvider>
     </QueryClientProvider>
