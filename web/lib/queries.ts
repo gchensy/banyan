@@ -60,6 +60,27 @@ export type BookmarkStatus = Bookmark["status"];
 /** The board's columns in order (docs/07 §7); `dropped` is shown on request. */
 export const IDEA_STATUSES: readonly IdeaStatus[] = ["inbox", "researching", "scheduled", "writing", "done", "dropped"];
 export const BOOKMARK_STATUSES: readonly BookmarkStatus[] = ["inbox", "analyzed", "adapted"];
+
+export type User = Schemas["UserOut"];
+export type Role = User["role"];
+export type UserStatus = User["status"];
+export type SignupMode = Schemas["SetupStateOut"]["signup_mode"];
+export type ApiToken = Schemas["TokenOut"];
+export type Scope = ApiToken["scopes"][number];
+export type AuditLog = Schemas["AuditLogOut"];
+export type WordlistName = Schemas["WordlistOut"]["name"];
+
+export const USER_STATUSES: readonly UserStatus[] = ["pending", "active", "disabled"];
+export const SCOPES: readonly Scope[] = ["read", "write", "publish", "admin"];
+/**
+ * What each role may hand to a token, as `actors.py` has it. Only to grey out the boxes a role
+ * cannot tick; the server checks again (422 INVALID_SCOPES) and a token never exceeds its owner's role.
+ */
+export const ROLE_SCOPES: Record<Role, readonly Scope[]> = {
+  admin: SCOPES,
+  member: ["read", "write", "publish"],
+};
+export const WORDLISTS: readonly WordlistName[] = ["sensitive", "commercial"];
 /** Bookmarks can come from platforms Banyan does not publish to (docs/07 §8). */
 export const OTHER_PLATFORM = "other";
 
@@ -92,6 +113,14 @@ export const keys = {
   bookmarks: (filter: BookmarkFilter) => ["bookmarks", "list", filter] as const,
   bookmarksAll: ["bookmarks"] as const,
   ideaContents: ["contents", "from-idea"] as const,
+  tokens: (all: boolean) => ["api-tokens", all] as const,
+  tokensAll: ["api-tokens"] as const,
+  wordlist: (name: WordlistName) => ["wordlists", name] as const,
+  users: (filter: UserFilter) => ["users", "list", filter] as const,
+  usersAll: ["users"] as const,
+  everyone: ["users", "everyone"] as const,
+  pendingUsers: ["users", "pending"] as const,
+  auditLogs: (filter: AuditFilter) => ["audit-logs", filter] as const,
 };
 
 /** The signed-in person, or null when there is no valid session. */
@@ -327,5 +356,88 @@ export function useIdeaContents() {
         if (items.length >= page.total || page.items.length === 0) return items;
       }
     },
+  });
+}
+
+/** Your API tokens, newest first; an administrator may ask for everyone's (docs/09 §2). */
+export function useTokens(all: boolean) {
+  return useQuery({
+    queryKey: keys.tokens(all),
+    queryFn: ({ signal }) => api<ApiToken[]>(`/api-tokens${searchParams({ all: all || null })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useWordlist(name: WordlistName) {
+  return useQuery({
+    queryKey: keys.wordlist(name),
+    queryFn: ({ signal }) => api<Schemas["WordlistOut"]>(`/wordlists/${name}`, { signal }),
+  });
+}
+
+export interface UserFilter {
+  status: UserStatus | null;
+  limit: number;
+  offset: number;
+}
+
+export function useUsers(filter: UserFilter) {
+  return useQuery({
+    queryKey: keys.users(filter),
+    queryFn: ({ signal }) => api<Schemas["Page_UserOut_"]>(`/users${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * Every user, for putting names on ids (audit actors and targets, other people's tokens). Admins
+ * only. People on one instance are few, so this walks the pages.
+ */
+export function useEveryone(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.everyone,
+    enabled,
+    queryFn: async ({ signal }) => {
+      const items: User[] = [];
+      for (let offset = 0; ; offset += MAX_LIMIT) {
+        const page = await api<Schemas["Page_UserOut_"]>(`/users${searchParams({ limit: MAX_LIMIT, offset })}`, { signal });
+        items.push(...page.items);
+        if (items.length >= page.total || page.items.length === 0) return items;
+      }
+    },
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * How many sign-ups wait for approval, for the badge in the sidebar. Read once per visit, after
+ * changes to users and whenever the users screen opens (`fresh`), never on a timer (docs/13 §1.1).
+ */
+export function usePendingUsers(enabled: boolean, { fresh = false }: { fresh?: boolean } = {}) {
+  return useQuery({
+    queryKey: keys.pendingUsers,
+    enabled,
+    refetchOnMount: fresh ? "always" : true,
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_UserOut_"]>(`/users${searchParams({ status: "pending", limit: 1 })}`, { signal }),
+    select: (page) => page.total,
+    staleTime: 60_000,
+  });
+}
+
+export interface AuditFilter {
+  actor_id: string | null;
+  action: string | null;
+  target_type: string | null;
+  target_id: string | null;
+  limit: number;
+  offset: number;
+}
+
+export function useAuditLogs(filter: AuditFilter) {
+  return useQuery({
+    queryKey: keys.auditLogs(filter),
+    queryFn: ({ signal }) => api<Schemas["Page_AuditLogOut_"]>(`/audit-logs${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
   });
 }

@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { api, errorMessage } from "@/lib/api";
+import { MIN_PASSWORD, USERNAME } from "@/lib/identity";
 import { useI18n } from "@/lib/i18n/provider";
 import { keys, useMe, useSetupState } from "@/lib/queries";
 
@@ -16,10 +17,6 @@ import { navigate } from "../link";
 import { Splash } from "../splash";
 import { ErrorState } from "../ui/states";
 import { FormError } from "../ui/form-error";
-
-/** The backend's rule (services/identity.py), checked here only to say so before submitting. */
-const USERNAME = /^[a-z0-9][a-z0-9._-]{2,31}$/;
-const MIN_PASSWORD = 10;
 
 /**
  * `/setup`: the first administrator, while the users table is empty. The one-time code is printed in

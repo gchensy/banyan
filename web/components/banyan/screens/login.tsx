@@ -12,7 +12,7 @@ import { keys, useMe, useSetupState } from "@/lib/queries";
 
 import { AuthFrame } from "../auth-frame";
 import { forgetUserData, safeNext } from "../auth";
-import { navigate } from "../link";
+import { AppLink, navigate } from "../link";
 import { Splash } from "../splash";
 import { FormError } from "../ui/form-error";
 
@@ -76,6 +76,18 @@ export function LoginScreen() {
         <Button type="submit" leadingIcon={RiLoginBoxLine} disabled={busy || !login.trim() || !password}>
           {busy ? t("auth.signingIn") : t("auth.signIn")}
         </Button>
+        {/* Only where sign-up would succeed; a closed instance shows no dead-end link. */}
+        {setup.data && setup.data.signup_mode !== "closed" && (
+          <p className="text-center text-body-2-regular text-text-secondary">
+            {t("auth.noAccount")}{" "}
+            <AppLink
+              href="/signup"
+              className="rounded-sm text-status-blue-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+            >
+              {t("auth.signUp")}
+            </AppLink>
+          </p>
+        )}
       </form>
     </AuthFrame>
   );

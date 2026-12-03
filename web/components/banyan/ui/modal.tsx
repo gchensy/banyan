@@ -15,6 +15,7 @@ export function Modal({
   description,
   children,
   wide = false,
+  dismissable = true,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -23,13 +24,16 @@ export function Modal({
   children: ReactNode;
   /** A wider dialog for forms with several sections. */
   wide?: boolean;
+  /** False keeps it open on an outside click or Escape, for something that must not be lost by accident. */
+  dismissable?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <ModalOverlay
       isOpen={isOpen}
       onOpenChange={(open) => !open && onClose()}
-      isDismissable
+      isDismissable={dismissable}
+      isKeyboardDismissDisabled={!dismissable}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
     >
       <AriaModal
