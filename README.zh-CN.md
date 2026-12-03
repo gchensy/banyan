@@ -47,6 +47,8 @@
 # Docker：一个进程、一个卷，默认 SQLite。
 # 密钥在首次启动时生成并保存在卷里；想自己提供见 docs/13 §3.2
 docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan:latest
+# 镜像发布之前，先在本仓库构建，再把上面的镜像名换成 banyan：
+docker build -t banyan .
 ```
 
 | 形态 | 数据库 | 适合 |

@@ -1,0 +1,22 @@
+# An allowlist: the image is built from these and nothing else, so local data, .env files, private
+# notes, node_modules and worktrees never reach the build context, let alone a layer.
+*
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/README.md
+!backend/banyan/
+!web/
+
+# Build output and caches inside what the allowlist lets in.
+web/node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+web/*.tsbuildinfo
+**/__pycache__/
+**/*.pyc
+**/.env
+**/.env.*
+**/.DS_Store

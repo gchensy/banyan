@@ -1,4 +1,4 @@
-"""The FastAPI application: REST under /api/v1, and (later) MCP and the exported UI on the same port."""
+"""The FastAPI application: REST under /api/v1, the exported UI, and (later) MCP, on one port."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import __version__, setup
+from . import __version__, setup, webui
 from .config import Settings, get_settings
 from .db.base import Database
 from .errors import install_error_handlers
@@ -98,4 +98,6 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         prefix=API_PREFIX,
         max_body_size=settings.max_upload_mb * MIB + MULTIPART_OVERHEAD,
     )
+    # Paths no route claims fall through to the exported UI, on the same port (docs/10 §10).
+    webui.install(app, settings)
     return app

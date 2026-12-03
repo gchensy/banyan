@@ -52,6 +52,8 @@ One code base, three shapes. All of them serve the UI, the REST API and MCP on a
 # Docker: one process, one volume, SQLite by default.
 # Keys are generated on first start and kept in the volume; see docs/13 §3.2 to supply your own.
 docker run -d -p 127.0.0.1:8010:8010 -v banyan-data:/data ghcr.io/gchensy/banyan:latest
+# Until images are published, build it from this repository and run `banyan` instead:
+docker build -t banyan .
 ```
 
 | Shape | Database | Best for |

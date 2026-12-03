@@ -14,7 +14,8 @@ docs are the source of truth for names, states and boundaries.
 
 Roadmap P1 in progress (see `docs/12-路线图.md` §2). The backend skeleton exists: db layer,
 job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL. The `web/` skeleton
-exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`).
+exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`). The
+backend serves the export (`banyan/webui.py`), and the `Dockerfile` builds the single-process image.
 `desktop/` is still a placeholder. Commands marked *(planned)* arrive with their features.
 
 ## Commands
@@ -23,6 +24,7 @@ exists: static export, catch-all client router, i18n and theme scaffolding (`web
 # Backend — SQLite by default, no external service needed
 cd backend && uv sync
 uv run banyan serve                      # API on http://127.0.0.1:8010, migrates first, worker in-process
+BANYAN_WEB_DIR=../web/out uv run banyan serve   # the exported UI on the same port (after pnpm build)
 uv run banyan worker                     # optional: separate worker process
 uv run banyan db upgrade · db check · db backup   # migrate, dialect + migration status, SQLite snapshot
 uv run banyan create-admin --username … --email …  # first admin without the setup code (BANYAN_ADMIN_PASSWORD or prompt)
@@ -38,8 +40,10 @@ cd web && pnpm install && pnpm dev       # http://127.0.0.1:3010
 pnpm build                               # static export to web/out
 pnpm gen:api                             # lib/api-types.ts from the running backend's OpenAPI
 
-# Docker
-docker build -t banyan .                 # single-process image; serves the exported UI
+# Docker — one process, one port; keys are generated into the volume on first start
+docker build -t banyan .                 # single-process image (--build-arg WITH_FFMPEG=1 adds ffprobe)
+docker run -p 127.0.0.1:8010:8010 -v banyan-data:/data banyan   # UI at http://127.0.0.1:8010
+scripts/docker-smoke.sh banyan           # what CI runs on the image: health, UI, deep link, 404s, keys kept
 
 # Desktop (macOS / Windows / Linux)
 scripts/build-desktop.sh                 # PyInstaller sidecar + tauri build
