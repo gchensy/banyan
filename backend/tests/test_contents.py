@@ -413,3 +413,5 @@ def test_writing_nothing_leaves_the_variant_empty(client: TestClient) -> None:
     assert filled["status"] == "valid"
     cleared = put(client, cid, "x", 2).json()
     assert cleared["status"] == "empty"
+    no_posts = put(client, cid, "x", 3, extra={"thread": []}).json()
+    assert no_posts["status"] == "empty"  # an empty thread holds nothing either

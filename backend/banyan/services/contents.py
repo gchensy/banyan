@@ -542,7 +542,9 @@ def check_variant(
 
 
 def _is_empty(data: VariantInput) -> bool:
-    return not (data.title.strip() or data.body.strip() or data.tags or data.media or data.extra)
+    # An extra with only empty values (an X thread with no posts) holds nothing either.
+    filled_extra = any(value not in (None, "", [], {}) for value in data.extra.values())
+    return not (data.title.strip() or data.body.strip() or data.tags or data.media or filled_extra)
 
 
 def approve_variant(
