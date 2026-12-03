@@ -124,6 +124,7 @@ class TargetTodo(Model):
     state: str
     error: str | None
     error_code: str | None
+    error_params: dict[str, Any] | None
     updated_at: datetime
 
 

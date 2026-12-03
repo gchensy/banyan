@@ -112,6 +112,7 @@ async def submit(db: Database, job: ClaimedJob) -> None:
             state="failed",
             error=f"The {ticket.channel_kind} channel is not available in this version",
             error_code="CHANNEL_UNAVAILABLE",
+            error_params={"kind": ticket.channel_kind},
         )
         return
     try:

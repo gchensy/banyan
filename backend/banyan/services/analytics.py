@@ -266,6 +266,7 @@ def _target_ref(target: PublishTarget) -> dict[str, Any]:
         "state": target.state,
         "error": target.error,
         "error_code": target.error_code,
+        "error_params": target.error_params,
         "updated_at": _aware(target.updated_at),
     }
 

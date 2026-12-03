@@ -945,6 +945,7 @@ def finish_submit(
     published_at: datetime | None = None,
     error: str | None = None,
     error_code: str = "CHANNEL_REFUSED",
+    error_params: dict[str, Any] | None = None,
 ) -> None:
     with db.session() as session:
         target = _load(session, target_id)
@@ -957,7 +958,8 @@ def finish_submit(
             audit.record(session, None, "publish.success", target_type="publish_target", target_id=target.id)
         elif state == "failed":
             message = error or "The channel refused the post"
-            _fail(target, Problem(error_code, message, {"error": error} if error else {}))
+            params = error_params if error_params is not None else ({"error": error} if error else {})
+            _fail(target, Problem(error_code, message, params))
         else:
             # Asynchronous submits are polled once such channels exist (P2); until then nobody can
             # say whether it went out.
