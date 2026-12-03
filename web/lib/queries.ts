@@ -31,6 +31,18 @@ export const TEXT_KINDS = ["hook", "tagset", "template", "note"] as const;
 export type TextKind = (typeof TEXT_KINDS)[number];
 export const LICENSES: readonly License[] = ["unknown", "original", "licensed", "cc0"];
 
+export type Content = Schemas["ContentOut"];
+export type ContentListItem = Schemas["ContentListItem"];
+export type ContentType = Content["content_type"];
+export type ContentStatus = Content["status"];
+export type Variant = Schemas["VariantOut"];
+export type VariantStatus = Variant["status"];
+export type Validation = Schemas["ValidationOut"];
+export type Issue = Schemas["IssueOut"];
+
+export const CONTENT_TYPES: readonly ContentType[] = ["dynamic", "article", "video"];
+export const CONTENT_STATUSES: readonly ContentStatus[] = ["draft", "published", "archived"];
+
 export const keys = {
   me: ["auth", "me"] as const,
   setup: ["auth", "setup"] as const,
@@ -38,6 +50,9 @@ export const keys = {
   accounts: ["accounts"] as const,
   materials: (filter: MaterialFilter) => ["materials", filter] as const,
   materialsAll: ["materials"] as const,
+  contents: (filter: ContentFilter) => ["contents", "list", filter] as const,
+  contentsAll: ["contents"] as const,
+  content: (id: string) => ["contents", "one", id] as const,
 };
 
 /** The signed-in person, or null when there is no valid session. */
@@ -119,5 +134,31 @@ export function useMaterials(filter: MaterialFilter) {
     queryFn: ({ signal }) =>
       api<Schemas["Page_MaterialOut_"]>(`/materials${searchParams({ ...filter })}`, { signal }),
     placeholderData: (previous) => previous,
+  });
+}
+
+export interface ContentFilter {
+  status: ContentStatus | null;
+  content_type: ContentType | null;
+  platform: string | null;
+  q: string;
+  limit: number;
+  offset: number;
+}
+
+export function useContents(filter: ContentFilter) {
+  return useQuery({
+    queryKey: keys.contents(filter),
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_ContentListItem_"]>(`/contents${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One content with all of its variants: the editor's source of truth between saves. */
+export function useContent(id: string) {
+  return useQuery({
+    queryKey: keys.content(id),
+    queryFn: ({ signal }) => api<Content>(`/contents/${encodeURIComponent(id)}`, { signal }),
   });
 }
