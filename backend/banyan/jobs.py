@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from .db import queue
@@ -38,6 +39,23 @@ class JobType:
 
 REGISTRY: dict[str, JobType] = {}
 TICKS: list[Tick] = []
+# Called after a commit that queued jobs, from whatever thread committed. The in-process worker
+# registers one so it can sleep long when idle and still start new work at once (docs/02 §6).
+WAKERS: set[Callable[[], None]] = set()
+
+
+def _after_commit(session: Session) -> None:
+    if session.info.pop(queue.ENQUEUED, False):
+        for wake in list(WAKERS):
+            wake()
+
+
+def _after_rollback(session: Session) -> None:
+    session.info.pop(queue.ENQUEUED, None)
+
+
+event.listen(Session, "after_commit", _after_commit)
+event.listen(Session, "after_soft_rollback", lambda session, _previous: _after_rollback(session))
 
 
 def job_type(

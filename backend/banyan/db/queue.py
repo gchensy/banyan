@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..clock import utcnow
@@ -18,6 +18,8 @@ from .base import Database
 from .ops import upsert
 
 MAX_BACKOFF = timedelta(hours=6)
+# Session.info key: this transaction queued work (see jobs._after_commit).
+ENQUEUED = "banyan.jobs_enqueued"
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,11 @@ def enqueue(
     run_after: datetime | None = None,
     max_attempts: int = 3,
 ) -> uuid.UUID:
-    """Add a job in the caller's transaction. With a key, an existing job with that key wins."""
+    """Add a job in the caller's transaction. With a key, an existing job with that key wins.
+
+    The session is marked, so that its commit wakes an idle worker in this process (jobs.py).
+    """
+    session.info[ENQUEUED] = True
     if idempotency_key is None:
         job = Job(
             type=type, payload=payload or {}, run_after=run_after or utcnow(), max_attempts=max_attempts
@@ -166,3 +172,11 @@ def recover_stale(db: Database, older_than: timedelta, now: datetime | None = No
                 job.state, job.run_after, job.worker_id = "queued", now, None
         session.commit()
     return dead
+
+
+def next_due(db: Database) -> datetime | None:
+    """When the earliest queued job becomes due; None when nothing is queued. Lets an idle worker
+    sleep until then instead of asking every second."""
+    with db.engine.connect() as connection:
+        value = connection.execute(select(func.min(Job.run_after)).where(Job.state == "queued")).scalar()
+    return value
