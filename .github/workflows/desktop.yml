@@ -1,0 +1,186 @@
+name: Desktop
+
+# The desktop installers on each platform's own runner (PyInstaller cannot cross-compile), a smoke
+# run of every built app, and a draft GitHub release when a v* tag is pushed (docs/13 §4.4).
+on:
+  pull_request:
+    paths:
+      - backend/**
+      - web/**
+      - desktop/**
+      - scripts/build-desktop.sh
+      - .github/workflows/desktop.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - web/**
+      - desktop/**
+      - scripts/build-desktop.sh
+      - .github/workflows/desktop.yml
+    tags: ["v*"]
+  # Run by hand to get installers from any branch (kept for a week).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    # The static export once; every platform's sidecar bundles the same files.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-out
+          path: web/out
+          retention-days: 1
+
+  build:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x64, os: macos-15-intel }
+          - { name: windows-x64, os: windows-latest }
+          # The oldest Ubuntu runner: the sidecar runs on systems at least as old as the one it was built on.
+          - { name: linux-x64, os: ubuntu-22.04 }
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      BANYAN_WEB_OUT: ${{ github.workspace }}/web/out
+      SMOKE_DIR: ${{ github.workspace }}/smoke
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-out
+          path: web/out
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: desktop/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      # setup-uv no longer publishes moving major tags, so pin the release.
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          working-directory: backend
+          python-version: "3.12"
+
+      - name: Type check the main process
+        working-directory: desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+
+      - name: Build the sidecar and the installers
+        run: scripts/build-desktop.sh
+        env:
+          # Signing is optional (docs/13 §4.4); without these secrets the build is unsigned (ad-hoc on macOS).
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+
+      # Start the packaged app, check that its window is signed in, measure memory, quit.
+      - name: Smoke run
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$SMOKE_DIR"
+          export BANYAN_DESKTOP_SMOKE="$SMOKE_DIR/report.json" BANYAN_DESKTOP_DATA_DIR="$SMOKE_DIR/data"
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a -s "-screen 0 1440x900x24" desktop/release/linux-unpacked/banyan-desktop ;;
+            macOS) desktop/release/mac*/Banyan.app/Contents/MacOS/Banyan ;;
+            Windows) desktop/release/win-unpacked/Banyan.exe ;;
+          esac
+
+      - name: Report
+        if: always()
+        run: node desktop/scripts/ci-report.mjs "$SMOKE_DIR/report.json" "${{ matrix.name }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: |
+            smoke/report.json
+            smoke/window.png
+            smoke/data/logs/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          name: installers-${{ matrix.name }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.blockmap
+            desktop/release/latest*.yml
+          retention-days: 7
+
+  release:
+    # Only for a pushed tag, and only a draft: a maintainer reads it and publishes it.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag matches the app's version
+        run: |
+          version="$(node -p 'require("./desktop/package.json").version')"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but desktop/package.json says $version" >&2; exit 1; }
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: installers
+
+      # Each macOS job wrote a latest-mac.yml for its own architecture; electron-updater wants one
+      # file listing both (it picks the zip whose name says arm64, or not, by the machine).
+      - name: Merge the macOS update files
+        run: python3 desktop/scripts/merge-mac-updates.py installers/installers-macos-arm64/latest-mac.yml installers/installers-macos-x64/latest-mac.yml > latest-mac.yml
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(installers/*/*.{dmg,zip,exe,AppImage,deb,blockmap} installers/installers-windows-x64/latest.yml installers/installers-linux-x64/latest-linux.yml latest-mac.yml)
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Banyan $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber

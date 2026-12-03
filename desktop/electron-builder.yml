@@ -1,0 +1,59 @@
+# Installers for macOS (dmg + zip, per architecture), Windows (NSIS) and Linux (AppImage + deb),
+# docs/13 §4.4. scripts/build-desktop.sh builds the sidecar first and runs this.
+appId: com.gchensy.banyan
+productName: Banyan
+copyright: Copyright © 2026 Banyan contributors
+directories:
+  output: release
+  buildResources: build
+# The main process is one bundled file (scripts/bundle.mjs): no node_modules in the package.
+files:
+  - dist/**
+  - assets/**
+  - package.json
+extraResources:
+  - from: resources/sidecar
+    to: sidecar
+  - from: ../LICENSE
+    to: LICENSE
+  - from: ../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+asar: true
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# Turns off what a desktop app never needs: running as plain Node, NODE_OPTIONS, the inspector flags.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+  enableCookieEncryption: true
+# electron-updater reads app-update.yml (made from this) and the latest*.yml files in the release.
+publish:
+  provider: github
+  owner: gchensy
+  repo: banyan
+  releaseType: draft
+mac:
+  category: public.app-category.productivity
+  target: [dmg, zip]
+  hardenedRuntime: true
+  # Ad-hoc unless scripts/build-desktop.sh finds a Developer ID (CSC_LINK); see docs/13 §4.4.
+dmg:
+  writeUpdateInfo: false
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+linux:
+  target: [AppImage, deb]
+  category: Office
+  executableName: banyan-desktop  # `banyan` is the command-line tool's name
+  syncDesktopName: true  # the window belongs to the launcher entry (WM_CLASS / Wayland app_id)
+  synopsis: Self-hosted, agent-friendly social media manager
+  maintainer: Banyan contributors <noreply@github.com>
+deb:
+  packageName: banyan-desktop
