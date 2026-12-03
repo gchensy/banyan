@@ -128,7 +128,7 @@ flowchart LR
 
 ### 4.1 闸门按"操作者"判定，不按入口
 
-规则实现在 `services/publishing.py` 等业务层，入口层（`routes/`、`mcp/`、`worker.py`）只负责把请求者翻译成一个 `Actor`：**人的会话**（Cookie 会话，或桌面模式下带启动凭据的 webview）或 **token**（Bearer）。同一规则对 REST 与 MCP 一视同仁——否则带 `publish` scope 的 token 直接调 `POST /publish-targets/{id}/confirm` 就能绕过 MCP 层的限制。
+规则实现在 `services/publishing.py` 等业务层，入口层（`routes/`、`mcp/`、`worker.py`）只负责把请求者翻译成一个 `Actor`：**人的会话**（Cookie 会话，或桌面模式下带启动凭据的桌面窗口）或 **token**（Bearer）。同一规则对 REST 与 MCP 一视同仁——否则带 `publish` scope 的 token 直接调 `POST /publish-targets/{id}/confirm` 就能绕过 MCP 层的限制。
 
 | 操作 | 人的会话 | token |
 | --- | --- | --- |

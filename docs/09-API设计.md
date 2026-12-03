@@ -20,7 +20,7 @@
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
 
-**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的 webview）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 类 MCP 通道、配对浏览器扩展、创建 token、开启 `allow_agent_submit`、勾选 `auto_submit`、`resolve` 结果未知的目标、手动通道的 `manual-done`）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
+**操作者判定**：请求者在入口层被翻译成 `Actor`——人的会话（Cookie；桌面模式下是带启动凭据的桌面窗口）或 token（Bearer）。"哪些操作只接受人的会话"（审批变体、创建 / 修改 stdio 类 MCP 通道、配对浏览器扩展、创建 token、开启 `allow_agent_submit`、勾选 `auto_submit`、`resolve` 结果未知的目标、手动通道的 `manual-done`）以及"token 能否提交"的规则，都在 `services/` 里实现，入口层不各写一份（[08 §4.1](08-MCP与Agent.md#41-闸门按操作者判定不按入口)）。token 触碰这些操作返回 `403 HUMAN_ONLY`；高风险平台的提交返回 `403 HIGH_RISK_REQUIRES_UI`。
 
 ## 2. 端点总表
 

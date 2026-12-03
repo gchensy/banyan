@@ -59,12 +59,12 @@ docker build -t banyan .
 | Shape | Database | Best for |
 | --- | --- | --- |
 | Docker | SQLite (default) or PostgreSQL | servers, NAS, always-on |
-| Desktop app · macOS / Windows / Linux (Tauri) | SQLite | individuals; can launch local stdio MCP servers |
+| Desktop app · macOS / Windows / Linux (Electron) | SQLite | individuals; can launch local stdio MCP servers |
 | CLI · `uv tool install banyan-platform` | SQLite | developers |
 
 ## Stack
 
-FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite (default) or PostgreSQL · Next.js 16 · React 19 · Tailwind CSS 4 · BoardUI · Tauri 2
+FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite (default) or PostgreSQL · Next.js 16 · React 19 · Tailwind CSS 4 · BoardUI · Electron
 
 ## Documentation
 

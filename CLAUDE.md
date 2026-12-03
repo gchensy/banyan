@@ -46,7 +46,7 @@ docker run -p 127.0.0.1:8010:8010 -v banyan-data:/data banyan   # UI at http://1
 scripts/docker-smoke.sh banyan           # what CI runs on the image: health, UI, deep link, 404s, keys kept
 
 # Desktop (macOS / Windows / Linux)
-scripts/build-desktop.sh                 # PyInstaller sidecar + tauri build
+scripts/build-desktop.sh                 # PyInstaller sidecar + electron-builder
 ```
 
 Checks (in `backend/`): `uv run ruff check banyan tests && uv run ruff format --check banyan tests`,
@@ -112,7 +112,7 @@ Same as the sibling project kivi-ui, so the two feel like one codebase:
 docs/        design documents (Chinese), numbered in reading order
 backend/     FastAPI + SQLAlchemy + Pydantic   (package: banyan, distribution: banyan-platform)
 web/         Next.js 16 + BoardUI, static export
-desktop/     Tauri 2 shell + PyInstaller sidecar packaging
+desktop/     Electron shell + PyInstaller sidecar packaging
 extension/   (P2) Banyan browser extension: fills publish pages only, never submits
 Dockerfile   multi-stage build, single-process runtime
 scripts/     dev-db.sh (optional PostgreSQL), build-desktop.sh, screenshots

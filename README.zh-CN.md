@@ -54,12 +54,12 @@ docker build -t banyan .
 | 形态 | 数据库 | 适合 |
 | --- | --- | --- |
 | Docker | SQLite（默认）或 PostgreSQL | 服务器、NAS、常驻运行 |
-| 桌面客户端 · macOS / Windows / Linux（Tauri） | SQLite | 个人创作者；能直接拉起本机的 stdio MCP 服务 |
+| 桌面客户端 · macOS / Windows / Linux（Electron） | SQLite | 个人创作者；能直接拉起本机的 stdio MCP 服务 |
 | 命令行 · `uv tool install banyan-platform` | SQLite | 开发者 |
 
 ## 技术栈
 
-FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite（默认）或 PostgreSQL · Next.js 16 · React 19 · Tailwind CSS 4 · BoardUI · Tauri 2
+FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite（默认）或 PostgreSQL · Next.js 16 · React 19 · Tailwind CSS 4 · BoardUI · Electron
 
 ## 文档
 
