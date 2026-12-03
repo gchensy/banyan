@@ -11,6 +11,7 @@ from ..models import Content, ContentVariant
 from ..platforms.rules import Validation
 from ..schemas.common import Page
 from ..schemas.contents import (
+    CheckOut,
     ContentCreateIn,
     ContentListItem,
     ContentOut,
@@ -244,18 +245,24 @@ def delete_variant(
     session.commit()
 
 
-@router.post("/{content_id}/variants/{platform}/validate", response_model=ValidationOut)
+@router.post("/{content_id}/variants/{platform}/validate", response_model=CheckOut)
 def validate_variant(
     content_id: uuid.UUID,
     platform: str,
     actor: Reader,
     session: ReadSession,
     body: Annotated[VariantIn | None, Body()] = None,
-) -> ValidationOut:
+) -> CheckOut:
     """Validate without saving: the stored variant, or the unsaved draft in the body (the editor's
-    live check). Same rules and same result as a write."""
+    live check). Same rules and same result as a write, plus the count and the rendered body."""
     draft = _input(body) if body is not None else None
-    return _validation_out(contents.check_variant(session, actor, content_id, platform, draft))
+    checked = contents.check_variant(session, actor, content_id, platform, draft)
+    out = _validation_out(checked.validation)
+    return CheckOut(
+        **out.model_dump(),
+        word_count=dict(checked.validation.word_count),
+        rendered_body=checked.rendered_body,
+    )
 
 
 @router.post("/{content_id}/variants/{platform}/approve", response_model=VariantOut)

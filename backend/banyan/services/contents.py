@@ -477,7 +477,17 @@ def write_variant(
         VariantMedia(variant_id=variant.id, material_id=ref.material_id, position=i, role=ref.role)
         for i, ref in enumerate(data.media)
     )
-    _store(variant, result)
+    if _is_empty(data):
+        # Nothing written (a platform just added, or a variant cleared): ``empty``, not a draft
+        # with a "the post is empty" error (docs/03 §5.2).
+        variant.status, variant.validation, variant.validation_ok, variant.word_count = (
+            "empty",
+            None,
+            False,
+            {},
+        )
+    else:
+        _store(variant, result)
     _clear_approval(variant, actor)
     content.updated_at = utcnow()
     session.flush()
@@ -497,23 +507,44 @@ def write_variant(
     return variant
 
 
+@dataclass(frozen=True)
+class Checked:
+    validation: Validation
+    rendered_body: str  # the body as it would be posted, for the editor's preview and count
+
+
+def _render(platform: str, content_type: str, data: VariantInput) -> str:
+    capability = get_platform(platform)
+    rules = capability.rules(content_type) if capability else None
+    if rules is None:
+        return data.body
+    return compose_body(data.body, clean_tags(data.tags), rules.tag_syntax)
+
+
 def check_variant(
     session: Session,
     actor: Actor,
     content_id: uuid.UUID,
     platform: str,
     data: VariantInput | None = None,
-) -> Validation:
+) -> Checked:
     """Validate without writing: the stored variant, or a draft the editor has not saved yet."""
     content = get_content(session, actor, content_id)
     _check_platform(platform, content.content_type)
     if data is None:
-        return validate_stored(
-            session, actor, get_variant(session, actor, content_id, platform), content.content_type
-        )
-    return _run_validation(
+        variant = get_variant(session, actor, content_id, platform)
+        result = validate_stored(session, actor, variant, content.content_type)
+        return Checked(result, _render(platform, content.content_type, _stored_input(variant)))
+    result = _run_validation(
         session, actor, platform, content.content_type, data, _materials(session, actor, data.media)
     )
+    return Checked(result, _render(platform, content.content_type, data))
+
+
+def _is_empty(data: VariantInput) -> bool:
+    # An extra with only empty values (an X thread with no posts) holds nothing either.
+    filled_extra = any(value not in (None, "", [], {}) for value in data.extra.values())
+    return not (data.title.strip() or data.body.strip() or data.tags or data.media or filled_extra)
 
 
 def approve_variant(
