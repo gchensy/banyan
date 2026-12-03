@@ -91,7 +91,7 @@ export const keys = {
   ideasAll: ["ideas"] as const,
   bookmarks: (filter: BookmarkFilter) => ["bookmarks", "list", filter] as const,
   bookmarksAll: ["bookmarks"] as const,
-  allContents: ["contents", "all"] as const,
+  ideaContents: ["contents", "from-idea"] as const,
 };
 
 /** The signed-in person, or null when there is no valid session. */
@@ -312,15 +312,15 @@ export function useBookmarks(filter: BookmarkFilter) {
   });
 }
 
-/** Every content, for the board to show which contents each idea became (`contents.idea_id`). */
-export function useAllContents() {
+/** The contents written from an idea, for the board to show which contents each idea became. */
+export function useIdeaContents() {
   return useQuery({
-    queryKey: keys.allContents,
+    queryKey: keys.ideaContents,
     queryFn: async ({ signal }) => {
       const items: ContentListItem[] = [];
       for (let offset = 0; ; offset += MAX_LIMIT) {
         const page = await api<Schemas["Page_ContentListItem_"]>(
-          `/contents${searchParams({ limit: MAX_LIMIT, offset })}`,
+          `/contents${searchParams({ from_idea: true, limit: MAX_LIMIT, offset })}`,
           { signal },
         );
         items.push(...page.items);

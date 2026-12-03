@@ -278,3 +278,14 @@ def test_the_same_link_twice_at_once_is_one_bookmark(
                 session, Actor.human(user.id, user.role), url="https://a.example/race"
             )
         assert raced.value.code == "BOOKMARK_EXISTS"
+
+
+def test_contents_can_be_listed_by_whether_they_came_from_an_idea(client: TestClient) -> None:
+    h = csrf(client)
+    source = idea(client, title="从选题来的")
+    client.post(f"/api/v1/ideas/{source['id']}/to-content", json={"content_type": "dynamic"}, headers=h)
+    client.post("/api/v1/contents", json={"content_type": "dynamic", "title": "直接写的"}, headers=h)
+    everything = client.get("/api/v1/contents").json()
+    from_ideas = client.get("/api/v1/contents", params={"from_idea": True}).json()
+    assert everything["total"] == 2
+    assert [c["title"] for c in from_ideas["items"]] == ["从选题来的"]
