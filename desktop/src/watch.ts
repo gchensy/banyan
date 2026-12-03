@@ -6,6 +6,9 @@
 import { SECRET_HEADER } from "./window";
 
 export const POLL_INTERVAL_MS = 2 * 60_000;
+// The first poll waits for the window's first requests, so the sidecar already knows the window's
+// session and the poll shares it instead of starting another (banyan/desktop.py).
+const FIRST_POLL_MS = 15_000;
 const PAGE = 100;
 // Targets that wait for a person: prefilled and waiting to be confirmed, or handed over to be
 // published by hand (the same two states as the `publish.ready` event, docs/09 §6).
@@ -48,7 +51,7 @@ export class Watcher {
 
   start(): void {
     this.running = true;
-    void this.tick();
+    this.timer = setTimeout(() => void this.tick(), FIRST_POLL_MS);
   }
 
   stop(): void {

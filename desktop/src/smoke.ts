@@ -74,6 +74,12 @@ function measure(sidecarPid: number | undefined): Record<string, unknown> {
   };
 }
 
+/** The app could not start: still leave a report saying why, for CI to show. */
+export function writeFailure(report: string, reason: string): void {
+  const result = { platform: process.platform, arch: process.arch, version: app.getVersion(), ok: false, error: reason };
+  fs.writeFileSync(report, `${JSON.stringify(result, null, 2)}\n`);
+}
+
 export async function runSmoke(
   report: string,
   win: BrowserWindow,

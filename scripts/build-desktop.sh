@@ -31,6 +31,12 @@ if [ ! -f "$BANYAN_WEB_OUT/index.html" ]; then
 fi
 
 step "sidecar: $PYINSTALLER on Python $PYTHON"
+if [ "$(uname -s)-$(uname -m)" = "Darwin-x86_64" ]; then
+  # cryptography publishes no Intel-macOS wheels since 51, so uv compiles it here. Link OpenSSL
+  # statically: a dynamic build leaves the frozen app with a libssl that does not match it. No uv
+  # cache, or a wheel built the other way would be reused.
+  export OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" UV_NO_CACHE=1
+fi
 rm -rf "$WORK/pyinstaller"
 (
   cd "$ROOT/backend"
