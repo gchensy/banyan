@@ -11,6 +11,7 @@ from PIL import Image
 from test_identity import BASE, _client, actions, add_user, bearer, csrf, login, make_token
 
 from banyan.db.base import Database
+from banyan.errors import ApiError
 
 
 @pytest.fixture
@@ -257,7 +258,43 @@ def test_approval_rechecks_attached_media(client: TestClient) -> None:
     put(client, cid, "xiaohongshu", 0, title="t", body="b", media=[{"material_id": material}])
     client.delete(f"/api/v1/materials/{material}", headers=csrf(client))
     stale = approve(client, cid, "xiaohongshu", 1)
-    assert stale.status_code == 422 and stale.json()["error"]["code"] == "INVALID_MEDIA"
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "VARIANT_NOT_VALID"
+    assert rules(stale.json()["error"]["details"])[:2] == ["media_missing", "media_min"]
+    # the content type can still change; the variant shows what to fix
+    h = csrf(client)
+    changed = client.patch(f"/api/v1/contents/{cid}", json={"content_type": "video"}, headers=h)
+    assert changed.status_code == 200, changed.text
+    assert rules(changed.json()["variants"][0]["validation"])[0] == "media_missing"
+    stored = client.post(f"/api/v1/contents/{cid}/variants/xiaohongshu/validate", headers=h).json()
+    assert stored["ok"] is False and rules(stored)[0] == "media_missing"
+
+
+def test_review_fixes(client: TestClient, db: Database) -> None:
+    from banyan.services import contents, wordlists
+
+    cid = create(client, platforms=["x"])["id"]
+    put(client, cid, "x", 0, body="全网最好")
+    # approving stores the fresh validation: a word listed after the write now shows
+    client.put("/api/v1/wordlists/sensitive", json={"terms": ["最好"]}, headers=csrf(client))
+    approved = approve(client, cid, "x", 1).json()
+    assert rules(approved["validation"]) == ["sensitive_word"]
+    # a stale writer hears about the conflict before any complaint about its input
+    stale = put(client, cid, "x", 0, body="x", extra={"thread": "bad"})
+    assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
+
+    with db.session() as session:
+        from sqlalchemy import select
+
+        from banyan.actors import Actor
+        from banyan.models import User
+
+        user = session.scalars(select(User)).first()
+        assert user is not None
+        actor = Actor.human(user.id, user.role)
+        with pytest.raises(ApiError) as bad_type:
+            contents.create_content(session, actor, content_type="reel")
+        assert bad_type.value.code == "INVALID_CONTENT_TYPE"
+        assert wordlists.normalise(["a", "A", " a "]) == ["a"]
 
 
 def test_changing_the_content_type_revalidates_and_clears_approvals(client: TestClient) -> None:

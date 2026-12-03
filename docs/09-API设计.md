@@ -51,7 +51,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 内容 | `PUT /contents/{id}/variants/{platform}` | 整体写入变体（`title` `body` `tags` `extra` `media[]`），自动校验；必须带 `If-Match: <version>`。内容还没有这个平台时用 `If-Match: 0` 写入即添加。附件只能是自己的、未删除的图片或视频（否则 `422 INVALID_MEDIA`）；`extra.thread` 必须是字符串数组（`422 INVALID_THREAD`） | write |
 | 内容 | `DELETE /contents/{id}/variants/{platform}` | 去掉这个平台；带 `If-Match`，不会删掉别人刚写的版本 | write |
 | 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验、不写入：没有 body 时校验已存的变体，带 body（同 `PUT`）时校验编辑器里还没保存的草稿 | read |
-| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY`。`approve` 要带审阅时看到的版本（`If-Match`），并且当场重新校验：不再通过返回 `409 VARIANT_NOT_VALID`，附件已删返回 `422 INVALID_MEDIA` | write |
+| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY`。`approve` 要带审阅时看到的版本（`If-Match`），并且当场重新校验并保存结果：不再通过返回 `409 VARIANT_NOT_VALID`（`details` 是校验结果；附件已从素材库删除记为 `media_missing`） | write |
 | 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填） | write |
 | 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` | 列表 / 详情（含 targets） | read |
 | 发布 | `PATCH /publish-jobs/{id}` · `PATCH /publish-targets/{id}` | 改期（`scheduled_at`，日历拖拽用）；只对还没开始预填的目标生效 | write |

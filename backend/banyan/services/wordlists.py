@@ -4,6 +4,7 @@ Hits are hints only: validation reports where a term appears and never edits the
 """
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import audit
@@ -63,6 +64,13 @@ def replace(
         delete(WordlistEntry).where(WordlistEntry.owner_id == actor.user_id, WordlistEntry.list == name)
     )
     session.add_all(WordlistEntry(owner_id=actor.user_id, list=name, term=term) for term in cleaned)
+    try:
+        session.flush()
+    except IntegrityError as error:
+        # Another save of the same list committed between our delete and insert (PostgreSQL).
+        raise ApiError(
+            409, "WORDLIST_CONFLICT", "The list was saved elsewhere at the same time; try again"
+        ) from error
     audit.record(
         session, actor, "wordlist.replaced", target_type="wordlist", ip=ip, list=name, count=len(cleaned)
     )

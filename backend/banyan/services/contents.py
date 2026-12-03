@@ -19,9 +19,17 @@ from ..actors import Actor
 from ..clock import utcnow
 from ..db.search import contains_text
 from ..errors import ApiError, human_only, not_found
-from ..models import Content, ContentVariant, Material, VariantMedia
+from ..models import CONTENT_TYPES, Content, ContentVariant, Material, VariantMedia
 from ..platforms.registry import get_platform
-from ..platforms.rules import MediaItem, Validation, VariantDraft, clean_tags, compose_body, validate
+from ..platforms.rules import (
+    Issue,
+    MediaItem,
+    Validation,
+    VariantDraft,
+    clean_tags,
+    compose_body,
+    validate,
+)
 from . import wordlists
 from .scope import get_owned, owned
 
@@ -59,6 +67,11 @@ class VariantInput:
 
 
 # --- helpers -------------------------------------------------------------------------------------
+
+
+def _check_content_type(content_type: str) -> None:
+    if content_type not in CONTENT_TYPES:
+        raise ApiError(422, "INVALID_CONTENT_TYPE", f"Content types are {', '.join(CONTENT_TYPES)}")
 
 
 def _check_platform(platform: str, content_type: str) -> None:
@@ -177,6 +190,46 @@ def _stored_input(variant: ContentVariant) -> VariantInput:
     )
 
 
+def _validate_stored(
+    session: Session, actor: Actor, variant: ContentVariant, content_type: str
+) -> Validation:
+    """Validate a stored variant. An attachment deleted from the library since it was attached is a
+    blocking issue on the variant, not an error for the whole request: the variant still exists and
+    the person needs to see what to fix."""
+    stored = _stored_input(variant)
+    ids = {ref.material_id for ref in stored.media}
+    present = (
+        {
+            m.id: m
+            for m in session.scalars(
+                owned(
+                    select(Material).where(Material.id.in_(ids), Material.deleted_at.is_(None)),
+                    Material.owner_id,
+                    actor,
+                )
+            )
+        }
+        if ids
+        else {}
+    )
+    missing = [i for i, ref in enumerate(stored.media) if ref.material_id not in present]
+    kept = VariantInput(
+        title=stored.title,
+        body=stored.body,
+        tags=stored.tags,
+        extra=stored.extra,
+        media=[ref for ref in stored.media if ref.material_id in present],
+    )
+    result = _run_validation(session, actor, variant.platform_code, content_type, kept, present)
+    if not missing:
+        return result
+    gone = [
+        Issue("block", "media_missing", "An attached file was deleted from the library", f"media[{i}]")
+        for i in missing
+    ]
+    return Validation(False, gone + result.issues, result.word_count)
+
+
 def rendered_body(variant: ContentVariant) -> str:
     """The body as it will be posted (in-body tags appended), for previews and copy-paste."""
     capability = get_platform(variant.platform_code)
@@ -202,6 +255,7 @@ def create_content(
     source_ref: str | None = None,
     ip: str | None = None,
 ) -> Content:
+    _check_content_type(content_type)
     codes = list(dict.fromkeys(platforms))
     for code in codes:
         _check_platform(code, content_type)
@@ -319,6 +373,7 @@ def update_content(
 def _change_type(session: Session, actor: Actor, content: Content, new_type: str) -> None:
     """The content type decides which rules every variant is checked against, so changing it is a
     write to every variant: re-validated, approval cleared, version bumped."""
+    _check_content_type(new_type)
     variants = list(content.variants)
     for variant in variants:
         _check_platform(variant.platform_code, new_type)
@@ -327,11 +382,7 @@ def _change_type(session: Session, actor: Actor, content: Content, new_type: str
         if variant.status == "empty":
             continue
         _bump(session, variant, variant.version)
-        data = _stored_input(variant)
-        result = _run_validation(
-            session, actor, variant.platform_code, new_type, data, _materials(session, actor, data.media)
-        )
-        _store(variant, result)
+        _store(variant, _validate_stored(session, actor, variant, new_type))
         _clear_approval(variant, actor)
 
 
@@ -391,18 +442,20 @@ def write_variant(
 ) -> ContentVariant:
     content = get_content(session, actor, content_id)
     _check_platform(platform, content.content_type)
-    materials = _materials(session, actor, data.media)
-    result = _run_validation(session, actor, platform, content.content_type, data, materials)
-
     variant = session.scalar(
         select(ContentVariant).where(
             ContentVariant.content_id == content.id, ContentVariant.platform_code == platform
         )
     )
+    # A stale writer hears about the conflict first: fixing its input would not help it.
+    current = variant.version if variant is not None else 0
+    if current != expected_version:
+        raise _version_conflict(variant.version if variant is not None else None)
+    materials = _materials(session, actor, data.media)
+    result = _run_validation(session, actor, platform, content.content_type, data, materials)
+
     if variant is None:
         # A platform added by its first write: the version it was "loaded" at is 0.
-        if expected_version != 0:
-            raise _version_conflict(None)
         variant = ContentVariant(content_id=content.id, platform_code=platform, version=1)
         session.add(variant)
         try:
@@ -452,7 +505,9 @@ def check_variant(
     content = get_content(session, actor, content_id)
     _check_platform(platform, content.content_type)
     if data is None:
-        data = _stored_input(get_variant(session, actor, content_id, platform))
+        return _validate_stored(
+            session, actor, get_variant(session, actor, content_id, platform), content.content_type
+        )
     return _run_validation(
         session, actor, platform, content.content_type, data, _materials(session, actor, data.media)
     )
@@ -484,10 +539,7 @@ def approve_variant(
             {"status": variant.status},
         )
     # Re-check now: materials may have been deleted or the word lists changed since the write.
-    data = _stored_input(variant)
-    result = _run_validation(
-        session, actor, platform, variant.content.content_type, data, _materials(session, actor, data.media)
-    )
+    result = _validate_stored(session, actor, variant, variant.content.content_type)
     if not result.ok:
         raise ApiError(
             409,
@@ -495,6 +547,7 @@ def approve_variant(
             "The variant no longer passes validation; save it again to see why",
             validation_json(result),
         )
+    _store(variant, result)  # fresh hints (e.g. a newly listed word) show on the approved variant
     was_agent_modified = variant.agent_modified_at is not None
     now = utcnow()
     approved = session.execute(
