@@ -19,13 +19,13 @@ import { materialFileUrl } from "@/lib/api";
 import { formatDateTime, parseTags } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import type { Issue, Validation, Variant } from "@/lib/queries";
-import { cleanTags, composeBody, type ContentRules } from "@/lib/rules";
+import { cleanTags, type ContentRules } from "@/lib/rules";
 import { cx } from "@/utils/cx";
 
 import { Panel } from "../page";
 import { FormError } from "../ui/form-error";
 import type { Draft } from "./draft";
-import { issueText } from "./issues";
+import { issueText, mediaNamer } from "./issues";
 import { VariantStatusChip } from "./labels";
 
 type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -120,6 +120,7 @@ export function ChecksPanel({
   draft,
   dirty,
   rules,
+  renderedBody,
   validation,
   checking,
   checkError,
@@ -136,6 +137,8 @@ export function ChecksPanel({
   draft: Draft;
   dirty: boolean;
   rules: ContentRules | undefined;
+  /** The body as it will be posted: the server's rendering when it is for what is on screen. */
+  renderedBody: string;
   validation: Validation | null;
   checking: boolean;
   checkError: string | null;
@@ -154,7 +157,7 @@ export function ChecksPanel({
   const issues = [...(validation?.issues ?? [])].sort(
     (a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level),
   );
-  const body = dirty || !rules ? composeBody(draft.body, parseTags(draft.tags), rules?.tag_syntax ?? "list") : variant.rendered_body;
+  const body = renderedBody;
   const listTags = rules?.tag_syntax === "list" ? cleanTags(parseTags(draft.tags)) : [];
   const status = variant.status;
 
@@ -263,7 +266,7 @@ export function ChecksPanel({
                   >
                     <meta.icon className={cx("mt-0.5 size-4 shrink-0", meta.className)} aria-hidden />
                     <span className="sr-only">{t(meta.label)}</span>
-                    <span className="min-w-0">{issueText(issue, t, rules, typeName)}</span>
+                    <span className="min-w-0">{issueText(issue, t, rules, typeName, mediaNamer(draft.media, t))}</span>
                   </button>
                 </li>
               );
