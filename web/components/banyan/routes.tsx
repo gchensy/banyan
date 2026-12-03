@@ -13,6 +13,8 @@ import { ContentsScreen } from "./screens/contents";
 import { LoginScreen } from "./screens/login";
 import { MaterialsScreen } from "./screens/materials";
 import { NotFoundScreen } from "./screens/not-found";
+import { BookmarksScreen } from "./screens/bookmarks";
+import { IdeasScreen } from "./screens/ideas";
 import { OverviewScreen } from "./screens/overview";
 import { PublishScreen } from "./screens/publish";
 import { PublishJobScreen } from "./screens/publish-job";
@@ -37,6 +39,8 @@ export const ROUTES: readonly Route[] = [
   { path: "/contents/[id]", screen: ContentEditorScreen },
   { path: "/publish", screen: PublishScreen },
   { path: "/publish/[jobId]", screen: PublishJobScreen },
+  { path: "/ideas", screen: IdeasScreen },
+  { path: "/bookmarks", screen: BookmarksScreen },
   { path: "/accounts", screen: AccountsScreen },
   { path: "/materials", screen: MaterialsScreen },
 ];

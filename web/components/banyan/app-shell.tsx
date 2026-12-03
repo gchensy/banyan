@@ -1,6 +1,14 @@
 "use client";
 
-import { RiDashboardLine, RiFileList3Line, RiGalleryLine, RiSendPlaneLine, RiUserSmileLine } from "@remixicon/react";
+import {
+  RiBookmarkLine,
+  RiDashboardLine,
+  RiFileList3Line,
+  RiGalleryLine,
+  RiLightbulbLine,
+  RiSendPlaneLine,
+  RiUserSmileLine,
+} from "@remixicon/react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
 
@@ -20,6 +28,8 @@ const NAV: { href: string; label: MessageKey; icon: IconComponent }[] = [
   { href: "/", label: "nav.overview", icon: RiDashboardLine },
   { href: "/contents", label: "nav.contents", icon: RiFileList3Line },
   { href: "/publish", label: "nav.publish", icon: RiSendPlaneLine },
+  { href: "/ideas", label: "nav.ideas", icon: RiLightbulbLine },
+  { href: "/bookmarks", label: "nav.bookmarks", icon: RiBookmarkLine },
   { href: "/accounts", label: "nav.accounts", icon: RiUserSmileLine },
   { href: "/materials", label: "nav.materials", icon: RiGalleryLine },
 ];

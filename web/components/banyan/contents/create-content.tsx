@@ -9,7 +9,16 @@ import { Input } from "@/components/base/input/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { api, errorMessage } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import { CONTENT_TYPES, keys, platformName, useAccounts, type Content, type ContentType, type Platform } from "@/lib/queries";
+import {
+  CONTENT_TYPES,
+  keys,
+  platformName,
+  useAccounts,
+  type Content,
+  type ContentType,
+  type Idea,
+  type Platform,
+} from "@/lib/queries";
 
 import { navigate } from "../link";
 import { PlatformMark } from "../platform-mark";
@@ -20,8 +29,19 @@ import { contentTypeLabel } from "./labels";
 /**
  * New content: a post type, a working title and the platforms to adapt it for (docs/09 §2,
  * `POST /contents`). Each platform starts as an `empty` variant; the editor opens next.
+ *
+ * Given an idea, it turns that idea into content instead (`POST /ideas/{id}/to-content`, docs/07 §7):
+ * the idea's title, note and topics become the master draft, so only the type and platforms are asked.
  */
-export function CreateContent({ platforms, onClose }: { platforms: Platform[]; onClose: () => void }) {
+export function CreateContent({
+  platforms,
+  idea,
+  onClose,
+}: {
+  platforms: Platform[];
+  idea?: Idea;
+  onClose: () => void;
+}) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const accounts = useAccounts();
@@ -50,16 +70,17 @@ export function CreateContent({ platforms, onClose }: { platforms: Platform[]; o
     setBusy(true);
     setError(null);
     try {
-      const content = await api<Content>("/contents", {
-        method: "POST",
-        body: {
-          content_type: type,
-          title: title.trim(),
-          summary: "",
-          body_md: "",
-          platforms: supporting.filter((p) => selected.has(p.code)).map((p) => p.code),
-        },
-      });
+      const codes = supporting.filter((p) => selected.has(p.code)).map((p) => p.code);
+      const content = idea
+        ? await api<Content>(`/ideas/${encodeURIComponent(idea.id)}/to-content`, {
+            method: "POST",
+            body: { content_type: type, platforms: codes },
+          })
+        : await api<Content>("/contents", {
+            method: "POST",
+            body: { content_type: type, title: title.trim(), summary: "", body_md: "", platforms: codes },
+          });
+      if (idea) void client.invalidateQueries({ queryKey: keys.ideasAll });
       client.setQueryData(keys.content(content.id), content);
       await client.invalidateQueries({ queryKey: keys.contentsAll });
       onClose();
@@ -71,7 +92,12 @@ export function CreateContent({ platforms, onClose }: { platforms: Platform[]; o
   }
 
   return (
-    <Modal isOpen onClose={onClose} title={t("contents.create.title")} description={t("contents.create.description")}>
+    <Modal
+      isOpen
+      onClose={onClose}
+      title={idea ? t("ideas.toContent.title") : t("contents.create.title")}
+      description={idea ? t("ideas.toContent.description", { title: idea.title }) : t("contents.create.description")}
+    >
       <form onSubmit={submit} className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className="text-body-medium text-text-primary">{t("contents.create.type")}</span>
@@ -92,7 +118,15 @@ export function CreateContent({ platforms, onClose }: { platforms: Platform[]; o
           </SegmentedControl>
           <span className="text-caption-1-regular text-text-tertiary">{t(`contents.create.typeHint.${type}`)}</span>
         </div>
-        <Input label={t("fields.title")} value={title} onChange={setTitle} placeholder={t("contents.create.titlePlaceholder")} autoFocus />
+        {!idea && (
+          <Input
+            label={t("fields.title")}
+            value={title}
+            onChange={setTitle}
+            placeholder={t("contents.create.titlePlaceholder")}
+            autoFocus
+          />
+        )}
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 text-body-medium text-text-primary">{t("contents.create.platforms")}</legend>
           {platforms.map((p) => {
