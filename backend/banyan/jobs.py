@@ -5,12 +5,14 @@ A handler is ``async``: it may await channels, and reaches the synchronous servi
 start-up (that is how periodic jobs are enqueued, and how missed periods are caught up).
 """
 
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from .db import queue
@@ -36,8 +38,31 @@ class JobType:
     on_dead: DeadHook | None = None
 
 
+log = logging.getLogger("banyan.jobs")
 REGISTRY: dict[str, JobType] = {}
 TICKS: list[Tick] = []
+# Called after a commit that queued jobs, from whatever thread committed. The in-process worker
+# registers one so it can sleep long when idle and still start new work at once (docs/02 §6).
+WAKERS: set[Callable[[], None]] = set()
+
+
+def _after_commit(session: Session) -> None:
+    if session.info.pop(queue.ENQUEUED, False):
+        for wake in list(WAKERS):
+            # Best effort: the data is committed whatever happens here, and an idle worker wakes by
+            # itself within max_idle. A failure must not surface from session.commit().
+            try:
+                wake()
+            except Exception:  # noqa: BLE001
+                log.debug("could not wake the worker", exc_info=True)
+
+
+def _after_rollback(session: Session) -> None:
+    session.info.pop(queue.ENQUEUED, None)
+
+
+event.listen(Session, "after_commit", _after_commit)
+event.listen(Session, "after_soft_rollback", lambda session, _previous: _after_rollback(session))
 
 
 def job_type(

@@ -10,10 +10,11 @@ import os
 import socket
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any, TypeVar
 
 from . import jobs
+from .clock import utcnow
 from .db import queue
 from .db.base import Database
 from .db.queue import ClaimedJob
@@ -31,6 +32,7 @@ class Worker:
         worker_id: str | None = None,
         concurrency: int = 4,
         poll_interval: float = 1.0,
+        max_idle: float = 30.0,
         tick_interval: float = 60.0,
         heartbeat_interval: float = 30.0,
         stale_after: timedelta = timedelta(minutes=10),
@@ -38,7 +40,12 @@ class Worker:
         self.db = db
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{id(self):x}"[:64]
         self.concurrency = concurrency
+        # Idle, the loop sleeps until the next job is due, the next tick or a wake-up (a commit
+        # that queued work in this process), never longer than max_idle and never shorter than
+        # poll_interval. An idle Banyan should cost nothing (docs/02 §6, resource budget).
         self.poll_interval = poll_interval
+        self.max_idle = max_idle
+        self._wake: asyncio.Event | None = None
         self.tick_interval = tick_interval
         self.heartbeat_interval = heartbeat_interval
         self.stale_after = stale_after
@@ -62,36 +69,67 @@ class Worker:
             await self._on_dead(job)
 
     async def run(self, stop: asyncio.Event) -> None:
+        loop = asyncio.get_running_loop()
+        wake = self._wake = asyncio.Event()
+
+        def waker() -> None:
+            loop.call_soon_threadsafe(wake.set)
+
+        jobs.WAKERS.add(waker)
         running: set[asyncio.Task[None]] = set()
+
+        def finished(task: asyncio.Task[None]) -> None:
+            running.discard(task)
+            wake.set()  # a free slot: look for more work
+
         next_tick = 0.0
         errors = 0
-        while not stop.is_set():
-            try:
-                if time.monotonic() >= next_tick:
-                    await self.run_ticks()
-                    next_tick = time.monotonic() + self.tick_interval
-                claimed_any = False
-                while len(running) < self.concurrency:
-                    claimed = await asyncio.to_thread(queue.claim, self.db, self.worker_id)
-                    if claimed is None:
-                        break
-                    claimed_any = True
-                    task = asyncio.create_task(self._execute(claimed))
-                    running.add(task)
-                    task.add_done_callback(running.discard)
-                errors = 0
-                delay = 0.0 if claimed_any else self.poll_interval
-            except Exception:  # noqa: BLE001 - a database hiccup must not stop the worker for good
-                errors += 1
-                delay = min(self.poll_interval * (1 << min(errors, 6)), 60.0)
-                log.exception("worker loop failed; retrying in %.1fs", delay)
-            if delay:
+        try:
+            while not stop.is_set():
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=delay)
-                except TimeoutError:
-                    pass
+                    wake.clear()  # before claiming: a job queued from now on wakes the sleep below
+                    if time.monotonic() >= next_tick:
+                        await self.run_ticks()
+                        next_tick = time.monotonic() + self.tick_interval
+                    claimed_any = False
+                    while len(running) < self.concurrency:
+                        claimed = await asyncio.to_thread(queue.claim, self.db, self.worker_id)
+                        if claimed is None:
+                            break
+                        claimed_any = True
+                        task = asyncio.create_task(self._execute(claimed))
+                        running.add(task)
+                        task.add_done_callback(finished)
+                    errors = 0
+                    delay = 0.0 if claimed_any else await self._idle_delay(next_tick)
+                except Exception:  # noqa: BLE001 - a database hiccup must not stop the worker for good
+                    errors += 1
+                    delay = min(self.poll_interval * (1 << min(errors, 6)), 60.0)
+                    log.exception("worker loop failed; retrying in %.1fs", delay)
+                if delay:
+                    await self._sleep(stop, wake, delay)
+        finally:
+            jobs.WAKERS.discard(waker)
         if running:
             await asyncio.gather(*running, return_exceptions=True)
+
+    async def _idle_delay(self, next_tick: float) -> float:
+        """Until the earliest of: the next queued job's run_after, the next tick, max_idle."""
+        delay = min(self.max_idle, max(0.0, next_tick - time.monotonic()))
+        due = await asyncio.to_thread(queue.next_due, self.db)
+        if due is not None:
+            due_at = due if due.tzinfo is not None else due.replace(tzinfo=UTC)
+            delay = min(delay, (due_at - utcnow()).total_seconds())
+        return max(self.poll_interval, delay)
+
+    @staticmethod
+    async def _sleep(stop: asyncio.Event, wake: asyncio.Event, delay: float) -> None:
+        waiters = [asyncio.ensure_future(stop.wait()), asyncio.ensure_future(wake.wait())]
+        try:
+            await asyncio.wait(waiters, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                waiter.cancel()
 
     async def _execute(self, claimed: ClaimedJob) -> None:
         spec = jobs.REGISTRY.get(claimed.type)

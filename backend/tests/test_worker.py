@@ -1,10 +1,13 @@
 import asyncio
+import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy.exc import OperationalError
 
 from banyan import jobs
+from banyan.clock import utcnow
 from banyan.db import queue
 from banyan.db.base import Database
 from banyan.db.queue import ClaimedJob
@@ -155,3 +158,84 @@ def test_run_loop_processes_jobs_and_ticks_until_stopped(
     asyncio.run(main())
     assert len(done) == 5
     assert ticks, "ticks run at start-up"
+
+
+def test_an_idle_worker_sleeps_and_wakes_when_work_is_queued(
+    db: Database, registry: dict[str, jobs.JobType], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Idle costs nothing (docs/02 §6): no claim every second, yet new work starts at once."""
+    done: list[float] = []
+    claims = {"n": 0}
+    real_claim = queue.claim
+
+    def counting_claim(*args: Any, **kwargs: Any) -> Any:
+        claims["n"] += 1
+        return real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "claim", counting_claim)
+
+    @jobs.job_type("test.wake")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        done.append(time.monotonic())
+
+    async def main() -> float:
+        stop = asyncio.Event()
+        task = asyncio.create_task(Worker(db, poll_interval=0.05, max_idle=30, tick_interval=3600).run(stop))
+        await asyncio.sleep(1.0)  # idle: a 1-second poll would have claimed ~20 times by now
+        idle_claims = claims["n"]
+        queued_at = time.monotonic()
+        await asyncio.to_thread(_enqueue, db, "test.wake")  # committed from another thread
+        for _ in range(100):
+            if done:
+                break
+            await asyncio.sleep(0.02)
+        stop.set()
+        await task
+        assert idle_claims <= 2, idle_claims
+        return done[0] - queued_at
+
+    latency = asyncio.run(main())
+    assert latency < 1.0, latency  # woken by the commit, not by the 30 s idle timer
+
+
+def test_an_idle_worker_wakes_for_a_job_that_becomes_due(
+    db: Database, registry: dict[str, jobs.JobType]
+) -> None:
+    done: list[int] = []
+
+    @jobs.job_type("test.later")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        done.append(1)
+
+    with db.session() as session:
+        jobs.enqueue(session, "test.later", run_after=utcnow() + timedelta(milliseconds=400))
+        session.commit()
+
+    async def main() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(Worker(db, poll_interval=0.05, max_idle=30, tick_interval=3600).run(stop))
+        for _ in range(100):
+            if done:
+                break
+            await asyncio.sleep(0.02)
+        stop.set()
+        await task
+
+    asyncio.run(main())
+    assert done == [1]  # within ~0.4 s, not after the 30 s idle cap
+
+
+def test_a_failing_wake_up_never_breaks_a_commit(db: Database, registry: dict[str, jobs.JobType]) -> None:
+    @jobs.job_type("test.noop")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        return None
+
+    def broken() -> None:
+        raise RuntimeError("Event loop is closed")
+
+    jobs.WAKERS.add(broken)
+    try:
+        job_id = _enqueue(db, "test.noop")  # commits; the waker raises inside after_commit
+    finally:
+        jobs.WAKERS.discard(broken)
+    assert _state(db, job_id) == "queued"
