@@ -223,3 +223,19 @@ def test_an_idle_worker_wakes_for_a_job_that_becomes_due(
 
     asyncio.run(main())
     assert done == [1]  # within ~0.4 s, not after the 30 s idle cap
+
+
+def test_a_failing_wake_up_never_breaks_a_commit(db: Database, registry: dict[str, jobs.JobType]) -> None:
+    @jobs.job_type("test.noop")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        return None
+
+    def broken() -> None:
+        raise RuntimeError("Event loop is closed")
+
+    jobs.WAKERS.add(broken)
+    try:
+        job_id = _enqueue(db, "test.noop")  # commits; the waker raises inside after_commit
+    finally:
+        jobs.WAKERS.discard(broken)
+    assert _state(db, job_id) == "queued"

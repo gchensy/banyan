@@ -177,6 +177,7 @@ def recover_stale(db: Database, older_than: timedelta, now: datetime | None = No
 def next_due(db: Database) -> datetime | None:
     """When the earliest queued job becomes due; None when nothing is queued. Lets an idle worker
     sleep until then instead of asking every second."""
-    with db.engine.connect() as connection:
+    # The read engine: on SQLite it begins DEFERRED and query-only, so this never takes the write lock.
+    with db.read_engine.connect() as connection:
         value = connection.execute(select(func.min(Job.run_after)).where(Job.state == "queued")).scalar()
     return value

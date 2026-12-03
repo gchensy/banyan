@@ -5,6 +5,7 @@ A handler is ``async``: it may await channels, and reaches the synchronous servi
 start-up (that is how periodic jobs are enqueued, and how missed periods are caught up).
 """
 
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ class JobType:
     on_dead: DeadHook | None = None
 
 
+log = logging.getLogger("banyan.jobs")
 REGISTRY: dict[str, JobType] = {}
 TICKS: list[Tick] = []
 # Called after a commit that queued jobs, from whatever thread committed. The in-process worker
@@ -47,7 +49,12 @@ WAKERS: set[Callable[[], None]] = set()
 def _after_commit(session: Session) -> None:
     if session.info.pop(queue.ENQUEUED, False):
         for wake in list(WAKERS):
-            wake()
+            # Best effort: the data is committed whatever happens here, and an idle worker wakes by
+            # itself within max_idle. A failure must not surface from session.commit().
+            try:
+                wake()
+            except Exception:  # noqa: BLE001
+                log.debug("could not wake the worker", exc_info=True)
 
 
 def _after_rollback(session: Session) -> None:
