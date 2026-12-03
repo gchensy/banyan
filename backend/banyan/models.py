@@ -27,6 +27,20 @@ CONTENT_TYPES = ("dynamic", "article", "video")
 VARIANT_STATUSES = ("empty", "draft", "valid", "approved")
 MEDIA_ROLES = ("cover", "inline", "video")
 WORDLISTS = ("sensitive", "commercial")
+PUBLISH_JOB_STATUSES = ("scheduled", "active", "done", "failed", "cancelled")
+TARGET_STATES = (
+    "pending",
+    "validating",
+    "filling",
+    "ready",
+    "awaiting_manual",
+    "submitting",
+    "unknown",
+    "success",
+    "failed",
+    "cancelled",
+)
+CONFIRM_VIAS = ("ui", "api", "mcp")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -390,4 +404,79 @@ class WordlistEntry(Base):
     __table_args__ = (
         CheckConstraint(_in("list", WORDLISTS), name="list"),
         UniqueConstraint("owner_id", "list", "term"),
+    )
+
+
+class PublishJob(Base):
+    """One "publish this content to these accounts" request (docs/03 §4.D). Its status is a summary
+    of its targets, rewritten whenever one of them changes (§5.3)."""
+
+    __tablename__ = "publish_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    content_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contents.id", ondelete="RESTRICT"), index=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    scheduled_at: Mapped[datetime | None]
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    request_sha256: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    completed_at: Mapped[datetime | None]
+
+    content: Mapped[Content] = relationship()
+    targets: Mapped[list["PublishTarget"]] = relationship(
+        back_populates="job", order_by="PublishTarget.created_at, PublishTarget.id"
+    )
+
+    __table_args__ = (
+        CheckConstraint(_in("status", PUBLISH_JOB_STATUSES), name="status"),
+        UniqueConstraint("created_by", "idempotency_key"),
+        Index("ix_publish_jobs_created_by_created_at", "created_by", "created_at"),
+    )
+
+
+class PublishTarget(Base):
+    """One variant to one account through one channel (docs/03 §4.D, §5.4)."""
+
+    __tablename__ = "publish_targets"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publish_jobs.id", ondelete="RESTRICT"))
+    variant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("content_variants.id", ondelete="RESTRICT"), index=True
+    )
+    variant_version: Mapped[int]
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("channels.id", ondelete="RESTRICT"))
+    state: Mapped[str] = mapped_column(String(16), default="pending")
+    handle: Mapped[str | None] = mapped_column(String(200))
+    filled_url: Mapped[str | None] = mapped_column(String(1000))
+    post_url: Mapped[str | None] = mapped_column(String(1000))
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    scheduled_at: Mapped[datetime | None]
+    auto_submit: Mapped[bool] = mapped_column(default=False)
+    payload: Mapped[dict[str, Any] | None]
+    payload_sha256: Mapped[str | None] = mapped_column(String(64))
+    confirmed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    confirmed_at: Mapped[datetime | None]
+    confirmed_via: Mapped[str | None] = mapped_column(String(8))
+    published_at: Mapped[datetime | None]
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(default=0)
+    logs: Mapped[list[Any]] = mapped_column(default=list)  # [{at, event, detail}]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    job: Mapped[PublishJob] = relationship(back_populates="targets")
+    variant: Mapped[ContentVariant] = relationship()
+    account: Mapped[Account] = relationship()
+    channel: Mapped[Channel | None] = relationship()
+
+    __table_args__ = (
+        CheckConstraint(_in("state", TARGET_STATES), name="state"),
+        CheckConstraint(_in("confirmed_via", CONFIRM_VIAS), name="confirmed_via"),
+        UniqueConstraint("job_id", "variant_id", "account_id"),
+        Index("ix_publish_targets_state", "state"),
+        Index("ix_publish_targets_account_id_published_at", "account_id", "published_at"),
+        Index("ix_publish_targets_account_id_payload_sha256", "account_id", "payload_sha256"),
     )

@@ -30,7 +30,7 @@ from ..platforms.rules import (
     compose_body,
     validate,
 )
-from . import wordlists
+from . import publishing, wordlists
 from .scope import get_owned, owned
 
 MAX_TOPICS = 20
@@ -190,9 +190,7 @@ def _stored_input(variant: ContentVariant) -> VariantInput:
     )
 
 
-def _validate_stored(
-    session: Session, actor: Actor, variant: ContentVariant, content_type: str
-) -> Validation:
+def validate_stored(session: Session, actor: Actor, variant: ContentVariant, content_type: str) -> Validation:
     """Validate a stored variant. An attachment deleted from the library since it was attached is a
     blocking issue on the variant, not an error for the whole request: the variant still exists and
     the person needs to see what to fix."""
@@ -382,7 +380,8 @@ def _change_type(session: Session, actor: Actor, content: Content, new_type: str
         if variant.status == "empty":
             continue
         _bump(session, variant, variant.version)
-        _store(variant, _validate_stored(session, actor, variant, new_type))
+        _store(variant, validate_stored(session, actor, variant, new_type))
+        publishing.reset_for_variant(session, variant.id)
         _clear_approval(variant, actor)
 
 
@@ -465,6 +464,8 @@ def write_variant(
     else:
         _bump(session, variant, expected_version)
         session.execute(delete(VariantMedia).where(VariantMedia.variant_id == variant.id))
+        # Unsubmitted publish targets wait for this new version to be approved (docs/03 §5.4).
+        publishing.reset_for_variant(session, variant.id)
 
     variant.title = data.title.strip()
     variant.body = data.body
@@ -505,7 +506,7 @@ def check_variant(
     content = get_content(session, actor, content_id)
     _check_platform(platform, content.content_type)
     if data is None:
-        return _validate_stored(
+        return validate_stored(
             session, actor, get_variant(session, actor, content_id, platform), content.content_type
         )
     return _run_validation(
@@ -539,7 +540,7 @@ def approve_variant(
             {"status": variant.status},
         )
     # Re-check now: materials may have been deleted or the word lists changed since the write.
-    result = _validate_stored(session, actor, variant, variant.content.content_type)
+    result = validate_stored(session, actor, variant, variant.content.content_type)
     if not result.ok:
         raise ApiError(
             409,
@@ -562,6 +563,7 @@ def approve_variant(
     if _updated(approved) != 1:
         session.refresh(variant)
         raise _version_conflict(variant.version)
+    publishing.redispatch_for_variant(session, variant)  # targets waiting for this approval prefill now
     audit.record(
         session,
         actor,
@@ -589,6 +591,8 @@ def unapprove_variant(
         .where(ContentVariant.id == variant.id, ContentVariant.status == "approved")
         .values(status="valid", approved_by=None, approved_at=None)
     )
+    # Withdrawn approval: prefilled targets go back to waiting, as after an edit.
+    publishing.reset_for_variant(session, variant.id)
     audit.record(
         session,
         actor,
@@ -612,6 +616,9 @@ def delete_variant(
 ) -> None:
     """Drop a platform from the content."""
     variant = get_variant(session, actor, content_id, platform)
+    if publishing.has_targets(session, variant.id):
+        # Publish history points at it; a platform that was ever sent stays.
+        raise ApiError(409, "VARIANT_IN_USE", "This variant is part of a publish job and cannot be removed")
     _bump(session, variant, expected_version)  # refuses a delete over an edit the caller has not seen
     session.execute(delete(VariantMedia).where(VariantMedia.variant_id == variant.id))
     session.delete(variant)

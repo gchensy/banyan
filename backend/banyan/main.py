@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import __version__, setup
+from . import __version__, flows, setup
 from .config import Settings, get_settings
 from .db.base import Database
 from .errors import install_error_handlers
@@ -21,6 +21,7 @@ from .routes import (
     health,
     materials,
     platforms,
+    publishing,
     tokens,
     users,
     wordlists,
@@ -39,6 +40,7 @@ MULTIPART_OVERHEAD = 64 * 1024
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     """Build the app. Passing ``db`` lets the caller own the database (tests, the CLI)."""
     settings = settings or get_settings()
+    flows.configure(settings)
     if settings.desktop:
         # The desktop shell signs its webview in with a per-launch secret (docs/13 §4.1); until that
         # exists (roadmap P2), desktop mode would start with no way to sign in at all.
@@ -89,6 +91,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         channels.router,
         contents.router,
         wordlists.router,
+        publishing.jobs_router,
+        publishing.targets_router,
     ):
         # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
         # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.

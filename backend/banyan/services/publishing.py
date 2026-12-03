@@ -1,0 +1,1092 @@
+"""Publish jobs and targets: creation, the target state machine and the human gate
+(docs/05 §4–§7, docs/03 §5.3–§5.4, docs/08 §4).
+
+Synchronous like every service. The worker's flows (``flows/publishing.py``) call the ``*_dispatch``
+/ ``*_submit`` functions here through ``asyncio.to_thread``, each in its own short transaction, and
+talk to the channel in between — never inside a transaction.
+
+Who may move a target is decided here, by the ``Actor``, never per entry point: submitting is a
+person's decision unless they opted a token in (``allow_agent_submit``, low/medium risk only), and
+"it is published" (``manual-done``) or "it was / was not published" (``resolve``) can only be said by
+a person.
+"""
+
+import hashlib
+import json
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .. import audit, jobs, media
+from ..actors import Actor
+from ..clock import utcnow
+from ..db.base import Database
+from ..errors import ApiError, forbidden, human_only, not_found
+from ..models import (
+    MANUAL_CHANNEL_ID,
+    Account,
+    AccountChannel,
+    Channel,
+    Content,
+    ContentVariant,
+    PublishJob,
+    PublishTarget,
+    User,
+)
+from ..platforms.registry import get_platform
+from ..platforms.rules import clean_tags, compose_body
+from . import channels as channel_service
+from . import contents
+from .scope import owned
+
+PREFILLED = ("validating", "filling", "ready", "awaiting_manual")  # filled (or filling), not submitted
+CANCELLABLE = ("pending", *PREFILLED)
+TERMINAL = ("success", "failed", "cancelled")
+SUBMITTING_CHANNELS = ("mcp", "api")  # channels that can submit for you; the others never do
+MAX_RETRIES = 3
+PREFILL_LEAD = timedelta(minutes=10)  # scheduled targets are filled this long before their time
+LATE_GRACE = timedelta(minutes=10)  # a schedule that fires later than this never auto-submits
+DUPLICATE_WINDOW = timedelta(days=30)
+MAX_URL = 1000
+
+
+# --- small helpers -------------------------------------------------------------------------------
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _log(target: PublishTarget, event: str, detail: Any = None) -> None:
+    entry: dict[str, Any] = {"at": utcnow().isoformat(), "event": event}
+    if detail is not None:
+        entry["detail"] = detail
+    target.logs = [*target.logs, entry]  # a new list, so the JSON column sees the change
+
+
+def _invalid_state(target: PublishTarget, wanted: str) -> ApiError:
+    return ApiError(
+        409, "INVALID_STATE", f"The target is {target.state}; this needs {wanted}", {"state": target.state}
+    )
+
+
+def payload_hash(payload: dict[str, Any], account_id: uuid.UUID) -> str:
+    """What exactly goes out, to which account: confirmations and the duplicate check compare this."""
+    canonical = json.dumps(
+        {"payload": payload, "account_id": str(account_id)},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _owner_actor(session: Session, user_id: uuid.UUID) -> Actor:
+    """The job creator, for checks the worker runs on their behalf (their word lists, their files)."""
+    user = session.get(User, user_id)
+    return Actor.human(user_id, user.role if user else "member")
+
+
+def summarize(states: Sequence[str], scheduled_ahead: bool) -> str:
+    """A job's status from its targets (docs/03 §5.3)."""
+    if not states:
+        return "cancelled"
+    if all(s == "cancelled" for s in states):
+        return "cancelled"
+    if all(s in TERMINAL for s in states):
+        return "done" if any(s == "success" for s in states) else "failed"
+    if scheduled_ahead and all(s == "pending" for s in states):
+        return "scheduled"
+    return "active"
+
+
+def _ahead(target: PublishTarget, now: datetime) -> bool:
+    scheduled = _aware(target.scheduled_at)
+    return scheduled is not None and scheduled > now
+
+
+def refresh_job(job: PublishJob) -> None:
+    now = utcnow()
+    ahead = any(_ahead(t, now) for t in job.targets)
+    status = summarize([t.state for t in job.targets], ahead)
+    job.status = status
+    if status in ("done", "failed", "cancelled"):
+        job.completed_at = job.completed_at or now
+    else:
+        job.completed_at = None
+
+
+def _enqueue_dispatch(session: Session, target: PublishTarget) -> None:
+    """Fill now, or ``PREFILL_LEAD`` before the scheduled time. Keys carry ``attempts``, so a target
+    re-dispatched after a retry or a re-approval gets a fresh job; an older queued one sees that its
+    attempt is stale and does nothing."""
+    now = utcnow()
+    scheduled = _aware(target.scheduled_at)
+    run_after = max(now, scheduled - PREFILL_LEAD) if scheduled else now
+    payload = {"target_id": str(target.id), "attempts": target.attempts}
+    jobs.enqueue(
+        session,
+        "publish.dispatch",
+        payload,
+        idempotency_key=f"publish.dispatch:{target.id}:{target.attempts}",
+        run_after=run_after,
+    )
+    if scheduled is not None and scheduled > now:
+        jobs.enqueue(
+            session,
+            "schedule.fire",
+            payload,
+            idempotency_key=f"schedule.fire:{target.id}:{target.attempts}",
+            run_after=scheduled,
+        )
+
+
+def _enqueue_cancel(session: Session, target: PublishTarget) -> None:
+    """Withdraw whatever the channel prefilled; nothing to do for the manual channel."""
+    if target.handle and target.channel is not None:
+        jobs.enqueue(
+            session,
+            "publish.cancel",
+            {"channel_kind": target.channel.kind, "handle": target.handle},
+            idempotency_key=f"publish.cancel:{target.id}:{target.attempts}",
+        )
+
+
+def _clear_prefill(target: PublishTarget) -> None:
+    target.payload = None
+    target.payload_sha256 = None
+    target.handle = None
+    target.filled_url = None
+    target.confirmed_by = None
+    target.confirmed_at = None
+    target.confirmed_via = None
+
+
+def _redispatch(session: Session, target: PublishTarget, event: str) -> None:
+    """Back to ``pending`` with a new attempt: the old prefill is withdrawn, confirmations void."""
+    _enqueue_cancel(session, target)
+    _clear_prefill(target)
+    target.state = "pending"
+    target.error = None
+    target.attempts += 1
+    _log(target, event)
+    _enqueue_dispatch(session, target)
+
+
+# --- creating jobs -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TargetSpec:
+    platform: str
+    account_id: uuid.UUID | None = None
+    channel_id: uuid.UUID | None = None
+    auto_submit: bool = False
+
+
+@dataclass(frozen=True)
+class Created:
+    job: PublishJob
+    created: bool  # False: an earlier request with the same Idempotency-Key
+
+
+def _request_hash(content_id: uuid.UUID, specs: Sequence[TargetSpec], scheduled_at: datetime | None) -> str:
+    body = {
+        "content_id": str(content_id),
+        "scheduled_at": scheduled_at.isoformat() if scheduled_at else None,
+        "targets": [
+            [s.platform, str(s.account_id or ""), str(s.channel_id or ""), s.auto_submit] for s in specs
+        ],
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def _refuse(code: str, message: str, platform: str, **details: Any) -> ApiError:
+    return ApiError(422, code, message, {"platform": platform, **details})
+
+
+def _pick_account(session: Session, actor: Actor, spec: TargetSpec) -> Account:
+    if spec.account_id is not None:
+        account = session.scalar(
+            owned(
+                select(Account).where(Account.id == spec.account_id, Account.deleted_at.is_(None)),
+                Account.owner_id,
+                actor,
+            )
+        )
+        if account is None:
+            raise _refuse("ACCOUNT_NOT_FOUND", "Account not found", spec.platform)
+        if account.platform_code != spec.platform:
+            raise _refuse("ACCOUNT_PLATFORM_MISMATCH", "That account is on another platform", spec.platform)
+    else:
+        account = session.scalar(
+            owned(
+                select(Account).where(
+                    Account.platform_code == spec.platform,
+                    Account.is_default.is_(True),
+                    Account.deleted_at.is_(None),
+                ),
+                Account.owner_id,
+                actor,
+            )
+        )
+        if account is None:
+            raise _refuse(
+                "NO_DEFAULT_ACCOUNT", "Choose an account: this platform has no default one", spec.platform
+            )
+    if account.status in ("expired", "disabled"):
+        raise _refuse(
+            "ACCOUNT_INACTIVE", f"The account is {account.status}", spec.platform, status=account.status
+        )
+    return account
+
+
+def _pick_channel(session: Session, actor: Actor, account: Account, spec: TargetSpec, risk: str) -> Channel:
+    """docs/05 §5.6: the one asked for, else the account's default publish channel, else manual."""
+    if spec.channel_id is not None:
+        channel = channel_service.get_channel(session, actor, spec.channel_id)
+    else:
+        linked = session.scalar(
+            select(Channel)
+            .join(AccountChannel, AccountChannel.channel_id == Channel.id)
+            .where(AccountChannel.account_id == account.id, AccountChannel.is_default_publish.is_(True))
+        )
+        channel = linked or channel_service.get_channel(session, actor, MANUAL_CHANNEL_ID)
+    if not channel.enabled:
+        raise _refuse("CHANNEL_DISABLED", "That channel is switched off", spec.platform)
+    if risk == "high" and channel.kind in SUBMITTING_CHANNELS:
+        # A high-risk platform is only ever published by a person on the platform itself.
+        raise _refuse(
+            "CHANNEL_NOT_ALLOWED",
+            "This platform can only use the manual channel or the extension",
+            spec.platform,
+        )
+    if channel.kind != "manual":
+        link = session.scalar(
+            select(AccountChannel.id).where(
+                AccountChannel.account_id == account.id, AccountChannel.channel_id == channel.id
+            )
+        )
+        if link is None:
+            raise _refuse("CHANNEL_NOT_LINKED", "That account is not linked to the channel", spec.platform)
+    return channel
+
+
+def create_job(
+    session: Session,
+    actor: Actor,
+    *,
+    content_id: uuid.UUID,
+    targets: Sequence[TargetSpec],
+    scheduled_at: datetime | None = None,
+    idempotency_key: str | None,
+    ip: str | None = None,
+) -> Created:
+    if not idempotency_key or not idempotency_key.strip():
+        raise ApiError(
+            428, "IDEMPOTENCY_KEY_REQUIRED", "Send an Idempotency-Key header to create a publish job"
+        )
+    key = idempotency_key.strip()
+    if len(key) > 200:
+        raise ApiError(422, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key is at most 200 characters")
+    scheduled_at = _aware(scheduled_at)
+    request_sha = _request_hash(content_id, targets, scheduled_at)
+    existing = session.scalar(
+        select(PublishJob).where(PublishJob.created_by == actor.user_id, PublishJob.idempotency_key == key)
+    )
+    if existing is not None:
+        if existing.request_sha256 != request_sha:
+            raise ApiError(
+                409, "IDEMPOTENCY_CONFLICT", "This Idempotency-Key was already used for a different request"
+            )
+        return Created(existing, created=False)
+
+    content = contents.get_content(session, actor, content_id)
+    if not targets:
+        raise ApiError(422, "NO_TARGETS", "Choose at least one platform")
+    now = utcnow()
+    if scheduled_at is not None and scheduled_at < now - timedelta(minutes=1):
+        raise ApiError(422, "SCHEDULE_IN_PAST", "The scheduled time has already passed")
+    if scheduled_at is not None and scheduled_at <= now:
+        scheduled_at = None
+
+    job = PublishJob(
+        content_id=content.id,
+        created_by=actor.user_id,
+        scheduled_at=scheduled_at,
+        idempotency_key=key,
+        request_sha256=request_sha,
+    )
+    seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    planned: list[PublishTarget] = []
+    for spec in targets:
+        capability = get_platform(spec.platform)
+        if capability is None:
+            raise _refuse("UNKNOWN_PLATFORM", f"Unknown platform '{spec.platform}'", spec.platform)
+        variant = session.scalar(
+            select(ContentVariant).where(
+                ContentVariant.content_id == content.id, ContentVariant.platform_code == spec.platform
+            )
+        )
+        if variant is None or variant.status != "approved":
+            raise _refuse(
+                "VALIDATION_FAILED",
+                "Only approved variants can be published",
+                spec.platform,
+                status=variant.status if variant else None,
+            )
+        if variant.agent_modified_at is not None:
+            raise _refuse(
+                "AGENT_EDITS_UNREVIEWED", "An agent changed this variant since it was reviewed", spec.platform
+            )
+        account = _pick_account(session, actor, spec)
+        channel = _pick_channel(session, actor, account, spec, capability.risk_level)
+        if spec.auto_submit:
+            # A standing "submit it for me when the time comes": a person's decision, low risk only,
+            # and only on a channel that can submit (docs/05 §6).
+            if not actor.is_human:
+                raise human_only()
+            if (
+                capability.risk_level != "low"
+                or channel.kind not in SUBMITTING_CHANNELS
+                or scheduled_at is None
+            ):
+                raise _refuse(
+                    "AUTO_SUBMIT_NOT_ALLOWED",
+                    "Auto-submit needs a scheduled time, a low-risk platform and a channel that can submit",
+                    spec.platform,
+                )
+        pair = (variant.id, account.id)
+        if pair in seen:
+            raise _refuse("DUPLICATE_TARGET", "The same account is listed twice", spec.platform)
+        seen.add(pair)
+        planned.append(
+            PublishTarget(
+                job=job,
+                variant_id=variant.id,
+                variant_version=variant.version,
+                account_id=account.id,
+                channel=channel,
+                channel_id=channel.id,
+                scheduled_at=scheduled_at,
+                auto_submit=spec.auto_submit,
+                logs=[],
+            )
+        )
+    session.add(job)
+    try:
+        session.flush()
+    except IntegrityError as error:
+        # The same key, sent twice at once: the other request created it.
+        raise ApiError(
+            409, "IDEMPOTENCY_CONFLICT", "This request is already being processed; retry it"
+        ) from error
+    for target in planned:
+        _log(target, "created")
+        _enqueue_dispatch(session, target)
+    refresh_job(job)
+    audit.record(
+        session,
+        actor,
+        "publish.created",
+        target_type="publish_job",
+        target_id=job.id,
+        ip=ip,
+        content_id=str(content.id),
+        platforms=[s.platform for s in targets],
+        scheduled=scheduled_at is not None,
+    )
+    return Created(job, created=True)
+
+
+# --- reading -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class JobFilter:
+    status: str | None = None
+    content_id: uuid.UUID | None = None
+    limit: int = 20
+    offset: int = 0
+
+
+def get_job(session: Session, actor: Actor, job_id: uuid.UUID) -> PublishJob:
+    job = session.get(PublishJob, job_id)
+    if job is None or job.created_by != actor.user_id:
+        raise not_found("Publish job")
+    return job
+
+
+def list_jobs(session: Session, actor: Actor, flt: JobFilter) -> tuple[list[PublishJob], int]:
+    query = select(PublishJob).where(PublishJob.created_by == actor.user_id)
+    if flt.status is not None:
+        query = query.where(PublishJob.status == flt.status)
+    if flt.content_id is not None:
+        query = query.where(PublishJob.content_id == flt.content_id)
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = session.scalars(
+        query.order_by(PublishJob.created_at.desc(), PublishJob.id.desc()).limit(flt.limit).offset(flt.offset)
+    ).all()
+    return list(rows), total
+
+
+def get_target(session: Session, actor: Actor, target_id: uuid.UUID) -> PublishTarget:
+    target = session.get(PublishTarget, target_id)
+    if target is None or target.job.created_by != actor.user_id:
+        raise not_found("Publish target")
+    return target
+
+
+# --- variant changes (called from services/contents.py) -----------------------------------------
+
+
+def reset_for_variant(session: Session, variant_id: uuid.UUID) -> None:
+    """The variant was written: every target that is not yet submitted goes back to ``pending`` and
+    waits for the variant to be approved again; prefills, confirmations and auto-submit are void."""
+    targets = session.scalars(
+        select(PublishTarget).where(
+            PublishTarget.variant_id == variant_id, PublishTarget.state.in_(CANCELLABLE)
+        )
+    ).all()
+    for target in targets:
+        if target.state != "pending":
+            _enqueue_cancel(session, target)
+            _clear_prefill(target)
+            target.state = "pending"
+        target.auto_submit = False
+        _log(target, "variant_changed")
+        refresh_job(target.job)
+
+
+def redispatch_for_variant(session: Session, variant: ContentVariant) -> None:
+    """The variant was approved again: its waiting targets prefill the new version."""
+    targets = session.scalars(
+        select(PublishTarget).where(PublishTarget.variant_id == variant.id, PublishTarget.state == "pending")
+    ).all()
+    for target in targets:
+        # Always a new attempt: an older dispatch, queued or already run (and found the variant under
+        # review), sees its attempt is stale and does nothing.
+        target.variant_version = variant.version
+        target.attempts += 1
+        _log(target, "reapproved", {"version": variant.version})
+        _enqueue_dispatch(session, target)
+        refresh_job(target.job)
+
+
+def has_targets(session: Session, variant_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(select(PublishTarget.id).where(PublishTarget.variant_id == variant_id).limit(1))
+        is not None
+    )
+
+
+# --- payload -------------------------------------------------------------------------------------
+
+
+def build_payload(session: Session, target: PublishTarget) -> dict[str, Any]:
+    """The post exactly as it goes out (docs/03 §4.D): tags rendered the platform's way, media by id
+    and hash. Frozen on the target; after success it is the record of what was published."""
+    variant = target.variant
+    content = variant.content
+    capability = get_platform(variant.platform_code)
+    rules = capability.rules(content.content_type) if capability else None
+    if capability is None or rules is None:
+        raise ValueError(f"{variant.platform_code} does not take {content.content_type}")
+    tags = clean_tags(variant.tags)
+    extra = dict(variant.extra)
+    thread = extra.pop("thread", [])
+    return {
+        "platform": variant.platform_code,
+        "content_type": content.content_type,
+        "title": variant.title,
+        "body": compose_body(variant.body, tags, rules.tag_syntax),
+        # Platforms with a tag field (B站, 知乎) get the words separately; the others have them in the body.
+        "tags": tags if rules.tag_syntax == "list" else [],
+        "thread": list(thread),
+        "extra": extra,
+        "media": [
+            {
+                "material_id": str(m.material_id),
+                "role": m.role,
+                "position": m.position,
+                "kind": m.material.kind,
+                "mime": m.material.mime,
+                "sha256": m.material.sha256,
+                "width": m.material.width,
+                "height": m.material.height,
+            }
+            for m in variant.media
+        ],
+        "publish_url": rules.publish_url,
+    }
+
+
+def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[str]:
+    """The checks run before every prefill (docs/05 §7). Each returned line blocks."""
+    problems: list[str] = []
+    content = target.variant.content
+    if content.deleted_at is not None:
+        problems.append("The content was deleted")
+        return problems
+    account = target.account
+    if account.deleted_at is not None or account.status in ("expired", "disabled"):
+        problems.append(f"The account is {'deleted' if account.deleted_at else account.status}")
+    channel = target.channel
+    if channel is None or not channel.enabled:
+        problems.append("The channel is switched off")
+    elif channel.health_status == "down":
+        problems.append("The channel is down")
+    owner = _owner_actor(session, target.job.created_by)
+    result = contents.validate_stored(session, owner, target.variant, content.content_type)
+    blocking = sorted({i.rule for i in result.issues if i.level == "block"})
+    if blocking:
+        problems.append("Validation failed: " + ", ".join(blocking))
+    for m in target.variant.media:
+        try:
+            path = media.resolve(data_dir, m.material.file_path or "")
+            readable = path.is_file()
+        except ApiError:
+            readable = False
+        if not readable:
+            problems.append(f"Media file missing: {m.material.title}")
+    return problems
+
+
+def _duplicate(session: Session, target: PublishTarget) -> bool:
+    """Same account, same payload, published in the last 30 days (docs/05 §3)."""
+    since = utcnow() - DUPLICATE_WINDOW
+    return (
+        session.scalar(
+            select(PublishTarget.id)
+            .where(
+                PublishTarget.account_id == target.account_id,
+                PublishTarget.payload_sha256 == target.payload_sha256,
+                PublishTarget.state == "success",
+                PublishTarget.published_at >= since,
+                PublishTarget.id != target.id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+# --- worker side: dispatch -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """Everything a flow needs to call the channel, read in one transaction."""
+
+    target_id: uuid.UUID
+    attempts: int
+    channel_kind: str
+    platform: str
+    content_type: str
+    payload: dict[str, Any]
+    handle: str | None
+    account_handle: str | None
+    remote_account_id: str | None
+    channel_config: dict[str, Any]
+
+
+def _ticket(session: Session, target: PublishTarget) -> Ticket:
+    assert target.channel is not None and target.payload is not None
+    remote = session.scalar(
+        select(AccountChannel.remote_account_id).where(
+            AccountChannel.account_id == target.account_id, AccountChannel.channel_id == target.channel.id
+        )
+    )
+    return Ticket(
+        target_id=target.id,
+        attempts=target.attempts,
+        channel_kind=target.channel.kind,
+        platform=target.variant.platform_code,
+        content_type=target.variant.content.content_type,
+        payload=dict(target.payload),
+        handle=target.handle,
+        account_handle=target.account.handle,
+        remote_account_id=remote,
+        channel_config=dict(target.channel.config_public),
+    )
+
+
+def _fail(target: PublishTarget, message: str) -> None:
+    target.state = "failed"
+    target.error = message
+    _log(target, "failed", message)
+    refresh_job(target.job)
+
+
+def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: Path) -> Ticket | None:
+    """pending → (checks) → filling, freezing the payload. None when there is nothing to do: the attempt
+    is stale, the target moved on, or its variant waits for review."""
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts:
+            return None
+        if target.state == "filling" and target.payload is not None:
+            return _ticket(session, target)  # a retry after the channel's fill() raised
+        if target.state != "pending":
+            return None
+        variant = target.variant
+        if variant.status != "approved" or variant.version != target.variant_version:
+            _log(target, "waiting_for_review")
+            session.commit()
+            return None
+        problems = _preflight(session, target, data_dir)
+        if not problems:
+            target.payload = build_payload(session, target)
+            target.payload_sha256 = payload_hash(target.payload, target.account_id)
+            if _duplicate(session, target):
+                problems.append("Already published to this account in the last 30 days")
+        if problems:
+            _clear_prefill(target)
+            _fail(target, "; ".join(problems))
+            session.commit()
+            return None
+        target.state = "filling"
+        _log(target, "filling")
+        refresh_job(target.job)
+        session.commit()
+        return _ticket(session, target)
+
+
+def finish_dispatch(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int,
+    *,
+    state: str,
+    handle: str | None,
+    filled_url: str | None,
+) -> bool:
+    """Record the channel's fill. False when the target moved on meanwhile (cancelled, or its variant
+    changed): the caller then withdraws the fill from the channel."""
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state != "filling":
+            return False
+        target.handle = handle
+        target.filled_url = filled_url[:MAX_URL] if filled_url else None
+        if state in ("ready", "awaiting_manual"):
+            target.state = state
+        _log(target, state)
+        refresh_job(target.job)
+        session.commit()
+        return True
+
+
+def note_dispatch_error(
+    db: Database, target_id: uuid.UUID, attempts: int, error: str, *, final: bool
+) -> None:
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state not in ("pending", "filling"):
+            return
+        if final:
+            _clear_prefill(target)
+            _fail(target, f"The channel could not prefill: {error}")
+        else:
+            _log(target, "fill_error", error[:500])
+        session.commit()
+
+
+def fail_dispatch(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state not in ("pending", "filling"):
+            return
+        _clear_prefill(target)
+        _fail(target, message)
+        session.commit()
+
+
+# --- the human gate: confirm ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Confirmed:
+    target: PublishTarget
+    stale: bool  # the content changed since it was prefilled: back to pending, nothing submitted
+
+
+def _check_gate(actor: Actor, risk: str, confirmed: bool) -> None:
+    """docs/08 §4: people may submit anything; a token only when its owner opted it in, never for a
+    high-risk platform, and only with an explicit ``confirmed: true``."""
+    if not actor.can("publish"):
+        raise forbidden("This needs the 'publish' scope")
+    if actor.is_human:
+        return
+    if risk == "high":
+        raise ApiError(
+            403, "HIGH_RISK_REQUIRES_UI", "This platform can only be submitted by a person in the UI"
+        )
+    if not actor.allow_agent_submit:
+        raise ApiError(403, "CONFIRM_REQUIRED", "A person must confirm this in Banyan (agent submit is off)")
+    if not confirmed:
+        raise ApiError(422, "CONFIRM_REQUIRED", "Send confirmed: true once the person has agreed")
+
+
+def _submit(session: Session, target: PublishTarget, user_id: uuid.UUID, via: str) -> None:
+    target.state = "submitting"
+    target.confirmed_by = user_id
+    target.confirmed_at = utcnow()
+    target.confirmed_via = via
+    _log(target, "confirmed", {"via": via})
+    refresh_job(target.job)
+    jobs.enqueue(
+        session,
+        "publish.submit",
+        {"target_id": str(target.id), "attempts": target.attempts},
+        idempotency_key=f"publish.submit:{target.id}:{target.attempts}",
+    )
+
+
+def _still_current(session: Session, target: PublishTarget) -> bool:
+    """The variant is the approved version that was prefilled, and it still renders the same."""
+    variant = target.variant
+    if variant.status != "approved" or variant.version != target.variant_version or target.payload is None:
+        return False
+    return payload_hash(build_payload(session, target), target.account_id) == target.payload_sha256
+
+
+def confirm_target(
+    session: Session, actor: Actor, target_id: uuid.UUID, *, confirmed: bool = False, ip: str | None = None
+) -> Confirmed:
+    target = get_target(session, actor, target_id)
+    capability = get_platform(target.variant.platform_code)
+    risk = capability.risk_level if capability else "high"
+    _check_gate(actor, risk, confirmed)
+    if target.state != "ready":
+        raise _invalid_state(target, "ready")
+    if not _still_current(session, target):
+        _redispatch(session, target, "stale_payload")
+        refresh_job(target.job)
+        return Confirmed(target, stale=True)
+    via = "ui" if actor.is_human else actor.via
+    _submit(session, target, actor.user_id, via)
+    audit.record(
+        session,
+        actor,
+        "publish.confirm",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        platform=target.variant.platform_code,
+        # Visible on the overview: an agent submitted to a medium-risk platform (docs/08 §4).
+        agent_direct=not actor.is_human and risk == "medium",
+    )
+    return Confirmed(target, stale=False)
+
+
+def confirm_job(
+    session: Session,
+    actor: Actor,
+    job_id: uuid.UUID,
+    target_ids: Iterable[uuid.UUID],
+    *,
+    confirmed: bool = False,
+    ip: str | None = None,
+) -> list[Confirmed]:
+    """Batch confirm: low and medium risk only; high-risk targets are confirmed one by one."""
+    job = get_job(session, actor, job_id)
+    wanted = set(target_ids)
+    chosen = [t for t in job.targets if t.id in wanted]
+    if len(chosen) != len(wanted):
+        raise ApiError(422, "UNKNOWN_TARGET", "Some targets are not in this job")
+    for target in chosen:
+        capability = get_platform(target.variant.platform_code)
+        if capability is None or capability.risk_level == "high":
+            raise ApiError(
+                422,
+                "HIGH_RISK_REQUIRES_INDIVIDUAL",
+                "High-risk platforms are confirmed one at a time",
+                {"target_id": str(target.id)},
+            )
+    return [confirm_target(session, actor, t.id, confirmed=confirmed, ip=ip) for t in chosen]
+
+
+# --- worker side: submit -------------------------------------------------------------------------
+
+
+def start_submit(db: Database, target_id: uuid.UUID, attempts: int) -> Ticket | None:
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state != "submitting":
+            return None
+        return _ticket(session, target)
+
+
+def _succeed(
+    target: PublishTarget, post_url: str | None, external_id: str | None, published_at: datetime
+) -> None:
+    target.state = "success"
+    target.post_url = post_url
+    target.external_id = external_id
+    target.published_at = published_at
+    target.error = None
+    _log(target, "success", post_url)
+    content: Content = target.variant.content
+    if content.published_at is None:
+        content.published_at = published_at
+    if content.status == "draft":
+        content.status = "published"
+    refresh_job(target.job)
+
+
+def finish_submit(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int,
+    *,
+    state: str,
+    post_url: str | None = None,
+    external_id: str | None = None,
+    published_at: datetime | None = None,
+    error: str | None = None,
+) -> None:
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state != "submitting":
+            return
+        if state == "success":
+            _succeed(
+                target, (post_url or "")[:MAX_URL] or None, external_id, _aware(published_at) or utcnow()
+            )
+            audit.record(session, None, "publish.success", target_type="publish_target", target_id=target.id)
+        elif state == "failed":
+            _fail(target, error or "The channel refused the post")
+        else:
+            # Asynchronous submits are polled once such channels exist (P2); until then nobody can
+            # say whether it went out.
+            _to_unknown(target, "The channel accepted the post but did not say whether it was published")
+        session.commit()
+
+
+def _to_unknown(target: PublishTarget, message: str) -> None:
+    target.state = "unknown"
+    target.error = message
+    _log(target, "unknown", message)
+    refresh_job(target.job)
+
+
+def submit_unknown(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
+    """Never retried: the platform may already have the post (docs/05 §4)."""
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state != "submitting":
+            return
+        _to_unknown(target, message)
+        audit.record(session, None, "publish.unknown", target_type="publish_target", target_id=target.id)
+        session.commit()
+
+
+# --- worker side: scheduled time -----------------------------------------------------------------
+
+
+def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
+    """The scheduled time arrived. Only a target a person opted into auto-submit is submitted, only if
+    it is on time, and only if it is still exactly what was approved (docs/05 §6). Missed times are
+    never made up for."""
+    with db.session() as session:
+        target = session.get(PublishTarget, target_id)
+        if target is None or target.attempts != attempts or target.state in TERMINAL:
+            return
+        scheduled = _aware(target.scheduled_at)
+        late = scheduled is not None and utcnow() - scheduled > LATE_GRACE
+        if target.state == "ready" and target.auto_submit and not late and _still_current(session, target):
+            creator = target.job.created_by
+            _submit(session, target, creator, "ui")
+            audit.record(
+                session,
+                _owner_actor(session, creator),
+                "publish.auto_submit",
+                target_type="publish_target",
+                target_id=target.id,
+            )
+        else:
+            _log(target, "missed" if late else "due")
+        session.commit()
+
+
+# --- people: cancel, retry, manual-done, resolve, reschedule -------------------------------------
+
+
+def cancel_target(
+    session: Session, actor: Actor, target_id: uuid.UUID, *, ip: str | None = None
+) -> PublishTarget:
+    target = get_target(session, actor, target_id)
+    _cancel(session, actor, target, ip)
+    return target
+
+
+def _cancel(session: Session, actor: Actor, target: PublishTarget, ip: str | None) -> None:
+    if target.state == "cancelled":
+        return
+    if target.state not in CANCELLABLE:
+        raise _invalid_state(target, "a state before submitting")
+    _enqueue_cancel(session, target)
+    target.state = "cancelled"
+    _log(target, "cancelled")
+    refresh_job(target.job)
+    audit.record(session, actor, "publish.cancel", target_type="publish_target", target_id=target.id, ip=ip)
+
+
+def cancel_job(session: Session, actor: Actor, job_id: uuid.UUID, *, ip: str | None = None) -> PublishJob:
+    """Cancels every target that can still be cancelled; submitting and unknown ones are left alone."""
+    job = get_job(session, actor, job_id)
+    for target in job.targets:
+        if target.state in CANCELLABLE:
+            _cancel(session, actor, target, ip)
+    return job
+
+
+def retry_target(
+    session: Session, actor: Actor, target_id: uuid.UUID, *, ip: str | None = None
+) -> PublishTarget:
+    target = get_target(session, actor, target_id)
+    if target.state != "failed":
+        raise _invalid_state(target, "failed")
+    retries = sum(1 for entry in target.logs if entry.get("event") == "retry")
+    if retries >= MAX_RETRIES:
+        raise ApiError(409, "RETRY_LIMIT", f"Retried {MAX_RETRIES} times already; create a new publish job")
+    _redispatch(session, target, "retry")
+    refresh_job(target.job)
+    audit.record(session, actor, "publish.retry", target_type="publish_target", target_id=target.id, ip=ip)
+    return target
+
+
+def _check_url(post_url: str) -> str:
+    url = post_url.strip()
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or len(url) > MAX_URL:
+        raise ApiError(422, "INVALID_POST_URL", "Paste the post's link (http or https)")
+    return url
+
+
+def _published_time(value: datetime | None) -> datetime:
+    when = _aware(value) or utcnow()
+    if when > utcnow() + timedelta(minutes=5):
+        raise ApiError(422, "PUBLISHED_IN_FUTURE", "The publish time cannot be in the future")
+    return when
+
+
+def manual_done(
+    session: Session,
+    actor: Actor,
+    target_id: uuid.UUID,
+    *,
+    post_url: str,
+    published_at: datetime | None = None,
+    ip: str | None = None,
+) -> PublishTarget:
+    """ "I published it": only the person who did can say so (docs/08 §4.1)."""
+    if not actor.is_human:
+        raise human_only()
+    target = get_target(session, actor, target_id)
+    if target.state != "awaiting_manual":
+        raise _invalid_state(target, "awaiting_manual")
+    _succeed(target, _check_url(post_url), None, _published_time(published_at))
+    target.confirmed_by, target.confirmed_at, target.confirmed_via = actor.user_id, utcnow(), "ui"
+    audit.record(
+        session, actor, "publish.manual_done", target_type="publish_target", target_id=target.id, ip=ip
+    )
+    return target
+
+
+def resolve_target(
+    session: Session,
+    actor: Actor,
+    target_id: uuid.UUID,
+    *,
+    outcome: str,
+    post_url: str | None = None,
+    published_at: datetime | None = None,
+    ip: str | None = None,
+) -> PublishTarget:
+    """A person checked the platform for an ``unknown`` target. Marking it wrongly causes a double
+    post, so tokens never can (docs/08 §4.1)."""
+    if not actor.is_human:
+        raise human_only()
+    target = get_target(session, actor, target_id)
+    if target.state != "unknown":
+        raise _invalid_state(target, "unknown")
+    if outcome == "success":
+        if not post_url:
+            raise ApiError(422, "INVALID_POST_URL", "Paste the post's link")
+        _succeed(target, _check_url(post_url), None, _published_time(published_at))
+    elif outcome == "failed":
+        _fail(target, "A person checked: it was not published")
+    else:
+        raise ApiError(422, "INVALID_OUTCOME", "outcome is 'success' or 'failed'")
+    audit.record(
+        session,
+        actor,
+        "publish.resolve",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        outcome=outcome,
+    )
+    return target
+
+
+def _reschedule(session: Session, target: PublishTarget, when: datetime | None) -> None:
+    if target.state != "pending":
+        raise _invalid_state(target, "pending (not yet prefilled)")
+    target.scheduled_at = when
+    if when is None:
+        target.auto_submit = False  # auto-submit belongs to a time; without one there is none
+    target.attempts += 1
+    _log(target, "rescheduled", when.isoformat() if when else None)
+    _enqueue_dispatch(session, target)
+
+
+def _future(when: datetime | None) -> datetime | None:
+    when = _aware(when)
+    if when is not None and when < utcnow() - timedelta(minutes=1):
+        raise ApiError(422, "SCHEDULE_IN_PAST", "The scheduled time has already passed")
+    return when if when is not None and when > utcnow() else None
+
+
+def reschedule_target(
+    session: Session,
+    actor: Actor,
+    target_id: uuid.UUID,
+    scheduled_at: datetime | None,
+    *,
+    ip: str | None = None,
+) -> PublishTarget:
+    target = get_target(session, actor, target_id)
+    _reschedule(session, target, _future(scheduled_at))
+    refresh_job(target.job)
+    audit.record(
+        session, actor, "publish.reschedule", target_type="publish_target", target_id=target.id, ip=ip
+    )
+    return target
+
+
+def reschedule_job(
+    session: Session, actor: Actor, job_id: uuid.UUID, scheduled_at: datetime | None, *, ip: str | None = None
+) -> PublishJob:
+    """Moves every target that has not started prefilling; the others keep their time."""
+    job = get_job(session, actor, job_id)
+    when = _future(scheduled_at)
+    job.scheduled_at = when
+    for target in job.targets:
+        if target.state == "pending":
+            _reschedule(session, target, when)
+    refresh_job(job)
+    audit.record(session, actor, "publish.reschedule", target_type="publish_job", target_id=job.id, ip=ip)
+    return job

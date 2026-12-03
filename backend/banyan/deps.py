@@ -118,5 +118,6 @@ def require_human(actor: CurrentActor) -> Actor:
 
 Reader = Annotated[Actor, Depends(need("read"))]
 Writer = Annotated[Actor, Depends(need("write"))]
+Publisher = Annotated[Actor, Depends(need("publish"))]
 Admin = Annotated[Actor, Depends(need("admin"))]
 Human = Annotated[Actor, Depends(require_human)]
