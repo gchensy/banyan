@@ -251,6 +251,7 @@ def create_content(
     topics: Sequence[str] = (),
     platforms: Sequence[str] = (),
     source_ref: str | None = None,
+    idea_id: uuid.UUID | None = None,
     ip: str | None = None,
 ) -> Content:
     _check_content_type(content_type)
@@ -268,6 +269,7 @@ def create_content(
         body_md=body_md,
         topics=topics_clean,
         source_ref=(source_ref or "").strip() or None,
+        idea_id=idea_id,
     )
     session.add(content)
     for code in codes:

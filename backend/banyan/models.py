@@ -43,6 +43,8 @@ TARGET_STATES = (
 CONFIRM_VIAS = ("ui", "api", "mcp")
 WINDOW_KINDS = ("d1", "d7", "d30", "custom")
 METRIC_SOURCES = ("api", "mcp", "import", "manual")
+IDEA_STATUSES = ("inbox", "researching", "scheduled", "writing", "done", "dropped")
+BOOKMARK_STATUSES = ("inbox", "analyzed", "adapted")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -309,7 +311,6 @@ class Content(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    # idea_id arrives with the ideas table (P1 step 9).
     title: Mapped[str] = mapped_column(String(200), default="")
     summary: Mapped[str] = mapped_column(String(500), default="")
     body_md: Mapped[str] = mapped_column(Text, default="")
@@ -317,6 +318,8 @@ class Content(Base):
     topics: Mapped[list[str]] = mapped_column(default=list)
     status: Mapped[str] = mapped_column(String(16), default="draft")
     source_ref: Mapped[str | None] = mapped_column(String(500))
+    # The idea it was written from; an idea's contents are found through this, not stored on it.
+    idea_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ideas.id", ondelete="RESTRICT"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
     published_at: Mapped[datetime | None]
@@ -510,4 +513,56 @@ class PostMetricSnapshot(Base):
         CheckConstraint(_in("window_kind", WINDOW_KINDS), name="window_kind"),
         CheckConstraint(_in("source", METRIC_SOURCES), name="source"),
         Index("ix_post_metric_snapshots_target_window_captured", "target_id", "window_kind", "captured_at"),
+    )
+
+
+class Idea(Base):
+    """A topic in the ideas board (docs/07 §7). The order of the statuses is the usual path, not a rule."""
+
+    __tablename__ = "ideas"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(200))
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="inbox")
+    source_url: Mapped[str | None] = mapped_column(String(1000))
+    topics: Mapped[list[str]] = mapped_column(default=list)
+    score: Mapped[int | None]
+    scheduled_for: Mapped[date | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", IDEA_STATUSES), name="status"),
+        CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100)", name="score"),
+        Index("ix_ideas_owner_id_created_at", "owner_id", "created_at"),
+    )
+
+
+class Bookmark(Base):
+    """Someone else's post, kept as an excerpt and taken apart (docs/07 §8). Never the full text."""
+
+    __tablename__ = "bookmarks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    platform_code: Mapped[str] = mapped_column(String(32))
+    url: Mapped[str] = mapped_column(String(1000))
+    author: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    metrics: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    hook: Mapped[str] = mapped_column(Text, default="")
+    structure: Mapped[str] = mapped_column(Text, default="")
+    takeaway: Mapped[str] = mapped_column(Text, default="")
+    topics: Mapped[list[str]] = mapped_column(default=list)
+    status: Mapped[str] = mapped_column(String(16), default="inbox")
+    idea_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ideas.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", BOOKMARK_STATUSES), name="status"),
+        Index("ix_bookmarks_owner_id_created_at", "owner_id", "created_at"),
     )

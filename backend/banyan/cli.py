@@ -1,6 +1,6 @@
-"""Command line: ``banyan serve | worker | create-admin | db upgrade|check|backup``.
+"""Command line: ``banyan serve | worker | create-admin | seed-demo | db upgrade|check|backup``.
 
-More commands (seed-demo, mcp, rotate-key, ...) arrive with their features.
+More commands (mcp, rotate-key, ...) arrive with their features.
 """
 
 import argparse
@@ -65,6 +65,36 @@ def worker(args: argparse.Namespace) -> int:
         asyncio.run(run())
     finally:
         db.dispose()
+    return 0
+
+
+def seed_demo(args: argparse.Namespace) -> int:
+    """Demo data on every screen (docs/10 §8): users demo (admin) and demo2, accounts on the four
+    platforms, materials, ideas, bookmarks, two contents, publish jobs and D+7 numbers."""
+    from . import demo
+    from .db.base import Database
+    from .migrate import upgrade
+
+    settings = _settings(args)
+    upgrade(settings.resolved_database_url, backup_dir=settings.data_dir / "backups")
+    # From the environment, never argv: command lines end up in shell history and `ps`.
+    password = os.environ.get("BANYAN_DEMO_PASSWORD") or None
+    if password is not None and len(password) < 10:
+        print("BANYAN_DEMO_PASSWORD must be at least 10 characters", file=sys.stderr)
+        return 1
+    db = Database(settings.resolved_database_url)
+    try:
+        result = demo.seed(db, settings, password)
+    except demo.AlreadySeeded as error:
+        print(f"demo data is already there ({error})", file=sys.stderr)
+        return 1
+    finally:
+        db.dispose()
+    summary = ", ".join(f"{count} {name}" for name, count in result.counts.items())
+    print(f"demo data created: {summary}")
+    print(f"sign in as '{demo.DEMO_ADMIN}' (admin) or '{demo.DEMO_MEMBER}' (member)")
+    if result.generated_password:
+        print(f"password for both: {result.password}   (set BANYAN_DEMO_PASSWORD to choose one)")
     return 0
 
 
@@ -191,6 +221,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p.add_argument("--display-name")
     p.set_defaults(func=create_admin)
+
+    p = commands.add_parser(
+        "seed-demo", help="demo users, accounts, contents, ideas and numbers for every screen"
+    )
+    p.add_argument("--data-dir", dest="data_dir", type=Path)
+    p.set_defaults(func=seed_demo)
 
     db = commands.add_parser("db", help="database maintenance").add_subparsers(
         dest="db_command", required=True

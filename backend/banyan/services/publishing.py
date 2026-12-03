@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from .. import audit, jobs, media
 from ..actors import Actor
@@ -44,7 +44,7 @@ from ..models import (
 from ..platforms.registry import get_platform
 from ..platforms.rules import clean_tags, compose_body
 from . import channels as channel_service
-from . import contents
+from . import contents, ideas
 from .scope import owned
 
 PREFILLED = ("validating", "filling", "ready", "awaiting_manual")  # filled (or filling), not submitted
@@ -871,6 +871,9 @@ def _succeed(
     content: Content = target.variant.content
     if content.published_at is None:
         content.published_at = published_at
+        session = object_session(target)
+        if session is not None:
+            ideas.mark_done_for(session, content)  # the idea it was written from is done (docs/07 §7)
     if content.status == "draft":
         content.status = "published"
     refresh_job(target.job)
