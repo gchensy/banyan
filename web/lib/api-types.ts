@@ -1290,6 +1290,12 @@ export interface components {
              * Format: date-time
              */
             week_start: string;
+            /**
+             * Week Start Date
+             * Format: date
+             * @description The Monday, in BANYAN_TIMEZONE
+             */
+            week_start_date: string;
             /** Posts */
             posts: number;
             /** Contents */
@@ -1584,6 +1590,11 @@ export interface components {
              * Format: uuid
              */
             target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
             /**
              * Content Id
              * Format: uuid
@@ -1926,6 +1937,13 @@ export interface components {
              */
             role: "cover" | "inline" | "video";
         };
+        /** MetricLabel */
+        MetricLabel: {
+            /** Zh */
+            zh: string;
+            /** En */
+            en: string;
+        };
         /** MetricsOut */
         MetricsOut: {
             /**
@@ -1975,10 +1993,20 @@ export interface components {
              */
             generated_at: string;
             /**
+             * Timezone
+             * @description BANYAN_TIMEZONE: weeks and days are counted in it
+             */
+            timezone: string;
+            /**
              * Week Start
              * Format: date-time
              */
             week_start: string;
+            /**
+             * Week Start Date
+             * Format: date
+             */
+            week_start_date: string;
             cards: components["schemas"]["Cards"];
             /** This Week */
             this_week: components["schemas"]["PostMetrics"][];
@@ -2079,6 +2107,11 @@ export interface components {
              */
             target_id: string;
             /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
              * Content Id
              * Format: uuid
              */
@@ -2128,6 +2161,13 @@ export interface components {
             extension_fills: string[];
             /** Notes */
             notes: string;
+            /**
+             * Metric Labels
+             * @description The platform's word for views, likes, …
+             */
+            metric_labels: {
+                [key: string]: components["schemas"]["MetricLabel"];
+            };
         };
         /** PostMetrics */
         PostMetrics: {
@@ -2136,6 +2176,11 @@ export interface components {
              * Format: uuid
              */
             target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
             /**
              * Content Id
              * Format: uuid
@@ -2381,8 +2426,17 @@ export interface components {
             confirmed_via: string | null;
             /** Published At */
             published_at: string | null;
-            /** Error */
+            /**
+             * Error
+             * @description English fallback; show error_code in the person's language
+             */
             error: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Params */
+            error_params: {
+                [key: string]: unknown;
+            } | null;
             /** Attempts */
             attempts: number;
             /** Logs */
@@ -2446,6 +2500,12 @@ export interface components {
             state: string;
             /** Error */
             error: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Params */
+            error_params: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Updated At
              * Format: date-time
@@ -2737,6 +2797,13 @@ export interface components {
             approved_by: string | null;
             /** Approved At */
             approved_at: string | null;
+            /**
+             * Targets
+             * @description This variant's publish targets by state, e.g. {success: 2, failed: 1}
+             */
+            targets?: {
+                [key: string]: number;
+            };
             /**
              * Created At
              * Format: date-time

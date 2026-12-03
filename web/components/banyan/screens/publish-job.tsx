@@ -8,7 +8,8 @@ import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { api, errorMessage, type Schemas } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
-import { keys, TERMINAL_STATES, useJob, usePlatforms, type Job, type Target } from "@/lib/queries";
+import { nextPoll, POLL_MS } from "@/lib/publish";
+import { keys, useJob, usePlatforms, type Job, type Target } from "@/lib/queries";
 
 import { ContentPerformance } from "../analytics/content-performance";
 import { appLink } from "../link";
@@ -98,7 +99,7 @@ export function PublishJobScreen({ params }: ScreenProps) {
   // docs/05 §4: a batch confirm covers low and medium platforms only; high ones one by one.
   const batchable = data.targets.filter((x) => x.state === "ready" && x.risk_level !== "high");
   const cancellable = data.targets.some((x) => CANCELLABLE.has(x.state));
-  const running = !data.targets.every((x) => TERMINAL_STATES.has(x.state));
+  const running = nextPoll(data) === POLL_MS;
 
   async function confirmAll() {
     setBusy(true);

@@ -8,6 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api, ApiError, searchParams, type Schemas } from "./api";
+import { nextPoll } from "./publish";
 import type { Locale } from "./i18n/messages";
 
 export type Me = Schemas["MeOut"];
@@ -200,15 +201,18 @@ export function useJobs(filter: JobFilter) {
   });
 }
 
-/** Polled every 3 s until every target has finished (docs/09 §5, docs/10 §5). */
+/**
+ * Polled while the worker is moving a target, not while it waits for a person (`lib/publish.ts`).
+ * Hidden tabs do not poll (TanStack's default `refetchIntervalInBackground: false`).
+ */
 export function useJob(id: string) {
   return useQuery({
     queryKey: keys.job(id),
     queryFn: ({ signal }) => api<Job>(`/publish-jobs/${encodeURIComponent(id)}`, { signal }),
     refetchInterval: (query) => {
       const job = query.state.data;
-      if (query.state.error) return false;
-      return job && job.targets.every((t) => TERMINAL_STATES.has(t.state)) ? false : 3000;
+      if (query.state.error || !job) return false;
+      return nextPoll(job);
     },
   });
 }

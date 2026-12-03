@@ -10,7 +10,7 @@ import {
   RiPencilLine,
   RiSendPlaneLine,
 } from "@remixicon/react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
@@ -19,6 +19,7 @@ import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatDateTime, fromLocalInput } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
+import { waitingForReview } from "@/lib/publish";
 import { platformName, type Platform, type Target } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 
@@ -27,7 +28,8 @@ import { PlatformMark } from "../platform-mark";
 import { FormError } from "../ui/form-error";
 import { Modal } from "../ui/modal";
 import { CANCELLABLE, TargetStateChip } from "./labels";
-import { ManualPackage, packageOf } from "./manual-package";
+import { targetErrorLines } from "./errors";
+import { forgetCopiedSteps, ManualPackage, packageOf } from "./manual-package";
 import { MetricsPanel } from "./metrics-panel";
 
 type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve";
@@ -55,13 +57,6 @@ const EVENTS = new Set([
   "due",
   "warning",
 ]);
-
-/** Back in `pending` because the variant changed after the job was made (docs/05 §4). */
-function waitingForReview(target: Target): boolean {
-  if (target.state !== "pending") return false;
-  const last = [...target.logs].reverse().find((entry) => entry.event !== "created");
-  return Boolean(last && ["variant_changed", "waiting_for_review", "stale_payload"].includes(last.event));
-}
 
 function detailText(detail: unknown): string {
   if (detail == null) return "";
@@ -93,6 +88,12 @@ export function TargetCard({
   const [error, setError] = useState<string | null>(null);
   const [notPublished, setNotPublished] = useState(false);
   const pkg = packageOf(target.payload);
+  const errorLines = targetErrorLines(target, t);
+
+  // The copy progress is only useful while the post still has to go out (docs/10 §7).
+  useEffect(() => {
+    if (target.state === "success" || target.state === "cancelled") forgetCopiedSteps(target.id);
+  }, [target.state, target.id]);
   const name = platformName(platform, target.platform_code, locale);
   const profile =
     platform && target.account.handle
@@ -231,7 +232,14 @@ export function TargetCard({
         <div className="flex flex-col gap-3 rounded-xl bg-status-orange-background p-3 text-status-orange-text">
           <p className="flex items-start gap-2 text-body-2-medium">
             <RiAlertFill className="mt-0.5 size-4 shrink-0" aria-hidden />
-            {t("publish.unknown.body")}
+            <span className="flex flex-col gap-0.5">
+              {t("publish.unknown.body")}
+              {errorLines.map((line, i) => (
+                <span key={i} className="text-body-2-regular">
+                  {line}
+                </span>
+              ))}
+            </span>
           </p>
           {profile && (
             <a
@@ -275,14 +283,16 @@ export function TargetCard({
               </a>
             )}
           </p>
-          <MetricsPanel target={target} startOpen={highlighted} />
+          <MetricsPanel target={target} platform={platform} startOpen={highlighted} />
         </div>
       )}
 
-      {target.state === "failed" && target.error && (
-        <p className="rounded-xl bg-status-rose-background px-3 py-2 text-body-2-medium text-status-rose-text">
-          {target.error}
-        </p>
+      {target.state === "failed" && errorLines.length > 0 && (
+        <ul className="flex flex-col gap-1 rounded-xl bg-status-rose-background px-3 py-2 text-body-2-medium text-status-rose-text">
+          {errorLines.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
       )}
 
       <details className="group">

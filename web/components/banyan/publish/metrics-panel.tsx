@@ -11,7 +11,7 @@ import { Input } from "@/components/base/input/input";
 import { api, errorMessage } from "@/lib/api";
 import { formatDateTime, fromLocalInput } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
-import { keys, useTargetMetrics, type Snapshot, type Target } from "@/lib/queries";
+import { keys, useTargetMetrics, type Platform, type Snapshot, type Target } from "@/lib/queries";
 
 import { formatCount, METRIC_FIELDS, SOURCE_LABEL, WINDOW_LABEL, type MetricField } from "../analytics/numbers";
 import { ConfirmDelete } from "../ui/confirm";
@@ -26,7 +26,15 @@ const EMPTY: Fields = { views: "", likes: "", comments: "", shares: "", saves: "
  * saves and when they were read. Blank means "the platform does not show it", never 0; the reading
  * time decides whether it counts as D+1, D+7, D+30 or another time.
  */
-export function MetricsPanel({ target, startOpen = false }: { target: Target; startOpen?: boolean }) {
+export function MetricsPanel({
+  target,
+  platform,
+  startOpen = false,
+}: {
+  target: Target;
+  platform: Platform | undefined;
+  startOpen?: boolean;
+}) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const notify = useNotice();
@@ -77,6 +85,11 @@ export function MetricsPanel({ target, startOpen = false }: { target: Target; st
   }
 
   const rows = snapshots.data ?? [];
+  // The platform's own word ("转帖" on X, "赞同" on 知乎), so the person knows which number to copy.
+  const label = (name: MetricField) => {
+    const own = platform?.metric_labels[name];
+    return own ? (locale === "en" ? own.en : own.zh) : t(`metrics.field.${name}`);
+  };
   return (
     <section className="flex flex-col gap-3" aria-label={t("metrics.title")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,7 +108,7 @@ export function MetricsPanel({ target, startOpen = false }: { target: Target; st
             {METRIC_FIELDS.map((name) => (
               <Input
                 key={name}
-                label={t(`metrics.field.${name}`)}
+                label={label(name)}
                 type="number"
                 inputMode="numeric"
                 size="small"
@@ -144,7 +157,7 @@ export function MetricsPanel({ target, startOpen = false }: { target: Target; st
                 <th className="py-1 pe-3 text-start font-medium">{t("metrics.readAt")}</th>
                 {METRIC_FIELDS.map((name) => (
                   <th key={name} className="px-2 py-1 text-end font-medium">
-                    {t(`metrics.field.${name}`)}
+                    {label(name)}
                   </th>
                 ))}
                 <th className="py-1 ps-2" aria-label={t("common.delete")} />

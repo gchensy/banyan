@@ -47,12 +47,23 @@ export function packageOf(payload: Target["payload"]): PublishPackage | null {
   };
 }
 
+const copiedKey = (targetId: string) => `banyan:copied:${targetId}`;
+
+/** Forget a target's copy progress once it is published or cancelled. */
+export function forgetCopiedSteps(targetId: string) {
+  try {
+    window.localStorage.removeItem(copiedKey(targetId));
+  } catch {
+    // Storage can be blocked; nothing was kept then either.
+  }
+}
+
 /**
  * Which steps were copied, kept per target in this browser, so coming back shows how far the person
  * got (docs/10 §7).
  */
 function useCopiedSteps(targetId: string) {
-  const storageKey = `banyan:copied:${targetId}`;
+  const storageKey = copiedKey(targetId);
   const [steps, setSteps] = useState<Set<string>>(() => {
     try {
       return new Set(JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as string[]);
