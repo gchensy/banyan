@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .. import audit, jobs, media
 from ..actors import Actor
@@ -174,6 +174,9 @@ def _clear_prefill(target: PublishTarget) -> None:
 
 def _redispatch(session: Session, target: PublishTarget, event: str) -> None:
     """Back to ``pending`` with a new attempt: the old prefill is withdrawn, confirmations void."""
+    if target.variant.status == "approved":
+        # A retry publishes what is approved now (the person may have fixed the post meanwhile).
+        target.variant_version = target.variant.version
     _enqueue_cancel(session, target)
     _clear_prefill(target)
     target.state = "pending"
@@ -435,16 +438,36 @@ def list_jobs(session: Session, actor: Actor, flt: JobFilter) -> tuple[list[Publ
         query = query.where(PublishJob.content_id == flt.content_id)
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.scalars(
-        query.order_by(PublishJob.created_at.desc(), PublishJob.id.desc()).limit(flt.limit).offset(flt.offset)
+        query.options(selectinload(PublishJob.targets), selectinload(PublishJob.content))
+        .order_by(PublishJob.created_at.desc(), PublishJob.id.desc())
+        .limit(flt.limit)
+        .offset(flt.offset)
     ).all()
     return list(rows), total
 
 
-def get_target(session: Session, actor: Actor, target_id: uuid.UUID) -> PublishTarget:
-    target = session.get(PublishTarget, target_id)
+def get_target(session: Session, actor: Actor, target_id: uuid.UUID, *, lock: bool = False) -> PublishTarget:
+    """``lock`` for anything that changes the target: two transitions racing on PostgreSQL must not
+    overwrite each other (a cancel lost under a confirm). SQLite's BEGIN IMMEDIATE already serialises
+    writers, and FOR UPDATE renders as nothing there."""
+    target = _load(session, target_id) if lock else session.get(PublishTarget, target_id)
     if target is None or target.job.created_by != actor.user_id:
         raise not_found("Publish target")
     return target
+
+
+def _load(session: Session, target_id: uuid.UUID) -> PublishTarget | None:
+    """The target, row-locked and freshly read."""
+    return session.get(PublishTarget, target_id, with_for_update=True, populate_existing=True)
+
+
+def _lock_targets(session: Session, job: PublishJob) -> None:
+    session.scalars(
+        select(PublishTarget)
+        .where(PublishTarget.job_id == job.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
 
 
 # --- variant changes (called from services/contents.py) -----------------------------------------
@@ -454,9 +477,10 @@ def reset_for_variant(session: Session, variant_id: uuid.UUID) -> None:
     """The variant was written: every target that is not yet submitted goes back to ``pending`` and
     waits for the variant to be approved again; prefills, confirmations and auto-submit are void."""
     targets = session.scalars(
-        select(PublishTarget).where(
-            PublishTarget.variant_id == variant_id, PublishTarget.state.in_(CANCELLABLE)
-        )
+        select(PublishTarget)
+        .where(PublishTarget.variant_id == variant_id, PublishTarget.state.in_(CANCELLABLE))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).all()
     for target in targets:
         if target.state != "pending":
@@ -471,7 +495,10 @@ def reset_for_variant(session: Session, variant_id: uuid.UUID) -> None:
 def redispatch_for_variant(session: Session, variant: ContentVariant) -> None:
     """The variant was approved again: its waiting targets prefill the new version."""
     targets = session.scalars(
-        select(PublishTarget).where(PublishTarget.variant_id == variant.id, PublishTarget.state == "pending")
+        select(PublishTarget)
+        .where(PublishTarget.variant_id == variant.id, PublishTarget.state == "pending")
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).all()
     for target in targets:
         # Always a new attempt: an older dispatch, queued or already run (and found the variant under
@@ -541,6 +568,9 @@ def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[
     account = target.account
     if account.deleted_at is not None or account.status in ("expired", "disabled"):
         problems.append(f"The account is {'deleted' if account.deleted_at else account.status}")
+    elif account.status == "expiring":
+        # Not blocking (docs/05 §7), but the publish center shows it: the login may lapse mid-way.
+        _log(target, "warning", "account_expiring")
     channel = target.channel
     if channel is None or not channel.enabled:
         problems.append("The channel is switched off")
@@ -632,7 +662,7 @@ def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: 
     """pending → (checks) → filling, freezing the payload. None when there is nothing to do: the attempt
     is stale, the target moved on, or its variant waits for review."""
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts:
             return None
         if target.state == "filling" and target.payload is not None:
@@ -674,7 +704,7 @@ def finish_dispatch(
     """Record the channel's fill. False when the target moved on meanwhile (cancelled, or its variant
     changed): the caller then withdraws the fill from the channel."""
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "filling":
             return False
         target.handle = handle
@@ -691,7 +721,7 @@ def note_dispatch_error(
     db: Database, target_id: uuid.UUID, attempts: int, error: str, *, final: bool
 ) -> None:
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state not in ("pending", "filling"):
             return
         if final:
@@ -704,7 +734,7 @@ def note_dispatch_error(
 
 def fail_dispatch(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state not in ("pending", "filling"):
             return
         _clear_prefill(target)
@@ -764,7 +794,7 @@ def _still_current(session: Session, target: PublishTarget) -> bool:
 def confirm_target(
     session: Session, actor: Actor, target_id: uuid.UUID, *, confirmed: bool = False, ip: str | None = None
 ) -> Confirmed:
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     capability = get_platform(target.variant.platform_code)
     risk = capability.risk_level if capability else "high"
     _check_gate(actor, risk, confirmed)
@@ -801,6 +831,7 @@ def confirm_job(
 ) -> list[Confirmed]:
     """Batch confirm: low and medium risk only; high-risk targets are confirmed one by one."""
     job = get_job(session, actor, job_id)
+    _lock_targets(session, job)
     wanted = set(target_ids)
     chosen = [t for t in job.targets if t.id in wanted]
     if len(chosen) != len(wanted):
@@ -822,7 +853,7 @@ def confirm_job(
 
 def start_submit(db: Database, target_id: uuid.UUID, attempts: int) -> Ticket | None:
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return None
         return _ticket(session, target)
@@ -857,7 +888,7 @@ def finish_submit(
     error: str | None = None,
 ) -> None:
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return
         if state == "success":
@@ -884,7 +915,7 @@ def _to_unknown(target: PublishTarget, message: str) -> None:
 def submit_unknown(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
     """Never retried: the platform may already have the post (docs/05 §4)."""
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return
         _to_unknown(target, message)
@@ -900,7 +931,7 @@ def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
     it is on time, and only if it is still exactly what was approved (docs/05 §6). Missed times are
     never made up for."""
     with db.session() as session:
-        target = session.get(PublishTarget, target_id)
+        target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state in TERMINAL:
             return
         scheduled = _aware(target.scheduled_at)
@@ -926,7 +957,7 @@ def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
 def cancel_target(
     session: Session, actor: Actor, target_id: uuid.UUID, *, ip: str | None = None
 ) -> PublishTarget:
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     _cancel(session, actor, target, ip)
     return target
 
@@ -946,6 +977,7 @@ def _cancel(session: Session, actor: Actor, target: PublishTarget, ip: str | Non
 def cancel_job(session: Session, actor: Actor, job_id: uuid.UUID, *, ip: str | None = None) -> PublishJob:
     """Cancels every target that can still be cancelled; submitting and unknown ones are left alone."""
     job = get_job(session, actor, job_id)
+    _lock_targets(session, job)
     for target in job.targets:
         if target.state in CANCELLABLE:
             _cancel(session, actor, target, ip)
@@ -955,7 +987,7 @@ def cancel_job(session: Session, actor: Actor, job_id: uuid.UUID, *, ip: str | N
 def retry_target(
     session: Session, actor: Actor, target_id: uuid.UUID, *, ip: str | None = None
 ) -> PublishTarget:
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     if target.state != "failed":
         raise _invalid_state(target, "failed")
     retries = sum(1 for entry in target.logs if entry.get("event") == "retry")
@@ -994,7 +1026,7 @@ def manual_done(
     """ "I published it": only the person who did can say so (docs/08 §4.1)."""
     if not actor.is_human:
         raise human_only()
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     if target.state != "awaiting_manual":
         raise _invalid_state(target, "awaiting_manual")
     _succeed(target, _check_url(post_url), None, _published_time(published_at))
@@ -1019,7 +1051,7 @@ def resolve_target(
     post, so tokens never can (docs/08 §4.1)."""
     if not actor.is_human:
         raise human_only()
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     if target.state != "unknown":
         raise _invalid_state(target, "unknown")
     if outcome == "success":
@@ -1068,7 +1100,7 @@ def reschedule_target(
     *,
     ip: str | None = None,
 ) -> PublishTarget:
-    target = get_target(session, actor, target_id)
+    target = get_target(session, actor, target_id, lock=True)
     _reschedule(session, target, _future(scheduled_at))
     refresh_job(target.job)
     audit.record(
@@ -1082,6 +1114,7 @@ def reschedule_job(
 ) -> PublishJob:
     """Moves every target that has not started prefilling; the others keep their time."""
     job = get_job(session, actor, job_id)
+    _lock_targets(session, job)
     when = _future(scheduled_at)
     job.scheduled_at = when
     for target in job.targets:

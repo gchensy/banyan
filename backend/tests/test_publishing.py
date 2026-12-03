@@ -24,7 +24,7 @@ from banyan.channels.base import ChannelHealth, FillResult, SubmitOutcomeUnknown
 from banyan.clock import utcnow
 from banyan.db.base import Database
 from banyan.errors import ApiError
-from banyan.models import AccountChannel, Channel, Job, PublishTarget, User
+from banyan.models import Account, AccountChannel, Channel, Job, PublishTarget, User
 from banyan.services import publishing
 from banyan.worker import Worker
 
@@ -638,3 +638,34 @@ def test_jobs_are_private(client: TestClient, db: Database, tmp_path: Path) -> N
         assert bob.get(f"/api/v1/publish-targets/{job['targets'][0]['id']}").status_code == 404
         assert bob.get("/api/v1/publish-jobs").json()["total"] == 0
         assert publish(bob, {"content_id": cid, "targets": [{"platform": "x"}]}).status_code == 404
+
+
+def test_review_fixes(client: TestClient, db: Database) -> None:
+    x = account(client, "x", "ana")
+    cid = approved_content(client)
+    h = csrf(client)
+    job = publish(client, {"content_id": cid, "targets": [{"platform": "x"}]}).json()
+    client.patch(f"/api/v1/accounts/{x}", json={"status": "disabled"}, headers=h)
+    run_jobs(db)
+    tid = target_of(client, job["id"])["id"]
+    # the person fixes the post (v2, approved) and the account, then retries: v2 goes out
+    client.put(f"/api/v1/contents/{cid}/variants/x", json={"body": "第二版"}, headers={**h, "If-Match": "1"})
+    client.post(f"/api/v1/contents/{cid}/variants/x/approve", headers={**h, "If-Match": "2"})
+    client.patch(f"/api/v1/accounts/{x}", json={"status": "active"}, headers=h)
+    client.post(f"/api/v1/publish-targets/{tid}/retry", headers=h)
+    run_jobs(db)
+    retried = target_of(client, job["id"])
+    assert (retried["state"], retried["variant_version"], retried["payload"]["body"]) == (
+        "awaiting_manual",
+        2,
+        "第二版",
+    )
+
+    # an expiring login does not block, but leaves a warning on the target
+    with db.session() as session:
+        session.execute(update(Account).where(Account.id == uuid.UUID(x)).values(status="expiring"))
+        session.commit()
+    second = publish(client, {"content_id": cid, "targets": [{"platform": "x"}]}, key="again").json()
+    run_jobs(db)
+    events = [(e["event"], e.get("detail")) for e in target_of(client, second["id"])["logs"]]
+    assert ("warning", "account_expiring") in events
