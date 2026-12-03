@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session, selectinload
 
@@ -37,6 +37,7 @@ from ..models import (
     Channel,
     Content,
     ContentVariant,
+    ExtensionTask,
     PublishJob,
     PublishTarget,
     User,
@@ -152,7 +153,17 @@ def _enqueue_dispatch(session: Session, target: PublishTarget) -> None:
 
 
 def _enqueue_cancel(session: Session, target: PublishTarget) -> None:
-    """Withdraw whatever the channel prefilled; nothing to do for the manual channel."""
+    """Withdraw whatever the channel prefilled; nothing to do for the manual channel. An extension
+    task is withdrawn right here: it is a row the extension has not filled yet, not a remote draft."""
+    if target.handle and target.channel is not None and target.channel.kind == "extension":
+        session.execute(
+            update(ExtensionTask)
+            .where(
+                ExtensionTask.id == uuid.UUID(target.handle), ExtensionTask.state.in_(("queued", "claimed"))
+            )
+            .values(state="cancelled", finished_at=utcnow())
+        )
+        return
     if target.handle and target.channel is not None:
         jobs.enqueue(
             session,
@@ -600,7 +611,8 @@ def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[
     channel = target.channel
     if channel is None or not channel.enabled:
         problems.append(Problem("CHANNEL_DISABLED", "The channel is switched off"))
-    elif channel.health_status == "down":
+    elif channel.health_status == "down" and channel.kind != "extension":
+        # An offline extension is not a failure yet: its task waits to be claimed (docs/05 §9).
         problems.append(Problem("CHANNEL_DOWN", "The channel is down"))
     owner = _owner_actor(session, target.job.created_by)
     result = contents.validate_stored(session, owner, target.variant, content.content_type)
@@ -764,10 +776,78 @@ def finish_dispatch(
         target.filled_url = filled_url[:MAX_URL] if filled_url else None
         if state in ("ready", "awaiting_manual"):
             target.state = state
+        if (
+            state == "filling"
+            and handle
+            and target.channel is not None
+            and target.channel.kind == "extension"
+        ):
+            _queue_extension_task(session, target, handle)
         _log(target, state)
         refresh_job(target.job)
         session.commit()
         return True
+
+
+def _queue_extension_task(session: Session, target: PublishTarget, handle: str) -> None:
+    """The extension channel's fill(): a task the extension claims, with what it may fill."""
+    assert target.channel is not None and target.payload is not None
+    capability = get_platform(target.variant.platform_code)
+    session.add(
+        ExtensionTask(
+            id=uuid.UUID(handle),
+            channel_id=target.channel.id,
+            target_id=target.id,
+            platform_code=target.variant.platform_code,
+            payload={
+                **target.payload,
+                "fields": sorted(capability.extension_fills) if capability else [],
+            },
+        )
+    )
+
+
+def extension_filled(
+    session: Session, target: PublishTarget, *, unfilled: list[str], tab_url: str | None
+) -> None:
+    """The page is filled in the person's browser: they check it and publish there themselves."""
+    if target.state != "filling":
+        return
+    target.state = "awaiting_manual"
+    target.filled_url = tab_url
+    _log(target, "awaiting_manual", {"unfilled": unfilled} if unfilled else None)
+    refresh_job(target.job)
+
+
+def extension_failed(session: Session, target: PublishTarget, *, error: str | None) -> None:
+    """The extension could not fill the page, or never came for the task (offline)."""
+    if target.state != "filling":
+        return
+    _clear_prefill(target)
+    if error is None:
+        _fail(target, Problem("EXTENSION_OFFLINE", "The browser extension did not pick up the task in time"))
+    else:
+        _fail(
+            target,
+            Problem(
+                "PREFILL_FAILED", f"The browser extension could not fill the page: {error}", {"error": error}
+            ),
+        )
+
+
+def extension_published(session: Session, target: PublishTarget, *, post_url: str) -> None:
+    """The person published on the platform and the extension saw the new post's URL (docs/05 §5.2)."""
+    if target.state not in ("filling", "awaiting_manual"):
+        return
+    _succeed(target, post_url, None, utcnow())
+    audit.record(
+        session,
+        None,
+        "publish.link_captured",
+        target_type="publish_target",
+        target_id=target.id,
+        via="extension",
+    )
 
 
 def note_dispatch_error(

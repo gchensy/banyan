@@ -46,7 +46,13 @@ def target_out(target: PublishTarget) -> TargetOut:
         variant_id=target.variant_id,
         variant_version=target.variant_version,
         account=AccountRef.model_validate(target.account),
-        channel=ChannelRef(id=channel.id, kind=channel.kind, name=channel.name) if channel else None,
+        channel=(
+            ChannelRef(
+                id=channel.id, kind=channel.kind, name=channel.name, health_status=channel.health_status
+            )
+            if channel
+            else None
+        ),
         state=target.state,  # type: ignore[arg-type]
         payload=target.payload,
         payload_sha256=target.payload_sha256,

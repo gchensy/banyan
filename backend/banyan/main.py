@@ -19,6 +19,7 @@ from .routes import (
     auth,
     channels,
     contents,
+    extension,
     health,
     ideas,
     materials,
@@ -30,6 +31,7 @@ from .routes import (
     wordlists,
 )
 from .services import identity
+from .services.ratelimit import FailureLimiter
 from .worker import Worker
 
 API_PREFIX = "/api/v1"
@@ -81,6 +83,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.keys = keys
     app.state.setup_gate = setup.SetupGate()
     app.state.login_throttle = identity.LoginThrottle()
+    app.state.pairing_throttle = FailureLimiter(limit=10, window=15 * 60)
     install_error_handlers(app)
     app.add_middleware(RequestGuardMiddleware, allowed=settings.allowed_host_names)
     for router in (
@@ -92,6 +95,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         platforms.router,
         accounts.router,
         channels.router,
+        channels.links_router,
+        extension.router,
         contents.router,
         wordlists.router,
         publishing.jobs_router,
