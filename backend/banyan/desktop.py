@@ -54,7 +54,7 @@ SECRET_HEADER = "x-banyan-desktop-secret"
 MIN_SECRET_LENGTH = 32
 HEALTH_PATH = "/api/v1/health"
 # The browser extension's endpoints check its pairing credential (``Bearer banyan_ext_…``, docs/09
-# §3) themselves; it is not an API token, so the gate lets a Bearer header through to them unchecked.
+# §2) themselves; it is not an API token, so the gate lets a Bearer header through to them unchecked.
 EXTENSION_PREFIX = "/api/v1/extension/"
 LOCAL_USERNAME = "admin"
 LOCAL_EMAIL = "admin@localhost"
