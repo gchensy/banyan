@@ -11,7 +11,7 @@ import { KeychainError, type Keys, loadKeys } from "./keys";
 import { type Action, diagnosticsPage, isShellPage, startingPage } from "./pages";
 import { dataDir, ensureWritable, logsDir, useDataDirForChromium } from "./paths";
 import { Sidecar, StartError, choosePort } from "./sidecar";
-import { runSmoke } from "./smoke";
+import { runSmoke, writeFailure } from "./smoke";
 import { t } from "./strings";
 import { TrayController } from "./tray";
 import { installNow, startUpdater } from "./updater";
@@ -152,7 +152,10 @@ function fail(reason: string): void {
   setState({ kind: "failed", reason });
   // A diagnostics page rather than a blank window or silence (docs/13 §4.2).
   showWindow();
-  if (smokeReport) void stopAll().finally(() => app.exit(1));
+  if (smokeReport) {
+    writeFailure(smokeReport, reason);
+    void stopAll().finally(() => app.exit(1));
+  }
 }
 
 function setState(next: State): void {
