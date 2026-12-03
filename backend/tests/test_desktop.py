@@ -17,6 +17,7 @@ from banyan.config import Settings
 from banyan.db.base import Database
 from banyan.main import create_app
 from banyan.models import AuditLog, User, UserSession
+from banyan.services import identity
 
 BASE = "http://127.0.0.1:8010"
 SECRET = "k3y-from-the-shell-0123456789abcdefABCDEF"
@@ -136,6 +137,22 @@ def test_the_window_is_signed_in_as_the_local_admin(client: TestClient, db: Data
     with db.read_session() as session:
         logins = session.scalars(select(AuditLog).where(AuditLog.action == "auth.login")).all()
     assert [row.meta["via"] for row in logins] == ["desktop"]
+
+
+def test_the_shells_own_requests_share_the_windows_session(client: TestClient, db: Database) -> None:
+    # A session from an earlier launch, still in the window's cookie jar.
+    with db.session() as session:
+        admin = session.scalars(select(User)).one()
+        token, _ = identity.start_session(session, admin, days=30, user_agent=None)
+        session.commit()
+    client.cookies.set("banyan_session", token)
+    assert client.get("/api/v1/auth/me", headers=WINDOW).status_code == 200
+    # The tray's polling sends the secret and no cookie: it gets the same session, not a new one.
+    client.cookies.clear()
+    response = client.get("/api/v1/auth/me", headers=WINDOW)
+    assert response.status_code == 200
+    assert client.cookies["banyan_session"] == token
+    assert _sessions(db) == 1
 
 
 def test_the_cookie_alone_is_not_enough(client: TestClient) -> None:

@@ -234,12 +234,16 @@ class DesktopGate:
 
     async def _still_valid(self, db: Database, token: str) -> bool:
         check = partial(identity.actor_for_session, db, token, days=self.settings.session_days)
-        if await anyio.to_thread.run_sync(check) is None:
+        actor = await anyio.to_thread.run_sync(check)
+        if actor is None or actor.session_id is None:
             self._seen_valid.pop(token, None)
             return False
         if len(self._seen_valid) > 64:  # one window, one session: anything more is leftovers
             self._seen_valid.clear()
         self._seen_valid[token] = time.monotonic()
+        # The window's session, even one from an earlier launch kept in its cookie jar, is the one the
+        # shell's own cookieless requests (the tray's polling) use too, rather than a new one each launch.
+        self._current = (token, actor.session_id)
         return True
 
 
