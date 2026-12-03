@@ -8,6 +8,7 @@
  */
 
 import type { components } from "./api-types";
+import type { MessageKey } from "./i18n/messages";
 
 export const API_BASE = "/api/v1";
 
@@ -63,6 +64,18 @@ function csrfHeader(method: string, headers: Record<string, string> | undefined)
   return token ? { "X-CSRF-Token": token } : {};
 }
 
+/**
+ * Called when a request comes back 401 UNAUTHENTICATED: the session expired or was ended elsewhere.
+ * The auth gate listens and sends the person to /login; a wrong password at sign-in is
+ * INVALID_CREDENTIALS and does not count.
+ */
+const unauthenticatedListeners = new Set<() => void>();
+
+export function onUnauthenticated(listener: () => void): () => void {
+  unauthenticatedListeners.add(listener);
+  return () => unauthenticatedListeners.delete(listener);
+}
+
 function parseError(status: number, statusText: string, payload: unknown): ApiError {
   const error = (payload as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
   if (error && typeof error.code === "string") {
@@ -97,6 +110,117 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
   if (response.status === 204) return undefined as T;
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw parseError(response.status, response.statusText, payload);
+  if (!response.ok) {
+    const error = parseError(response.status, response.statusText, payload);
+    if (error.code === "UNAUTHENTICATED") unauthenticatedListeners.forEach((listener) => listener());
+    throw error;
+  }
   return payload as T;
+}
+
+/**
+ * A multipart upload with progress, for files that take a while (videos). `fetch` cannot report
+ * upload progress, so this one request goes through XMLHttpRequest, with the same CSRF header, error
+ * envelope and 401 handling as `api()`. Resolves with the status too: the material upload answers
+ * 201 for a new file and 200 for one already in the library.
+ */
+export function apiUpload<T>(
+  path: string,
+  form: FormData,
+  { onProgress, signal }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+): Promise<{ status: number; data: T }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}${path}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Accept", "application/json");
+    for (const [name, value] of Object.entries(csrfHeader("POST", undefined))) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let payload: unknown = null;
+      try {
+        payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        // A proxy's HTML error page: handled as a bare status below.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ status: xhr.status, data: payload as T });
+        return;
+      }
+      const error = parseError(xhr.status, xhr.statusText, payload);
+      if (error.code === "UNAUTHENTICATED") unauthenticatedListeners.forEach((listener) => listener());
+      reject(error);
+    };
+    xhr.onerror = () => reject(new ApiError(0, "NETWORK", "Network error"));
+    xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(form);
+  });
+}
+
+/** `?a=1&b=x` from the values that are set; empty strings, null and undefined are left out. */
+export function searchParams(values: Record<string, string | number | boolean | null | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined || value === null || value === "") continue;
+    params.set(name, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/**
+ * Same-origin URL of a stored file, for `<img>`, `<video>` and download links. The session cookie
+ * goes along like on any same-origin request, so there is no public link (docs/09 §4).
+ */
+export function materialFileUrl(id: string, variant?: "thumb"): string {
+  return `${API_BASE}/materials/${encodeURIComponent(id)}/file${variant ? `?variant=${variant}` : ""}`;
+}
+
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+interface FieldError {
+  field?: unknown;
+}
+
+/**
+ * The person-facing text for a failed request: the translation of its error code if there is one
+ * (`errors.<CODE>`), else the backend's own message. INVALID_REQUEST names the fields at fault.
+ */
+export function errorMessage(error: unknown, t: Translate): string {
+  if (!(error instanceof ApiError)) return t("errors.UNKNOWN");
+  if (error.code === "INVALID_REQUEST" && Array.isArray(error.details)) {
+    const fields = [
+      ...new Set(
+        (error.details as FieldError[])
+          .map((detail) => (typeof detail.field === "string" ? detail.field.split(".")[0] : ""))
+          .filter(Boolean),
+      ),
+    ];
+    if (fields.length) {
+      const names = fields.map((field) => {
+        const key = `fields.${field}` as MessageKey;
+        const name = t(key);
+        return name === key ? field : name;
+      });
+      return t("errors.INVALID_REQUEST_FIELDS", { fields: names.join(t("common.listSeparator")) });
+    }
+  }
+  const key = `errors.${error.code}` as MessageKey;
+  const text = t(key, detailVars(error.details));
+  return text === key ? error.message || t("errors.UNKNOWN") : text;
+}
+
+/** Numbers from an error's details, for messages like "at most {max_mb} MB" or "in {minutes} min". */
+function detailVars(details: unknown): Record<string, string | number> {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return {};
+  const vars: Record<string, string | number> = {};
+  for (const [name, value] of Object.entries(details)) {
+    if (typeof value === "number" || typeof value === "string") vars[name] = value;
+  }
+  if (typeof vars.max_bytes === "number") vars.max_mb = Math.round(vars.max_bytes / (1024 * 1024));
+  if (typeof vars.retry_after === "number") vars.minutes = Math.max(1, Math.ceil(vars.retry_after / 60));
+  return vars;
 }
