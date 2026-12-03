@@ -217,7 +217,7 @@ def test_overview_cards_and_todo(client: TestClient, db: Database) -> None:
     cards = o["cards"]
     assert cards["ranked_posts"] == 7
     assert [round(p["metrics"]["er"], 2) for p in cards["top"]] == [0.07, 0.06, 0.05, 0.04, 0.03]
-    assert [round(p["metrics"]["er"], 2) for p in cards["bottom"]] == [0.01, 0.02, 0.03, 0.04, 0.05]
+    assert [round(p["metrics"]["er"], 2) for p in cards["bottom"]] == [0.01, 0.02]
     assert cards["best_platform"]["platform_code"] == "bilibili"
     assert cards["best_platform"]["medians"] == {"x": pytest.approx(0.02), "bilibili": pytest.approx(0.09)}
     assert (
@@ -285,3 +285,12 @@ def test_metrics_are_private(client: TestClient, db: Database, tmp_path: Path) -
         assert overview["this_week"] == [] and overview["cards"]["cadence"][-1]["posts"] == 0
         export = bob.get("/api/v1/analytics/export.csv").content.decode("utf-8")
         assert len(export.strip().splitlines()) == 1  # the header only
+
+
+def test_old_gaps_leave_the_todo_list(client: TestClient, db: Database) -> None:
+    account(client, "x", "ana")
+    cid = approved_content(client)
+    published(client, db, cid, "x", "old", utcnow() - timedelta(days=60))
+    todo = client.get("/api/v1/analytics/overview").json()["todo"]
+    # D+1, D+7 and D+30 all closed more than two weeks ago: history, not a to-do
+    assert todo["metrics_missed"] == [] and todo["metrics_due"] == []

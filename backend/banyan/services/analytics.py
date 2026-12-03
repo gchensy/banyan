@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from ..actors import Actor
@@ -29,6 +29,11 @@ TOP_N = 5
 CADENCE_WEEKS = 4
 TODO_LIMIT = 20
 RECENT_FAILURES = timedelta(days=14)
+# A window that closed longer ago than this is history, not a to-do: it can no longer be read in time.
+MISSED_LOOKBACK = timedelta(days=14)
+# The overview looks at recent posts only: rankings over the last 90 days, and the windows and the
+# cadence need far less. History analysis (P3) is where all-time questions go.
+OVERVIEW_PERIOD = timedelta(days=90)
 RATES = ("er", "like_rate", "comment_rate", "save_rate")
 
 
@@ -61,6 +66,7 @@ def _owned_targets(session: Session, actor: Actor, *conditions: Any) -> list[Pub
         .options(
             joinedload(PublishTarget.variant).joinedload(ContentVariant.content),
             joinedload(PublishTarget.account),
+            joinedload(PublishTarget.job),
         )
     )
     return list(session.scalars(query).unique())
@@ -157,7 +163,7 @@ def _collection(posts: Sequence[Post], now: datetime) -> tuple[list[dict[str, An
             entry = {**_post_ref(post), "window_kind": kind, "closes_at": closes}
             if opens <= now <= closes:
                 due.append(entry)
-            elif now > closes:
+            elif closes < now <= closes + MISSED_LOOKBACK:
                 missed.append(entry)
     due.sort(key=lambda e: e["closes_at"])
     missed.sort(key=lambda e: e["closes_at"], reverse=True)
@@ -170,7 +176,7 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
     now = utcnow()
     tz = ZoneInfo(timezone)
     week_start = _week_start(now, tz)
-    posts = _posts(session, actor)
+    posts = _posts(session, actor, PublishTarget.published_at >= now - OVERVIEW_PERIOD)
 
     # Top / bottom 5 by D+7 ER, among posts at least 7 days old.
     ranked = []
@@ -186,7 +192,8 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
         return {**_post_ref(item[1]), "metrics": _numbers(item[2], item[3])}
 
     top = [entry(item) for item in ranked[:TOP_N]]
-    bottom = [entry(item) for item in reversed(ranked[-TOP_N:])] if len(ranked) > TOP_N else []
+    # Bottom is what Top did not take: with 7 posts, the worst 2, never a post in both lists.
+    bottom = [entry(item) for item in reversed(ranked[max(TOP_N, len(ranked) - TOP_N) :])]
 
     # Best platform this week: median ER of this week's posts (latest reading), with ≥ 2 platforms.
     this_week = [p for p in posts if p.published_at >= week_start]
@@ -264,17 +271,16 @@ def _todo(
     """What needs a person (docs/10 §4): confirmations, manual posts to publish and paste back,
     outcomes to check, recent failures, accounts to sign in again, numbers to enter."""
     waiting = _owned_targets(
-        session, actor, PublishTarget.state.in_(("ready", "awaiting_manual", "unknown", "failed"))
+        session,
+        actor,
+        PublishTarget.state.in_(("ready", "awaiting_manual", "unknown", "failed")),
+        or_(PublishTarget.state != "failed", PublishTarget.updated_at >= now - RECENT_FAILURES),
     )
 
     def of(state: str) -> list[dict[str, Any]]:
         chosen = [t for t in waiting if t.state == state]
         if state == "failed":
-            chosen = [
-                t
-                for t in chosen
-                if _aware(t.updated_at) >= now - RECENT_FAILURES and t.job.status != "cancelled"
-            ]
+            chosen = [t for t in chosen if t.job.status != "cancelled"]
         chosen.sort(key=lambda t: _aware(t.updated_at), reverse=True)
         return [_target_ref(t) for t in chosen[:TODO_LIMIT]]
 
