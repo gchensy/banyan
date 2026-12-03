@@ -26,7 +26,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import {
   IDEA_STATUSES,
   keys,
-  useAllContents,
+  useIdeaContents,
   useIdeas,
   usePlatforms,
   type ContentListItem,
@@ -67,7 +67,7 @@ export function IdeasScreen() {
   const [over, setOver] = useState<IdeaStatus | null>(null);
   const filter: IdeaFilter = { status: null, q: useDebounced(q.trim()), topic: useDebounced(topic.trim().replace(/^#+/, "")) };
   const ideas = useIdeas(filter);
-  const contents = useAllContents();
+  const contents = useIdeaContents();
   const columns = showDropped ? IDEA_STATUSES : BOARD;
 
   const byIdea = useMemo(() => {
