@@ -18,7 +18,9 @@ step 9 (accounts, materials, contents and review, manual publishing, metrics and
 bookmarks, `seed-demo`). The `web/` skeleton
 exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`). The
 backend serves the export (`banyan/webui.py`), and the `Dockerfile` builds the single-process image.
-`desktop/` is still a placeholder. Commands marked *(planned)* arrive with their features.
+The desktop app exists (P2): `BANYAN_DESKTOP=1` desktop mode in `banyan/desktop.py`, the Electron shell
+and PyInstaller sidecar in `desktop/` (`desktop/README.md`), installers built and smoke-run on three OSes
+by `.github/workflows/desktop.yml`. Commands marked *(planned)* arrive with their features.
 
 ## Commands
 
@@ -48,13 +50,16 @@ docker run -p 127.0.0.1:8010:8010 -v banyan-data:/data banyan   # UI at http://1
 scripts/docker-smoke.sh banyan           # what CI runs on the image: health, UI, deep link, 404s, keys kept
 
 # Desktop (macOS / Windows / Linux)
-scripts/build-desktop.sh                 # PyInstaller sidecar + electron-builder
+scripts/build-desktop.sh                 # web export → PyInstaller sidecar → installers in desktop/release/
+scripts/build-desktop.sh --sidecar-only  # just the sidecar, into desktop/resources/sidecar/
+cd desktop && pnpm install && pnpm start # the shell (built sidecar, else `uv run` on backend/)
+BANYAN_DESKTOP_PORT=18020 BANYAN_DESKTOP_DATA_DIR=/tmp/b pnpm start   # without touching 8010 or real data
 ```
 
 Checks (in `backend/`): `uv run ruff check banyan tests && uv run ruff format --check banyan tests`,
 `uv run mypy`, `uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to a database whose
 name ends in `_test` to also run every database test on PostgreSQL — CI does). Frontend (in `web/`):
-`pnpm typecheck && pnpm build`.
+`pnpm typecheck && pnpm build`. Desktop (in `desktop/`): `pnpm typecheck`.
 
 ## Rules
 
@@ -114,7 +119,7 @@ Same as the sibling project kivi-ui, so the two feel like one codebase:
 docs/        design documents (Chinese), numbered in reading order
 backend/     FastAPI + SQLAlchemy + Pydantic   (package: banyan, distribution: banyan-platform)
 web/         Next.js 16 + BoardUI, static export
-desktop/     Electron shell + PyInstaller sidecar packaging
+desktop/     Electron shell (src/, TypeScript) + PyInstaller sidecar spec (sidecar/) + electron-builder.yml
 extension/   (P2) Banyan browser extension: fills publish pages only, never submits
 Dockerfile   multi-stage build, single-process runtime
 scripts/     dev-db.sh (optional PostgreSQL), build-desktop.sh, screenshots
