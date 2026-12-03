@@ -45,6 +45,7 @@ class ContentFilter:
     content_type: str | None = None
     platform: str | None = None
     q: str | None = None
+    from_idea: bool = False  # only contents written from an idea (the ideas board)
     limit: int = 20
     offset: int = 0
 
@@ -308,6 +309,8 @@ def list_contents(session: Session, actor: Actor, flt: ContentFilter) -> tuple[l
         )
     if flt.q:
         query = query.where(or_(contains_text(Content.title, flt.q), contains_text(Content.body_md, flt.q)))
+    if flt.from_idea:
+        query = query.where(Content.idea_id.is_not(None))
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.scalars(
         query.options(selectinload(Content.variants))

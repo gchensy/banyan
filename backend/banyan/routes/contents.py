@@ -148,11 +148,18 @@ def list_contents(
     content_type: ContentType | None = None,
     platform: str | None = None,
     q: str | None = Query(default=None, max_length=200),
+    from_idea: bool = Query(default=False, description="Only contents written from an idea"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[ContentListItem]:
     flt = contents.ContentFilter(
-        status=status_, content_type=content_type, platform=platform, q=q, limit=limit, offset=offset
+        status=status_,
+        content_type=content_type,
+        platform=platform,
+        q=q,
+        from_idea=from_idea,
+        limit=limit,
+        offset=offset,
     )
     rows, total = contents.list_contents(session, actor, flt)
     return Page[ContentListItem](items=[_list_item(r) for r in rows], total=total)

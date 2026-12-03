@@ -312,7 +312,7 @@ export function useBookmarks(filter: BookmarkFilter) {
   });
 }
 
-/** Every content, for the board to show which contents each idea became (`contents.idea_id`). */
+/** The contents written from an idea, for the board to show which contents each idea became. */
 export function useAllContents() {
   return useQuery({
     queryKey: keys.allContents,
@@ -320,7 +320,7 @@ export function useAllContents() {
       const items: ContentListItem[] = [];
       for (let offset = 0; ; offset += MAX_LIMIT) {
         const page = await api<Schemas["Page_ContentListItem_"]>(
-          `/contents${searchParams({ limit: MAX_LIMIT, offset })}`,
+          `/contents${searchParams({ from_idea: true, limit: MAX_LIMIT, offset })}`,
           { signal },
         );
         items.push(...page.items);
