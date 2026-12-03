@@ -40,6 +40,21 @@ export type VariantStatus = Variant["status"];
 export type Validation = Schemas["ValidationOut"];
 export type Issue = Schemas["IssueOut"];
 
+export type Job = Schemas["JobOut"];
+export type JobSummary = Schemas["JobSummary"];
+export type JobStatus = Job["status"];
+export type Target = Schemas["TargetOut"];
+export type TargetState = Target["state"];
+export type Snapshot = Schemas["SnapshotOut"];
+export type Performance = Schemas["PerformanceOut"];
+export type PerformanceWindow = Performance["window"];
+export type Overview = Schemas["OverviewOut"];
+export type PostMetrics = Schemas["PostMetrics"];
+
+export const JOB_STATUSES: readonly JobStatus[] = ["scheduled", "active", "done", "failed", "cancelled"];
+/** Nothing more happens to these without a new job or a retry (docs/03 §5.4). */
+export const TERMINAL_STATES: ReadonlySet<TargetState> = new Set(["success", "failed", "cancelled"]);
+
 export const CONTENT_TYPES: readonly ContentType[] = ["dynamic", "article", "video"];
 export const CONTENT_STATUSES: readonly ContentStatus[] = ["draft", "published", "archived"];
 
@@ -53,6 +68,13 @@ export const keys = {
   contents: (filter: ContentFilter) => ["contents", "list", filter] as const,
   contentsAll: ["contents"] as const,
   content: (id: string) => ["contents", "one", id] as const,
+  jobs: (filter: JobFilter) => ["publish-jobs", "list", filter] as const,
+  jobsAll: ["publish-jobs"] as const,
+  job: (id: string) => ["publish-jobs", "one", id] as const,
+  metrics: (targetId: string) => ["metrics", targetId] as const,
+  performance: (contentId: string, window: PerformanceWindow) => ["analytics", "performance", contentId, window] as const,
+  analyticsAll: ["analytics"] as const,
+  overview: ["analytics", "overview"] as const,
 };
 
 /** The signed-in person, or null when there is no valid session. */
@@ -160,5 +182,59 @@ export function useContent(id: string) {
   return useQuery({
     queryKey: keys.content(id),
     queryFn: ({ signal }) => api<Content>(`/contents/${encodeURIComponent(id)}`, { signal }),
+  });
+}
+
+export interface JobFilter {
+  status: JobStatus | null;
+  content_id: string | null;
+  limit: number;
+  offset: number;
+}
+
+export function useJobs(filter: JobFilter) {
+  return useQuery({
+    queryKey: keys.jobs(filter),
+    queryFn: ({ signal }) => api<Schemas["Page_JobSummary_"]>(`/publish-jobs${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Polled every 3 s until every target has finished (docs/09 §5, docs/10 §5). */
+export function useJob(id: string) {
+  return useQuery({
+    queryKey: keys.job(id),
+    queryFn: ({ signal }) => api<Job>(`/publish-jobs/${encodeURIComponent(id)}`, { signal }),
+    refetchInterval: (query) => {
+      const job = query.state.data;
+      if (query.state.error) return false;
+      return job && job.targets.every((t) => TERMINAL_STATES.has(t.state)) ? false : 3000;
+    },
+  });
+}
+
+export function useTargetMetrics(targetId: string) {
+  return useQuery({
+    queryKey: keys.metrics(targetId),
+    queryFn: ({ signal }) => api<Snapshot[]>(`/posts/${encodeURIComponent(targetId)}/metrics`, { signal }),
+  });
+}
+
+export function usePerformance(contentId: string, window: PerformanceWindow) {
+  return useQuery({
+    queryKey: keys.performance(contentId, window),
+    queryFn: ({ signal }) =>
+      api<Performance>(
+        `/analytics/contents/${encodeURIComponent(contentId)}/performance${searchParams({ window })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useOverview() {
+  return useQuery({
+    queryKey: keys.overview,
+    queryFn: ({ signal }) => api<Overview>("/analytics/overview", { signal }),
   });
 }

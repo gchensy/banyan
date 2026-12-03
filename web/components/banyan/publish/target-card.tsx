@@ -1,0 +1,358 @@
+"use client";
+
+import {
+  RiAlertFill,
+  RiArrowGoForwardLine,
+  RiCheckboxCircleLine,
+  RiCloseCircleLine,
+  RiExternalLinkLine,
+  RiLoader4Line,
+  RiPencilLine,
+  RiSendPlaneLine,
+} from "@remixicon/react";
+import { useState, type FormEvent } from "react";
+
+import { Chip } from "@/components/base/badges/chip";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { api, ApiError, errorMessage } from "@/lib/api";
+import { formatDateTime, fromLocalInput } from "@/lib/format";
+import type { MessageKey } from "@/lib/i18n/messages";
+import { useI18n } from "@/lib/i18n/provider";
+import { platformName, type Platform, type Target } from "@/lib/queries";
+import { cx } from "@/utils/cx";
+
+import { AppLink } from "../link";
+import { PlatformMark } from "../platform-mark";
+import { FormError } from "../ui/form-error";
+import { Modal } from "../ui/modal";
+import { CANCELLABLE, TargetStateChip } from "./labels";
+import { ManualPackage, packageOf } from "./manual-package";
+import { MetricsPanel } from "./metrics-panel";
+
+type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve";
+
+/** Log events the backend writes (services/publishing.py); an unknown one shows as written. */
+const EVENTS = new Set([
+  "created",
+  "variant_changed",
+  "reapproved",
+  "waiting_for_review",
+  "filling",
+  "ready",
+  "awaiting_manual",
+  "fill_error",
+  "confirmed",
+  "submitting",
+  "success",
+  "failed",
+  "unknown",
+  "cancelled",
+  "retry",
+  "rescheduled",
+  "stale_payload",
+  "missed",
+  "due",
+  "warning",
+]);
+
+/** Back in `pending` because the variant changed after the job was made (docs/05 §4). */
+function waitingForReview(target: Target): boolean {
+  if (target.state !== "pending") return false;
+  const last = [...target.logs].reverse().find((entry) => entry.event !== "created");
+  return Boolean(last && ["variant_changed", "waiting_for_review", "stale_payload"].includes(last.event));
+}
+
+function detailText(detail: unknown): string {
+  if (detail == null) return "";
+  if (typeof detail === "string" || typeof detail === "number") return String(detail);
+  if (typeof detail === "object") {
+    return Object.entries(detail as Record<string, unknown>)
+      .map(([key, value]) => `${key}: ${String(value)}`)
+      .join(", ");
+  }
+  return "";
+}
+
+/** One target of a job: its state, what the person can do about it, and its timeline (docs/10 §4). */
+export function TargetCard({
+  target,
+  contentId,
+  platform,
+  highlighted,
+  onChange,
+}: {
+  target: Target;
+  contentId: string;
+  platform: Platform | undefined;
+  highlighted: boolean;
+  onChange: (target: Target) => void;
+}) {
+  const { t, locale } = useI18n();
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notPublished, setNotPublished] = useState(false);
+  const pkg = packageOf(target.payload);
+  const name = platformName(platform, target.platform_code, locale);
+  const profile =
+    platform && target.account.handle
+      ? platform.profile_url_template.replace("{handle}", encodeURIComponent(target.account.handle.replace(/^@/, "")))
+      : null;
+
+  async function act(action: Action, body?: Record<string, unknown>) {
+    setBusy(action);
+    setError(null);
+    try {
+      const updated = await api<Target>(`/publish-targets/${encodeURIComponent(target.id)}/${action}`, {
+        method: "POST",
+        body: body ?? {},
+      });
+      onChange(updated);
+      return true;
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.code === "STALE_PAYLOAD" ? t("publish.target.stale") : errorMessage(err, t),
+      );
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <article
+      id={`target-${target.id}`}
+      className={cx(
+        "flex scroll-mt-4 flex-col gap-4 rounded-2xl bg-background-secondary-default p-4",
+        highlighted && "ring-2 ring-accent-500",
+      )}
+    >
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <PlatformMark code={target.platform_code} platform={platform} />
+          <div className="flex min-w-0 flex-col">
+            <span className="flex flex-wrap items-center gap-2 text-headline-medium text-text-primary">
+              {name}
+              <TargetStateChip state={target.state} />
+              {target.risk_level === "high" && (
+                <Chip variant="caption" color="orange">
+                  {t("publish.risk.high")}
+                </Chip>
+              )}
+            </span>
+            <span className="truncate text-caption-1-regular text-text-tertiary">
+              {[
+                target.account.display_name,
+                target.channel ? t("publish.target.channel", { name: channelName(target.channel.kind, target.channel.name, t) }) : "",
+                target.scheduled_at ? t("publish.target.scheduled", { time: formatDateTime(target.scheduled_at, locale) }) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {target.state === "ready" && (
+            <Button
+              size="small"
+              leadingIcon={RiSendPlaneLine}
+              disabled={busy !== null}
+              onClick={() => void act("confirm", { confirmed: true })}
+            >
+              {t("publish.target.confirm")}
+            </Button>
+          )}
+          {target.state === "failed" && (
+            <Button
+              size="small"
+              variant="secondary"
+              leadingIcon={RiArrowGoForwardLine}
+              disabled={busy !== null}
+              onClick={() => void act("retry")}
+            >
+              {t("publish.target.retry")}
+            </Button>
+          )}
+          {CANCELLABLE.has(target.state) && (
+            <Button
+              size="small"
+              variant="secondary"
+              leadingIcon={RiCloseCircleLine}
+              disabled={busy !== null}
+              onClick={() => void act("cancel")}
+            >
+              {t("publish.target.cancel")}
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {target.state !== "awaiting_manual" && target.state !== "unknown" && <FormError message={error} />}
+
+      {waitingForReview(target) && (
+        <p className="flex flex-wrap items-center gap-2 rounded-xl bg-status-yellow-background px-3 py-2 text-body-2-medium text-status-yellow-text">
+          {t("publish.target.changed")}
+          <AppLink
+            href={`/contents/${contentId}?platform=${target.platform_code}`}
+            className="inline-flex items-center gap-1 underline underline-offset-2"
+          >
+            <RiPencilLine className="size-4" aria-hidden />
+            {t("publish.target.review")}
+          </AppLink>
+        </p>
+      )}
+
+      {(target.state === "filling" || target.state === "submitting" || target.state === "validating") && (
+        <p className="flex items-center gap-2 text-body-2-regular text-text-secondary">
+          <RiLoader4Line className="size-4 animate-spin" aria-hidden />
+          {t(target.state === "submitting" ? "publish.target.submitting" : "publish.target.filling")}
+        </p>
+      )}
+
+      {target.state === "pending" && !waitingForReview(target) && (
+        <p className="text-body-2-regular text-text-secondary">
+          {target.scheduled_at ? t("publish.target.pendingScheduled") : t("publish.target.pending")}
+        </p>
+      )}
+
+      {target.state === "awaiting_manual" && pkg && (
+        <ManualPackage
+          target={target}
+          pkg={pkg}
+          busy={busy === "manual-done"}
+          error={error}
+          onDone={(postUrl, publishedAt) =>
+            void act("manual-done", publishedAt ? { post_url: postUrl, published_at: publishedAt } : { post_url: postUrl })
+          }
+        />
+      )}
+
+      {target.state === "unknown" && (
+        <div className="flex flex-col gap-3 rounded-xl bg-status-orange-background p-3 text-status-orange-text">
+          <p className="flex items-start gap-2 text-body-2-medium">
+            <RiAlertFill className="mt-0.5 size-4 shrink-0" aria-hidden />
+            {t("publish.unknown.body")}
+          </p>
+          {profile && (
+            <a
+              href={profile}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 self-start text-body-2-medium underline underline-offset-2"
+            >
+              <RiExternalLinkLine className="size-4" aria-hidden />
+              {t("publish.unknown.check", { platform: name })}
+            </a>
+          )}
+          <ResolveForm busy={busy === "resolve"} onPublished={(url, when) => act("resolve", { outcome: "success", post_url: url, ...(when ? { published_at: when } : {}) })} />
+          <Button
+            size="small"
+            variant="secondary"
+            className="self-start"
+            disabled={busy !== null}
+            onClick={() => setNotPublished(true)}
+          >
+            {t("publish.unknown.notPublished")}
+          </Button>
+          <FormError message={error} />
+        </div>
+      )}
+
+      {target.state === "success" && (
+        <div className="flex flex-col gap-3">
+          <p className="flex flex-wrap items-center gap-2 text-body-2-regular text-text-secondary">
+            <RiCheckboxCircleLine className="size-4 text-status-lime-text" aria-hidden />
+            {target.published_at && t("publish.target.publishedAt", { time: formatDateTime(target.published_at, locale) })}
+            {target.post_url && (
+              <a
+                href={target.post_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-w-0 items-center gap-1 text-text-primary underline underline-offset-2"
+              >
+                <RiExternalLinkLine className="size-4 shrink-0" aria-hidden />
+                <span className="truncate">{t("publish.target.openPost")}</span>
+              </a>
+            )}
+          </p>
+          <MetricsPanel target={target} startOpen={highlighted} />
+        </div>
+      )}
+
+      {target.state === "failed" && target.error && (
+        <p className="rounded-xl bg-status-rose-background px-3 py-2 text-body-2-medium text-status-rose-text">
+          {target.error}
+        </p>
+      )}
+
+      <details className="group">
+        <summary className="cursor-pointer text-caption-1-medium text-text-tertiary outline-none hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+          {t("publish.timeline.title", { count: target.logs.length })}
+        </summary>
+        <ol className="mt-2 flex flex-col gap-1.5 border-s border-separator-border ps-3">
+          {target.logs.map((entry, i) => (
+            <li key={i} className="flex flex-wrap items-baseline gap-x-2 text-caption-1-regular">
+              <span className="tabular-nums text-text-tertiary">{formatDateTime(entry.at, locale)}</span>
+              <span className="text-text-primary">
+                {EVENTS.has(entry.event) ? t(`publish.event.${entry.event}` as MessageKey) : entry.event}
+              </span>
+              {detailText(entry.detail) && <span className="break-all text-text-tertiary">{detailText(entry.detail)}</span>}
+            </li>
+          ))}
+        </ol>
+      </details>
+
+      <Modal
+        isOpen={notPublished}
+        onClose={() => setNotPublished(false)}
+        title={t("publish.unknown.notPublishedTitle")}
+        description={t("publish.unknown.notPublishedBody", { platform: name })}
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setNotPublished(false)}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy !== null}
+            onClick={async () => {
+              if (await act("resolve", { outcome: "failed" })) setNotPublished(false);
+            }}
+          >
+            {t("publish.unknown.notPublished")}
+          </Button>
+        </div>
+      </Modal>
+    </article>
+  );
+}
+
+function channelName(kind: string, name: string, t: ReturnType<typeof useI18n>["t"]): string {
+  return kind === "manual" ? t("publish.channel.manual") : name;
+}
+
+function ResolveForm({ busy, onPublished }: { busy: boolean; onPublished: (url: string, when: string | null) => Promise<boolean> }) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState("");
+  const [when, setWhen] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (url.trim()) await onPublished(url.trim(), fromLocalInput(when));
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2 rounded-xl bg-background-primary-default p-3 text-text-primary dark:bg-background-tertiary-default">
+      <span className="text-body-medium">{t("publish.unknown.published")}</span>
+      <Input label={t("publish.manual.postUrl")} type="url" placeholder="https://" value={url} onChange={setUrl} isRequired />
+      <Input
+        label={t("publish.manual.publishedAt")}
+        type="datetime-local"
+        value={when}
+        onChange={setWhen}
+        hint={t("publish.manual.publishedAtHint")}
+      />
+      <Button type="submit" size="small" className="self-start" disabled={busy || !url.trim()}>
+        {t("publish.unknown.markPublished")}
+      </Button>
+    </form>
+  );
+}

@@ -86,3 +86,34 @@ export function formatRelative(iso: string, locale: Locale, now = Date.now()): s
   if (abs < 7 * 86_400) return rtf.format(Math.round(seconds / 86_400), "day");
   return formatDate(iso, locale);
 }
+
+/** A Date as the value of `<input type="datetime-local">`: the reader's local time, to the minute. */
+export function toLocalInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** The ISO instant of a `datetime-local` value, or null when it is empty or not a date. */
+export function fromLocalInput(value: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/**
+ * The calendar day of an instant that is a midnight in the server's time zone (`BANYAN_TIMEZONE`),
+ * such as the start of a week in the overview. The browser does not know that zone, but a midnight
+ * gives it away: the UTC time of day is the offset. Formatting in the reader's own zone instead would
+ * show Sunday for a Monday whenever the two zones are far apart.
+ */
+export function formatServerDay(iso: string, locale: Locale, withYear = true): string {
+  const at = new Date(iso);
+  const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
+  const offset = minutes === 0 ? 0 : minutes <= 12 * 60 ? -minutes : 24 * 60 - minutes;
+  return new Date(at.getTime() + offset * 60_000).toLocaleDateString(locale, {
+    timeZone: "UTC",
+    ...(withYear ? { year: "numeric" } : {}),
+    month: "short",
+    day: "numeric",
+  });
+}
