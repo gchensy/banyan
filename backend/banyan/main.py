@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from . import __version__, flows, setup, webui
+from . import __version__, desktop, flows, setup, webui
 from .config import Settings, get_settings
 from .db.base import Database
 from .errors import install_error_handlers
@@ -46,10 +46,6 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     """Build the app. Passing ``db`` lets the caller own the database (tests, the CLI)."""
     settings = settings or get_settings()
     flows.configure(settings)
-    if settings.desktop:
-        # The desktop shell signs its webview in with a per-launch secret (docs/13 §4.1); until that
-        # exists (roadmap P2), desktop mode would start with no way to sign in at all.
-        raise RuntimeError("BANYAN_DESKTOP is not supported yet; it arrives with the desktop shell (P2)")
     # Fail at start-up, not on the first request, if the keys are unusable.
     keys = load_keys(settings)
 
@@ -57,6 +53,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database = db or Database(settings.resolved_database_url)
         app.state.db = database
+        if settings.desktop:
+            desktop.ensure_local_user(database)  # before the check below: desktop mode has no setup page
         with database.read_session() as session:
             if identity.user_count(session) == 0:
                 setup.announce(app.state.setup_gate.arm())
@@ -85,6 +83,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.login_throttle = identity.LoginThrottle()
     app.state.pairing_throttle = FailureLimiter(limit=10, window=15 * 60)
     install_error_handlers(app)
+    if settings.desktop:
+        # Added first, so it runs inside RequestGuardMiddleware: Host and Origin are checked before it.
+        desktop.install(app, settings)
     app.add_middleware(RequestGuardMiddleware, allowed=settings.allowed_host_names)
     for router in (
         health.router,

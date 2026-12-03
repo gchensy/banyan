@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Avatar } from "@/components/base/avatar/avatar";
 import { Dropdown, DropdownDivider, DropdownItem, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
 import { useI18n } from "@/lib/i18n/provider";
+import { useSetupState } from "@/lib/queries";
 
 import { signOut, useCurrentUser } from "./auth";
 import { navigate } from "./link";
@@ -15,7 +16,9 @@ import { ADMIN_NAV, SETTINGS_NAV } from "./nav";
 
 /**
  * The signed-in person at the foot of the sidebar, with sign-out. Below lg the sidebar is a top bar
- * without the settings section, so the menu carries those entries there.
+ * without the settings section, so the menu carries those entries there. The desktop app's window is
+ * signed in by the shell and has no sign-in page to return to (docs/13 §4.1), so it gets no sign-out;
+ * the settings entries then show at every width, so the menu is never empty.
  */
 export function UserMenu() {
   const { t } = useI18n();
@@ -23,6 +26,7 @@ export function UserMenu() {
   const { user } = useCurrentUser();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const desktop = useSetupState().data?.desktop === true;
   const name = user.display_name || user.username;
   return (
     <Dropdown isOpen={open} onOpenChange={setOpen}>
@@ -44,7 +48,7 @@ export function UserMenu() {
           <DropdownItem
             key={href}
             selected={pathname === href}
-            className="lg:hidden"
+            className={desktop ? undefined : "lg:hidden"}
             onSelect={() => {
               setOpen(false);
               navigate(href);
@@ -54,16 +58,20 @@ export function UserMenu() {
             {t(label)}
           </DropdownItem>
         ))}
-        <DropdownDivider className="lg:hidden" />
-        <DropdownItem
-          onSelect={() => {
-            setOpen(false);
-            void signOut(client);
-          }}
-        >
-          <RiLogoutBoxRLine className="size-5 text-foreground-icon-secondary" aria-hidden />
-          {t("auth.signOut")}
-        </DropdownItem>
+        {!desktop && (
+          <>
+            <DropdownDivider className="lg:hidden" />
+            <DropdownItem
+              onSelect={() => {
+                setOpen(false);
+                void signOut(client);
+              }}
+            >
+              <RiLogoutBoxRLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+              {t("auth.signOut")}
+            </DropdownItem>
+          </>
+        )}
       </DropdownPopover>
     </Dropdown>
   );

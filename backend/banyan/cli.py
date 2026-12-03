@@ -40,8 +40,20 @@ def serve(args: argparse.Namespace) -> int:
     snapshot = upgrade(settings.resolved_database_url, backup_dir=settings.data_dir / "backups")
     if snapshot:
         print(f"database snapshot before migrating: {snapshot}")
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_level="info")
-    return 0
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(settings), host=settings.host, port=settings.port, log_level="info")
+    )
+    if settings.desktop:
+        from .desktop import exit_with_parent
+
+        def stop() -> None:
+            server.should_exit = True
+
+        exit_with_parent(stop)
+    server.run()
+    # Like uvicorn.run(): a server that never started (the port is taken) is a failure the desktop
+    # shell must see in the exit code.
+    return 0 if server.started else 3
 
 
 def worker(args: argparse.Namespace) -> int:

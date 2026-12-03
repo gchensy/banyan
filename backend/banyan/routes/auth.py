@@ -36,7 +36,7 @@ from ..setup import SetupGate
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _set_session_cookies(
+def set_session_cookies(
     response: Response, settings: Settings, keys: Keys, token: str, session_id: uuid.UUID
 ) -> None:
     max_age = settings.session_days * 86400
@@ -69,7 +69,9 @@ def _gate(request: Request) -> SetupGate:
 @router.get("/setup", response_model=SetupStateOut)
 def setup_state(request: Request, session: ReadSession, settings: SettingsDep) -> SetupStateOut:
     return SetupStateOut(
-        needed=identity.setup_needed(session, _gate(request)), signup_mode=settings.signup_mode
+        needed=identity.setup_needed(session, _gate(request)),
+        signup_mode=settings.signup_mode,
+        desktop=settings.desktop,
     )
 
 
@@ -94,7 +96,7 @@ def setup(
         user_agent=request.headers.get("user-agent"),
         ip=client_ip(request),
     )
-    _set_session_cookies(response, settings, keys, signed_in.token, signed_in.session.id)
+    set_session_cookies(response, settings, keys, signed_in.token, signed_in.session.id)
     return signed_in.user
 
 
@@ -117,7 +119,7 @@ def login(
         ip=client_ip(request),
     )
     session.commit()
-    _set_session_cookies(response, settings, keys, signed_in.token, signed_in.session.id)
+    set_session_cookies(response, settings, keys, signed_in.token, signed_in.session.id)
     return signed_in.user
 
 

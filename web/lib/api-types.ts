@@ -2263,6 +2263,8 @@ export interface components {
              * @enum {string}
              */
             signup_mode: "approval" | "open" | "closed";
+            /** Desktop */
+            desktop: boolean;
         };
         /** SignupIn */
         SignupIn: {

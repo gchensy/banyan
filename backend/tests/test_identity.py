@@ -76,7 +76,11 @@ def actions(db: Database) -> list[str]:
 
 
 def test_setup_creates_the_first_admin_once(client: TestClient, db: Database) -> None:
-    assert client.get("/api/v1/auth/setup").json() == {"needed": True, "signup_mode": "approval"}
+    assert client.get("/api/v1/auth/setup").json() == {
+        "needed": True,
+        "signup_mode": "approval",
+        "desktop": False,
+    }
     gate = client.app.state.setup_gate  # type: ignore[attr-defined]
     code = gate.arm()  # the code printed to the log at start-up
     body = {"username": "Ada", "email": "ada@example.com", "password": PASSWORD}
@@ -462,8 +466,3 @@ def test_failed_logins_never_store_what_was_typed(client: TestClient, db: Databa
         rows = session.scalars(select(AuditLog).where(AuditLog.action == "auth.login_failed")).all()
     assert "my-secret-pw" not in str([r.meta for r in rows])
     assert {r.target_id for r in rows} == {None, str(ada.id)}
-
-
-def test_desktop_mode_refuses_to_start_until_the_shell_exists(db: Database, tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="P2"):
-        _client(db, tmp_path, desktop=True)
