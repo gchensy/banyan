@@ -369,3 +369,47 @@ def test_contents_are_private(client: TestClient, db: Database, tmp_path: Path) 
         assert bob.get("/api/v1/contents").json()["total"] == 0
         assert put(bob, cid, "x", 1, body="theirs").status_code == 404
         assert approve(bob, cid, "x", 1).status_code == 404
+
+
+# --- what the editor needed (PR #15 notes) -------------------------------------------------------
+
+
+def test_validate_returns_the_count_and_the_rendered_body(client: TestClient) -> None:
+    cid = create(client, platforms=["xiaohongshu"])["id"]
+    checked = client.post(
+        f"/api/v1/contents/{cid}/variants/xiaohongshu/validate",
+        json={"title": "标题", "body": "正文", "tags": ["开源"]},
+        headers=csrf(client),
+    ).json()
+    assert checked["rendered_body"] == "正文\n\n#开源#"
+    assert checked["word_count"] == {"title": 2, "body": len("正文\n\n#开源#")}
+
+
+def test_media_issues_point_at_the_item_in_the_whole_list(client: TestClient) -> None:
+    cid = create(client, platforms=["xiaohongshu"])["id"]
+    cover = image(client, 300, 400)
+    clip = client.post(
+        "/api/v1/materials",
+        files={"file": ("clip.mp4", b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2")},
+        headers=csrf(client),
+    ).json()["material"]["id"]
+    media = [{"material_id": cover, "role": "cover"}, {"material_id": cover}, {"material_id": clip}]
+    checked = client.post(
+        f"/api/v1/contents/{cid}/variants/xiaohongshu/validate",
+        json={"title": "t", "body": "b", "media": media},
+        headers=csrf(client),
+    ).json()
+    wrong = [i for i in checked["issues"] if i["rule"] == "media_kind"]
+    assert [(i["path"], i["params"]) for i in wrong] == [
+        ("media[2]", {"allowed": ["image"], "kind": "video"})
+    ]
+
+
+def test_writing_nothing_leaves_the_variant_empty(client: TestClient) -> None:
+    cid = create(client)["id"]
+    added = put(client, cid, "x", 0).json()  # a platform added from the editor, nothing typed yet
+    assert (added["status"], added["version"], added["validation"]) == ("empty", 1, None)
+    filled = put(client, cid, "x", 1, body="hi").json()
+    assert filled["status"] == "valid"
+    cleared = put(client, cid, "x", 2).json()
+    assert cleared["status"] == "empty"

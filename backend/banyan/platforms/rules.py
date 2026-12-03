@@ -135,17 +135,20 @@ def _ratios(hints: Sequence[Ratio]) -> str:
 
 def _check_media(rules: ContentRules, media: Sequence[MediaItem]) -> list[Issue]:
     issues: list[Issue] = []
-    attached = [m for m in media if m.role != "cover"]
+    # ``media[i]`` paths index the variant's whole media list (covers included), so the editor can
+    # point at the very item, whatever kind of issue it is.
+    attached = [(i, m) for i, m in enumerate(media) if m.role != "cover"]
     covers = [m for m in media if m.role == "cover"]
 
-    wrong_kind = [i for i, m in enumerate(attached) if m.kind not in rules.media_kinds]
-    for i in wrong_kind:
+    wrong_kind = [(i, m) for i, m in attached if m.kind not in rules.media_kinds]
+    for i, m in wrong_kind:
         issues.append(
             Issue(
                 "block",
                 "media_kind",
                 f"This post type takes {'/'.join(sorted(rules.media_kinds))} only",
                 f"media[{i}]",
+                {"allowed": sorted(rules.media_kinds), "kind": m.kind},
             )
         )
     usable = len(attached) - len(wrong_kind)
@@ -170,7 +173,7 @@ def _check_media(rules: ContentRules, media: Sequence[MediaItem]) -> list[Issue]
                 {"max": rules.media_max, "actual": usable},
             )
         )
-    for i, m in enumerate(attached):
+    for i, m in attached:
         if m.kind in rules.media_kinds and not ratio_matches(m.width, m.height, rules.media_ratio_hint):
             issues.append(
                 Issue(

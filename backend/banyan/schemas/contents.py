@@ -29,6 +29,14 @@ class ValidationOut(Model):
     checked_at: datetime | None = None
 
 
+class CheckOut(ValidationOut):
+    """What ``validate`` returns: the issues, plus the platform's own count and the body as posted,
+    so the editor shows the server's numbers rather than an estimate."""
+
+    word_count: dict[str, int]
+    rendered_body: str
+
+
 class VariantMediaOut(Model):
     material_id: uuid.UUID
     role: MediaRole

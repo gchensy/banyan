@@ -50,7 +50,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 内容 | `GET /contents/{id}/variants/{platform}` | 读一个变体（带 `ETag`） | read |
 | 内容 | `PUT /contents/{id}/variants/{platform}` | 整体写入变体（`title` `body` `tags` `extra` `media[]`），自动校验；必须带 `If-Match: <version>`。内容还没有这个平台时用 `If-Match: 0` 写入即添加。附件只能是自己的、未删除的图片或视频（否则 `422 INVALID_MEDIA`）；`extra.thread` 必须是字符串数组（`422 INVALID_THREAD`） | write |
 | 内容 | `DELETE /contents/{id}/variants/{platform}` | 去掉这个平台；带 `If-Match`，不会删掉别人刚写的版本。已经进过发布任务的变体不能删（`409 VARIANT_IN_USE`） | write |
-| 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验、不写入：没有 body 时校验已存的变体，带 body（同 `PUT`）时校验编辑器里还没保存的草稿 | read |
+| 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验、不写入：没有 body 时校验已存的变体，带 body（同 `PUT`）时校验编辑器里还没保存的草稿。除了问题列表，还返回按平台规则数的 `word_count` 与拼好标签的 `rendered_body`，编辑器的字数条与预览以它为准 | read |
 | 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY`。`approve` 要带审阅时看到的版本（`If-Match`），并且当场重新校验并保存结果：不再通过返回 `409 VARIANT_NOT_VALID`（`details` 是校验结果；附件已从素材库删除记为 `media_missing`） | write |
 | 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填，没带 `428 IDEMPOTENCY_KEY_REQUIRED`）。新建 `201`，同键同请求 `200` 返回已有任务。拒绝时 `422` 并在 `details.platform` 指出哪个平台：`VALIDATION_FAILED`（变体不是 `approved`）、`AGENT_EDITS_UNREVIEWED`、`NO_DEFAULT_ACCOUNT`、`ACCOUNT_PLATFORM_MISMATCH`、`ACCOUNT_INACTIVE`、`CHANNEL_DISABLED`、`CHANNEL_NOT_ALLOWED`（高风险平台用了会代提交的通道）、`CHANNEL_NOT_LINKED`、`AUTO_SUBMIT_NOT_ALLOWED`、`DUPLICATE_TARGET`；`SCHEDULE_IN_PAST` | write |
 | 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` · `GET /publish-targets/{id}` | 列表（按 `status` `content_id` 过滤，每项带各状态的目标数 `states`）/ 详情（含 targets；目标的 `payload` 就是手动通道的发布包：标题、按平台转换好的正文、标签字段、推文串、媒体、发布页链接） | read |
