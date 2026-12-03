@@ -2,12 +2,14 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { RouterProvider } from "react-aria-components";
 
 import { TemplateCopyProvider } from "@/components/foundations/template-copy/template-copy";
 import { translateBoardUI } from "@/lib/i18n/boardui";
 import { I18nProvider, useI18n } from "@/lib/i18n/provider";
 
 import { useUnauthenticatedListener } from "./auth";
+import { navigate } from "./link";
 import { RouteView } from "./routes";
 import { Splash } from "./splash";
 import { NoticeProvider } from "./ui/notice";
@@ -47,14 +49,17 @@ export function App() {
   if (!inBrowser) return <Splash />;
   return (
     <QueryClientProvider client={client}>
-      <I18nProvider>
-        <BoardUICopy>
-          <NoticeProvider>
-            <AuthListener />
-            <RouteView />
-          </NoticeProvider>
-        </BoardUICopy>
-      </I18nProvider>
+      {/* React Aria links (table rows, menu items with `href`) route through pushState like AppLink. */}
+      <RouterProvider navigate={(href) => navigate(href)}>
+        <I18nProvider>
+          <BoardUICopy>
+            <NoticeProvider>
+              <AuthListener />
+              <RouteView />
+            </NoticeProvider>
+          </BoardUICopy>
+        </I18nProvider>
+      </RouterProvider>
     </QueryClientProvider>
   );
 }

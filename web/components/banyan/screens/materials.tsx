@@ -21,6 +21,7 @@ import {
   type MaterialKind,
   type Platform,
 } from "@/lib/queries";
+import { useDebounced } from "@/lib/use-debounced";
 import { cx } from "@/utils/cx";
 
 import { isTextKind, kindLabel, licenseLabel } from "../materials/kinds";
@@ -34,16 +35,6 @@ import { EmptyState, ErrorState, Skeleton } from "../ui/states";
 
 const PAGE_SIZE = 24;
 const ALL = "all";
-
-/** Typing in a search box should not fire a request per keystroke. */
-function useDebounced<T>(value: T, ms = 300): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(value), ms);
-    return () => window.clearTimeout(timer);
-  }, [value, ms]);
-  return debounced;
-}
 
 interface RatioPick {
   ratio: string;

@@ -640,6 +640,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/posts/{target_id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Metrics */
+        get: operations["list_metrics_api_v1_posts__target_id__metrics_get"];
+        put?: never;
+        /**
+         * Record Metrics
+         * @description Numbers read off the platform. The window (d1 / d7 / d30, else custom) follows from
+         *     ``captured_at`` and the publish time (docs/06 §3).
+         */
+        post: operations["record_metrics_api_v1_posts__target_id__metrics_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{target_id}/metrics/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Metrics
+         * @description Remove a hand-entered reading (a typo); collected readings stay.
+         */
+        delete: operations["delete_metrics_api_v1_posts__target_id__metrics__snapshot_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_api_v1_analytics_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/contents/{content_id}/performance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Content Performance */
+        get: operations["content_performance_api_v1_analytics_contents__content_id__performance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Csv */
+        get: operations["export_csv_api_v1_analytics_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/materials": {
         parameters: {
             query?: never;
@@ -810,6 +903,20 @@ export interface components {
             /** Handle */
             handle: string | null;
         };
+        /** AccountTodo */
+        AccountTodo: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Status */
+            status: string;
+        };
         /** AccountUpdateIn */
         AccountUpdateIn: {
             /** Display Name */
@@ -894,6 +1001,17 @@ export interface components {
              */
             stale_target_ids: string[];
         };
+        /** BestPlatform */
+        BestPlatform: {
+            /** Platform Code */
+            platform_code: string;
+            /** Median Er */
+            median_er: number;
+            /** Medians */
+            medians: {
+                [key: string]: number;
+            };
+        };
         /** Body_upload_material_api_v1_materials_post */
         Body_upload_material_api_v1_materials_post: {
             /** File */
@@ -922,6 +1040,38 @@ export interface components {
              * @default
              */
             source_url: string;
+        };
+        /** CadenceWeek */
+        CadenceWeek: {
+            /**
+             * Week Start
+             * Format: date-time
+             */
+            week_start: string;
+            /** Posts */
+            posts: number;
+            /** Contents */
+            contents: number;
+        };
+        /** Cards */
+        Cards: {
+            /** Top */
+            top: components["schemas"]["PostMetrics"][];
+            /** Bottom */
+            bottom: components["schemas"]["PostMetrics"][];
+            /**
+             * Ranked Posts
+             * @description Posts at least 7 days old with a D+7 ER
+             */
+            ranked_posts: number;
+            /** @description Null until two platforms have numbers this week */
+            best_platform: components["schemas"]["BestPlatform"] | null;
+            /** Cadence */
+            cadence: components["schemas"]["CadenceWeek"][];
+            /** Metrics Due */
+            metrics_due: number;
+            /** Metrics Missed */
+            metrics_missed: number;
         };
         /** ChannelOut */
         ChannelOut: {
@@ -1156,6 +1306,47 @@ export interface components {
             /** Source Ref */
             source_ref?: string | null;
         };
+        /** DueMetrics */
+        DueMetrics: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /**
+             * Window Kind
+             * @enum {string}
+             */
+            window_kind: "d1" | "d7" | "d30";
+            /**
+             * Closes At
+             * Format: date-time
+             */
+            closes_at: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1388,6 +1579,64 @@ export interface components {
              */
             role: "cover" | "inline" | "video";
         };
+        /** MetricsOut */
+        MetricsOut: {
+            /**
+             * Window Kind
+             * @enum {string}
+             */
+            window_kind: "d1" | "d7" | "d30" | "custom";
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Source */
+            source: string;
+            /** Views */
+            views: number | null;
+            /** Likes */
+            likes: number | null;
+            /** Comments */
+            comments: number | null;
+            /** Shares */
+            shares: number | null;
+            /** Saves */
+            saves: number | null;
+            /**
+             * Er
+             * @description (likes + comments + shares + saves) / views; null without views
+             */
+            er: number | null;
+            /** Like Rate */
+            like_rate: number | null;
+            /** Comment Rate */
+            comment_rate: number | null;
+            /** Save Rate */
+            save_rate: number | null;
+            /**
+             * Partial
+             * @description Some interaction counts are missing; ER covers the ones present
+             */
+            partial: boolean;
+        };
+        /** OverviewOut */
+        OverviewOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Week Start
+             * Format: date-time
+             */
+            week_start: string;
+            cards: components["schemas"]["Cards"];
+            /** This Week */
+            this_week: components["schemas"]["PostMetrics"][];
+            todo: components["schemas"]["Todo"];
+        };
         /** Page[AccountOut] */
         Page_AccountOut_: {
             /** Items */
@@ -1437,6 +1686,64 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** PerformanceOut */
+        PerformanceOut: {
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "d1" | "d7" | "d30" | "latest";
+            /** Rows */
+            rows: components["schemas"]["PerformanceRow"][];
+            /**
+             * Best
+             * @description Per rate, the target that did best (needs ≥ 2)
+             */
+            best: {
+                [key: string]: string | null;
+            };
+        };
+        /** PerformanceRow */
+        PerformanceRow: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            metrics: components["schemas"]["MetricsOut"] | null;
+            /** Snapshots */
+            snapshots: number;
+        };
         /** PlatformOut */
         PlatformOut: {
             /** Code */
@@ -1460,6 +1767,38 @@ export interface components {
             extension_fills: string[];
             /** Notes */
             notes: string;
+        };
+        /** PostMetrics */
+        PostMetrics: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            metrics: components["schemas"]["MetricsOut"] | null;
         };
         /** PublishJobIn */
         PublishJobIn: {
@@ -1541,6 +1880,83 @@ export interface components {
             user: components["schemas"]["UserOut"];
             /** Requires Approval */
             requires_approval: boolean;
+        };
+        /**
+         * SnapshotIn
+         * @description Leave a number out (or null) when the platform does not show it: missing is not zero.
+         */
+        SnapshotIn: {
+            /** Views */
+            views?: number | null;
+            /** Likes */
+            likes?: number | null;
+            /** Comments */
+            comments?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Saves */
+            saves?: number | null;
+            /**
+             * Captured At
+             * @description When the numbers were read; default now. Decides the window (d1/d7/d30)
+             */
+            captured_at?: string | null;
+            /**
+             * Raw
+             * @description Anything else the platform showed
+             */
+            raw?: {
+                [key: string]: unknown;
+            };
+        };
+        /** SnapshotOut */
+        SnapshotOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Window Kind
+             * @enum {string}
+             */
+            window_kind: "d1" | "d7" | "d30" | "custom";
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Views */
+            views: number | null;
+            /** Likes */
+            likes: number | null;
+            /** Comments */
+            comments: number | null;
+            /** Shares */
+            shares: number | null;
+            /** Saves */
+            saves: number | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "api" | "mcp" | "import" | "manual";
+            /** Raw */
+            raw: {
+                [key: string]: unknown;
+            };
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** TargetOut */
         TargetOut: {
@@ -1642,6 +2058,39 @@ export interface components {
              */
             auto_submit: boolean;
         };
+        /** TargetTodo */
+        TargetTodo: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Account Name */
+            account_name: string;
+            /** State */
+            state: string;
+            /** Error */
+            error: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** TextMaterialIn */
         TextMaterialIn: {
             /**
@@ -1660,6 +2109,23 @@ export interface components {
             tags?: string[];
             /** Source Url */
             source_url?: string | null;
+        };
+        /** Todo */
+        Todo: {
+            /** Confirm */
+            confirm: components["schemas"]["TargetTodo"][];
+            /** Publish Manually */
+            publish_manually: components["schemas"]["TargetTodo"][];
+            /** Check Outcome */
+            check_outcome: components["schemas"]["TargetTodo"][];
+            /** Failed */
+            failed: components["schemas"]["TargetTodo"][];
+            /** Accounts */
+            accounts: components["schemas"]["AccountTodo"][];
+            /** Metrics Due */
+            metrics_due: components["schemas"]["DueMetrics"][];
+            /** Metrics Missed */
+            metrics_missed: components["schemas"]["DueMetrics"][];
         };
         /** TokenCreateIn */
         TokenCreateIn: {
@@ -3527,6 +3993,174 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    list_metrics_api_v1_posts__target_id__metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_metrics_api_v1_posts__target_id__metrics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_metrics_api_v1_posts__target_id__metrics__snapshot_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_api_v1_analytics_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewOut"];
+                };
+            };
+        };
+    };
+    content_performance_api_v1_analytics_contents__content_id__performance_get: {
+        parameters: {
+            query?: {
+                /** @description d7 is what rankings use */
+                window?: "d1" | "d7" | "d30" | "latest";
+            };
+            header?: never;
+            path: {
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_csv_api_v1_analytics_export_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
