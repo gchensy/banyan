@@ -11,7 +11,7 @@
 | 排序 / 过滤 | `sort=field` 或 `sort=-field`；过滤用 query 参数，字段名与列名一致 |
 | 时间 | 入参接受 ISO 8601（可带时区），出参一律 UTC |
 | 幂等 | v1 只有创建发布任务支持 `Idempotency-Key` 头，而且**必须带**。键存在 `publish_jobs.idempotency_key`：同一用户同一个键再次请求，返回已有的任务（`200`）；请求体不同返回 `409 IDEMPOTENCY_CONFLICT` |
-| 并发写 | 变体写入带版本：`PUT /contents/{id}/variants/{platform}` 要求 `If-Match: <version>`，版本过期返回 `409 VERSION_CONFLICT` |
+| 并发写 | 变体写入带版本：`PUT` / `DELETE /contents/{id}/variants/{platform}` 与人审 `approve` 要求 `If-Match: <version>`（`3`、`"3"`、`W/"3"` 都接受），没带返回 `428 PRECONDITION_REQUIRED`，版本过期返回 `409 VERSION_CONFLICT`（`details.current_version` 是现在的版本）。变体响应带 `ETag: "<version>"` |
 | 鉴权 | Web：会话 Cookie `banyan_session`（`HttpOnly`、`SameSite = Lax`，`BANYAN_COOKIE_SECURE` 时加 `Secure`）。改状态的请求还要带 `X-CSRF-Token` 头，值等于可读 Cookie `banyan_csrf`；它是用 `BANYAN_SECRET_KEY` 对会话 id 做的 HMAC（绑定会话的双提交），对不上返回 `403 CSRF_FAILED`。Agent：`Authorization: Bearer banyan_…` + scope，有效权限 = 用户角色 ∩ scope（[03 §8](03-数据模型.md#8-多用户与权限)），带令牌的请求不用 CSRF 头。两者同时出现时以令牌为准 |
 | 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用。带 `Authorization` 头的请求不做 Origin 检查（阶段 P2 随扩展实现）：浏览器扩展从 `chrome-extension://` 发来的请求要能通过，而跨站网页不经 CORS 预检发不出自定义的 `Authorization` 头，所以这不放宽 CSRF 防护 |
 | 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段）、`REQUEST_TOO_LARGE` / `FILE_TOO_LARGE`（413）、`UNSUPPORTED_MEDIA_TYPE`（415） |
@@ -46,10 +46,12 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 通道 | `POST /channels/{id}/link` | 把远端账号挂接为调用者自己的本地账号（body：`remote_account_ids[]`）；member 只能挂到 `is_shared` 的通道 | admin，共享通道 write |
 | 通道 | `POST /channels/{id}/accounts` | 把调用者已有的本地账号挂到浏览器扩展通道（body：`account_ids[]`）；扩展没有远端账号可列，所以不走上面两步 | write |
 | 浏览器扩展 | `GET /extension/tasks`（领任务，同时刷新通道健康）· `GET /extension/tasks/{id}/media/{n}`（下载素材）· `POST /extension/tasks/{id}/filled`（已填好，附没能填的字段）· `POST /extension/tasks/{id}/failed` · `POST /extension/tasks/{id}/published`（附回收到的 `post_url`） | 只接受扩展的配对凭据（`Authorization: Bearer banyan_ext_…`），只看得到本通道的任务，调不了其他 API（[05 §5.2](05-内容与同步发布.md#52-extensionbanyan-浏览器扩展只预填不提交)）。阶段 P2 实现 | 扩展凭据 |
-| 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD | read / write |
-| 内容 | `PUT /contents/{id}/variants/{platform}` | 写入 / 覆盖变体，自动校验；必须带 `If-Match: <version>` | write |
-| 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验 | read |
-| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY` | write |
+| 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD。`POST` 的 `platforms[]` 为每个平台建一个 `empty` 变体，平台必须支持该 `content_type`（否则 `422 UNSUPPORTED_CONTENT_TYPE`）。`PATCH` 改 `content_type` 等于写了每个变体（重新校验、清空人审、版本加 1）；`status: archived` 归档，`draft` / `published` 恢复（由系统决定是哪个）。列表过滤：`status` `content_type` `platform` `q` | read / write |
+| 内容 | `GET /contents/{id}/variants/{platform}` | 读一个变体（带 `ETag`） | read |
+| 内容 | `PUT /contents/{id}/variants/{platform}` | 整体写入变体（`title` `body` `tags` `extra` `media[]`），自动校验；必须带 `If-Match: <version>`。内容还没有这个平台时用 `If-Match: 0` 写入即添加。附件只能是自己的、未删除的图片或视频（否则 `422 INVALID_MEDIA`）；`extra.thread` 必须是字符串数组（`422 INVALID_THREAD`） | write |
+| 内容 | `DELETE /contents/{id}/variants/{platform}` | 去掉这个平台；带 `If-Match`，不会删掉别人刚写的版本 | write |
+| 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验、不写入：没有 body 时校验已存的变体，带 body（同 `PUT`）时校验编辑器里还没保存的草稿 | read |
+| 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY`。`approve` 要带审阅时看到的版本（`If-Match`），并且当场重新校验并保存结果：不再通过返回 `409 VARIANT_NOT_VALID`（`details` 是校验结果；附件已从素材库删除记为 `media_missing`） | write |
 | 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填） | write |
 | 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` | 列表 / 详情（含 targets） | read |
 | 发布 | `PATCH /publish-jobs/{id}` · `PATCH /publish-targets/{id}` | 改期（`scheduled_at`，日历拖拽用）；只对还没开始预填的目标生效 | write |
@@ -71,7 +73,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
 | 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | | read / write |
-| 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`） | read / write |
+| 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`，去首尾空白、不分大小写去重，每个 ≤ 100 字、每表 ≤ 2000 个）；响应 `{name, terms}` | read / write |
 | Webhook | `GET /webhooks` · `POST /webhooks` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` | | admin |
 | 审计 | `GET /audit-logs` | 按 actor、action、target 过滤 | admin |
 | MCP | `POST /mcp` · `GET /mcp` · `DELETE /mcp` | Streamable HTTP 入口（不在 `/api/v1` 前缀下）；校验 `Origin` | token |

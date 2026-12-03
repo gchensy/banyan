@@ -12,7 +12,19 @@ from .db.base import Database
 from .errors import install_error_handlers
 from .keys import load_keys
 from .middleware import RequestGuardMiddleware
-from .routes import accounts, audit_logs, auth, channels, health, materials, platforms, tokens, users
+from .routes import (
+    accounts,
+    audit_logs,
+    auth,
+    channels,
+    contents,
+    health,
+    materials,
+    platforms,
+    tokens,
+    users,
+    wordlists,
+)
 from .services import identity
 from .worker import Worker
 
@@ -75,6 +87,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         platforms.router,
         accounts.router,
         channels.router,
+        contents.router,
+        wordlists.router,
     ):
         # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
         # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.

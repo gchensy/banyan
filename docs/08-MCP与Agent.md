@@ -143,7 +143,7 @@ flowchart LR
 
 ### 4.2 配套规则
 
-1. **agent 改过的变体要人审。** `write_variant` 写入后变体回到 `draft`，并在 `content_variants.agent_modified_at` 记下时间（单独一列，不放在每次校验都会重写的 `validation` 里）；校验通过到 `valid`，用户在界面审阅并点"通过"后才变 `approved`，`agent_modified_at` 随之清空。`prepare_publish` 只接受 `approved` 的变体，遇到 `agent_modified_at` 非空的直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
+1. **agent 改过的变体要人审。** `write_variant` 写入后变体回到 `draft`，并在 `content_variants.agent_modified_at` 记下时间（单独一列，不放在每次校验都会重写的 `validation` 里）；校验通过到 `valid`，用户在界面审阅并点"通过"后才变 `approved`，`agent_modified_at` 随之清空。"通过"要带上审阅时的 `version`（`If-Match`）：agent 在人审阅期间又写了一版，版本号对不上，盖章失败（`409 VERSION_CONFLICT`）。`prepare_publish` 只接受 `approved` 的变体，遇到 `agent_modified_at` 非空的直接拒绝（`AGENT_EDITS_UNREVIEWED`）。
 2. **谁确认的必须可查。** 每个目标记录 `confirmed_by` 与 `confirmed_via`（`ui` | `api` | `mcp`），写入 `audit_logs` 的 `publish.confirm`。
 3. **确认只对当时看到的内容有效。** 目标预填时记录 `payload_sha256`；提交前重新计算，不一致则拒绝（`STALE_PAYLOAD`），目标回到 `pending` 重新预填（见 [03 §5.4](03-数据模型.md#54-publish_targetsstate)）。
 

@@ -22,6 +22,11 @@ HEALTH_STATUSES = ("ok", "degraded", "down", "unknown")
 MATERIAL_KINDS = ("image", "video", "audio", "document", "template", "hook", "tagset", "note")
 FILE_KINDS = ("image", "video", "audio", "document")
 LICENSES = ("original", "licensed", "cc0", "unknown")
+CONTENT_STATUSES = ("draft", "published", "archived")
+CONTENT_TYPES = ("dynamic", "article", "video")
+VARIANT_STATUSES = ("empty", "draft", "valid", "approved")
+MEDIA_ROLES = ("cover", "inline", "video")
+WORDLISTS = ("sensitive", "commercial")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -278,4 +283,111 @@ class Material(Base):
             sqlite_where=NOT_DELETED,
             postgresql_where=NOT_DELETED,
         ),
+    )
+
+
+class Content(Base):
+    """A master draft (docs/03 §4.C, docs/05 §2). Platform-neutral; each platform's version is a variant."""
+
+    __tablename__ = "contents"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    # idea_id arrives with the ideas table (P1 step 9).
+    title: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(String(500), default="")
+    body_md: Mapped[str] = mapped_column(Text, default="")
+    content_type: Mapped[str] = mapped_column(String(16))
+    topics: Mapped[list[str]] = mapped_column(default=list)
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    source_ref: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    published_at: Mapped[datetime | None]
+    deleted_at: Mapped[datetime | None]
+
+    variants: Mapped[list["ContentVariant"]] = relationship(
+        back_populates="content", order_by="ContentVariant.platform_code"
+    )
+
+    __table_args__ = (
+        CheckConstraint(_in("status", CONTENT_STATUSES), name="status"),
+        CheckConstraint(_in("content_type", CONTENT_TYPES), name="content_type"),
+        Index("ix_contents_owner_id_created_at", "owner_id", "created_at"),
+        Index("ix_contents_owner_id_updated_at", "owner_id", "updated_at"),
+    )
+
+
+class ContentVariant(Base):
+    """One platform's version of a content (docs/03 §4.C, §5.2).
+
+    ``version`` counts content writes only (body, tags, media…): approving does not change it, so
+    "approve what I looked at" and "publish what was approved" can both compare it.
+    """
+
+    __tablename__ = "content_variants"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    content_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contents.id", ondelete="RESTRICT"))
+    platform_code: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(500), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list[str]] = mapped_column(default=list)
+    extra: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="empty")
+    version: Mapped[int] = mapped_column(default=0)
+    validation: Mapped[dict[str, Any] | None]
+    validation_ok: Mapped[bool] = mapped_column(default=False)
+    word_count: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    agent_modified_at: Mapped[datetime | None]
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    approved_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    content: Mapped[Content] = relationship(back_populates="variants")
+    # Read-only: writes replace the rows with statements (services/contents.py), because swapping
+    # objects that share a primary key in one flush is something the unit of work gets wrong.
+    media: Mapped[list["VariantMedia"]] = relationship(order_by="VariantMedia.position", viewonly=True)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", VARIANT_STATUSES), name="status"),
+        UniqueConstraint("content_id", "platform_code"),
+        Index("ix_content_variants_validation_ok", "validation_ok"),
+    )
+
+
+class VariantMedia(Base):
+    """What a variant has attached right now, in order (docs/03 §4.C)."""
+
+    __tablename__ = "variant_media"
+
+    variant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("content_variants.id", ondelete="RESTRICT"), primary_key=True
+    )
+    material_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("materials.id", ondelete="RESTRICT"), primary_key=True, index=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(16))
+
+    material: Mapped[Material] = relationship()
+
+    __table_args__ = (CheckConstraint(_in("role", MEDIA_ROLES), name="role"),)
+
+
+class WordlistEntry(Base):
+    """A term the validation hints at: sensitive words and commercial markers (docs/05 §3)."""
+
+    __tablename__ = "wordlist_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    list: Mapped[str] = mapped_column(String(16))
+    term: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("list", WORDLISTS), name="list"),
+        UniqueConstraint("owner_id", "list", "term"),
     )
