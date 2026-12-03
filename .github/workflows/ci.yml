@@ -93,3 +93,17 @@ jobs:
       # The static export; fails on anything that needs a server (docs/10 §10).
       - name: Build
         run: pnpm build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The single-process image of docs/13 §3, built from scratch so a broken stage cannot hide in a cache.
+      - name: Build image
+        run: docker build -t banyan .
+
+      # One `docker run` on a fresh volume: health, the UI, a deep link, the 404 rules, and keys that
+      # survive recreating the container.
+      - name: Smoke test
+        run: scripts/docker-smoke.sh banyan

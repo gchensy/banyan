@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # Comma-separated IPs of reverse proxies whose X-Forwarded-For is believed. Empty: none, the
     # socket peer is the client.
     trusted_proxies: str = ""
+    # The static export (web/out). Unset: the copy bundled into the package, if any (banyan/webui.py).
     web_dir: Path | None = None
 
     # Both keys are optional: when unset they are generated on first start and kept in
@@ -40,6 +41,12 @@ class Settings(BaseSettings):
     mcp_http_enabled: bool = True
     max_upload_mb: int = Field(default=200, ge=1)
     desktop: bool = False
+
+    @field_validator("web_dir", mode="before")
+    @classmethod
+    def _empty_web_dir_is_unset(cls, value: object) -> object:
+        # An empty BANYAN_WEB_DIR (`BANYAN_WEB_DIR=` in an env file) means unset, not the current directory.
+        return None if value == "" else value
 
     @field_validator("timezone")
     @classmethod
