@@ -5,10 +5,16 @@ import { useMemo, type ComponentType } from "react";
 
 import { matchRoute, type RouteParams } from "@/lib/router";
 
+import { AppShell } from "./app-shell";
+import { AuthGate, PUBLIC_PATHS } from "./auth";
+import { AccountsScreen } from "./screens/accounts";
 import { ContentEditorScreen } from "./screens/content-editor";
 import { ContentsScreen } from "./screens/contents";
+import { LoginScreen } from "./screens/login";
+import { MaterialsScreen } from "./screens/materials";
 import { NotFoundScreen } from "./screens/not-found";
 import { OverviewScreen } from "./screens/overview";
+import { SetupScreen } from "./screens/setup";
 
 export interface ScreenProps {
   params: RouteParams;
@@ -22,21 +28,40 @@ interface Route {
 
 /** Every screen of the app. The export has a single page, so this table is the whole URL space. */
 export const ROUTES: readonly Route[] = [
+  { path: "/login", screen: LoginScreen },
+  { path: "/setup", screen: SetupScreen },
   { path: "/", screen: OverviewScreen },
   { path: "/contents", screen: ContentsScreen },
   { path: "/contents/[id]", screen: ContentEditorScreen },
+  { path: "/accounts", screen: AccountsScreen },
+  { path: "/materials", screen: MaterialsScreen },
 ];
 
 /**
  * Render the screen for the current URL. Read the path from `usePathname()`, never from
  * `useParams()`: the catch-all's params are frozen at the exported root (`slug` is empty) and do not
  * follow `history.pushState`.
+ *
+ * Public screens (PUBLIC_PATHS) render on their own; every other path, unknown ones included, waits for the auth
+ * gate and sits inside the app shell.
  */
 export function RouteView() {
   const pathname = usePathname() ?? "/";
   const match = useMemo(() => matchRoute(ROUTES, pathname), [pathname]);
-  if (!match) return <NotFoundScreen params={{ path: pathname }} />;
-  const Screen = match.route.screen;
-  // Keyed by path so a screen's local state resets when only its params change (/contents/1 → /2).
-  return <Screen key={pathname} params={match.params} />;
+  if (match && PUBLIC_PATHS.has(match.route.path)) {
+    const Screen = match.route.screen;
+    return <Screen key={pathname} params={match.params} />;
+  }
+  return (
+    <AuthGate>
+      <AppShell>
+        {match ? (
+          // Keyed by path so a screen's local state resets when only its params change (/contents/1 → /2).
+          <match.route.screen key={pathname} params={match.params} />
+        ) : (
+          <NotFoundScreen params={{ path: pathname }} />
+        )}
+      </AppShell>
+    </AuthGate>
+  );
 }
