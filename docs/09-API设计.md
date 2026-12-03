@@ -60,13 +60,13 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上（body 可选 `{"confirmed": true}`，token 必须带）。预填之后内容已变则 `409 STALE_PAYLOAD`，目标回到 `pending` 重新预填。状态不对返回 `409 INVALID_STATE`；重试超过 3 次 `409 RETRY_LIMIT` | publish / write |
 | 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻，不能在未来（`422 PUBLISHED_IN_FUTURE`）；链接必须是 http(s)（`422 INVALID_POST_URL`）；**只接受人的会话** | write |
 | 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
-| 分析 | `GET /analytics/overview` | 总览卡片 | read |
-| 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比 | read |
-| 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围 | read |
-| 分析 | `GET /analytics/top` | `metric`、`window_kind`、`limit` | read |
+| 分析 | `GET /analytics/overview` | 总览：`cards`（Top / Bottom 5、本周最佳平台、近 4 周节奏、待采集数）、`this_week`（本周发布与最新读数）、`todo`（待确认、待手动发布并回填、结果未知、近 14 天失败、需要重新登录的账号、该填 / 错过的读数）。周按 `BANYAN_TIMEZONE` 从周一开始 | read |
+| 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比：每个已发出的目标一行，`window = d7`（默认）\| `d1` \| `d30` \| `latest`；只比比率（ER、点赞率、评论率、收藏率），`best` 标出每个比率的最佳目标（至少两个平台有数才评） | read |
+| 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围（P3） | read |
+| 分析 | `GET /analytics/top` | `metric`、`window_kind`、`limit`（P3） | read |
 | 分析 | `GET /analytics/export.csv` | 导出 | read |
 | 周报 | `GET /reports` · `GET /reports/{id}` · `POST /reports/generate` | read / write |
-| 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` | 帖子快照查询 / 回填 | read / write |
+| 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` · `DELETE /posts/{target_id}/metrics/{snapshot_id}` | 帖子快照查询 / 回填 / 删除录错的手动读数。只有 `success` 的目标能回填（否则 `409 NOT_PUBLISHED`）；缺的数不填（不补零），至少填一个（`422 NO_METRICS`）；`captured_at` 默认当前时刻，决定归入哪个窗口（`CAPTURED_BEFORE_PUBLISH` / `CAPTURED_IN_FUTURE`）；只能删 `manual` 读数（`409 NOT_MANUAL`） | read / write |
 | 导入 | `POST /metric-imports`（multipart）→ `GET /metric-imports/{id}`（预览）→ `POST /metric-imports/{id}/commit` | CSV 导入三步 | write |
 | 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
 | 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201` | read / write |
