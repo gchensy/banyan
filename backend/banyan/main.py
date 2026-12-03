@@ -20,6 +20,7 @@ from .routes import (
     channels,
     contents,
     health,
+    ideas,
     materials,
     metrics,
     platforms,
@@ -97,6 +98,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         publishing.targets_router,
         metrics.router,
         analytics.router,
+        ideas.ideas_router,
+        ideas.bookmarks_router,
     ):
         # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
         # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.

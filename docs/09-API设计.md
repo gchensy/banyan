@@ -71,8 +71,8 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
 | 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201` | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
-| 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | | read / write |
-| 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | | read / write |
+| 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | 列表按 `status` `topic` `q` 过滤，分数高的在前（未评分在后），默认一页 100 条给看板用；状态可任意改；`to-content` 的 body 是 `{content_type, platforms[]}`，返回新内容（[07 §7](07-素材库与选题.md#7-选题池)） | read / write |
+| 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | 列表按 `status` `platform` `topic` `q` 过滤；同一链接重复收藏 `409 BOOKMARK_EXISTS`；摘录超过 2000 字 `422 EXCERPT_TOO_LONG`；填拆解自动转 `analyzed`；`to-idea` 幂等（[07 §8](07-素材库与选题.md#8-对标库)） | read / write |
 | 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`，去首尾空白、不分大小写去重，每个 ≤ 100 字、每表 ≤ 2000 个）；响应 `{name, terms}` | read / write |
 | Webhook | `GET /webhooks` · `POST /webhooks` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` | | admin |
 | 审计 | `GET /audit-logs` | 按 actor、action、target 过滤 | admin |

@@ -76,6 +76,7 @@ class ContentFields(Model):
     topics: list[str]
     status: ContentStatus
     source_ref: str | None
+    idea_id: uuid.UUID | None = Field(description="The idea it was written from")
     created_at: datetime
     updated_at: datetime
     published_at: datetime | None

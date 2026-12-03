@@ -13,7 +13,9 @@ docs are the source of truth for names, states and boundaries.
 ## Status
 
 Roadmap P1 in progress (see `docs/12-路线图.md` §2). The backend skeleton exists: db layer,
-job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL. The `web/` skeleton
+job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL, and the P1 features through
+step 9 (accounts, materials, contents and review, manual publishing, metrics and overview, ideas and
+bookmarks, `seed-demo`). The `web/` skeleton
 exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`). The
 backend serves the export (`banyan/webui.py`), and the `Dockerfile` builds the single-process image.
 `desktop/` is still a placeholder. Commands marked *(planned)* arrive with their features.
@@ -28,7 +30,7 @@ BANYAN_WEB_DIR=../web/out uv run banyan serve   # the exported UI on the same po
 uv run banyan worker                     # optional: separate worker process
 uv run banyan db upgrade · db check · db backup   # migrate, dialect + migration status, SQLite snapshot
 uv run banyan create-admin --username … --email …  # first admin without the setup code (BANYAN_ADMIN_PASSWORD or prompt)
-uv run banyan seed-demo                  # (planned) demo user, accounts, content, materials
+BANYAN_DEMO_PASSWORD=… uv run banyan seed-demo   # demo users demo/demo2, accounts, contents, ideas, numbers
 BANYAN_TOKEN=… uv run banyan mcp         # (planned) MCP over stdio for agents (token via env, not argv)
 uv run alembic revision --autogenerate --rev-id 0002 -m "…"   # next number; keeps 0001, 0002, … in order
 
