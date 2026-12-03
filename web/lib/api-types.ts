@@ -378,7 +378,7 @@ export interface paths {
         /**
          * Validate Variant
          * @description Validate without saving: the stored variant, or the unsaved draft in the body (the editor's
-         *     live check). Same rules and same result as a write.
+         *     live check). Same rules and same result as a write, plus the count and the rendered body.
          */
         post: operations["validate_variant_api_v1_contents__content_id__variants__platform__validate_post"];
         delete?: never;
@@ -733,6 +733,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Ideas */
+        get: operations["list_ideas_api_v1_ideas_get"];
+        put?: never;
+        /** Create Idea */
+        post: operations["create_idea_api_v1_ideas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ideas/{idea_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Idea */
+        get: operations["get_idea_api_v1_ideas__idea_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Idea */
+        delete: operations["delete_idea_api_v1_ideas__idea_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Idea */
+        patch: operations["update_idea_api_v1_ideas__idea_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/ideas/{idea_id}/to-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Idea To Content
+         * @description A draft content from the idea (title, note → body, topics) with an empty variant per platform;
+         *     the idea moves to ``writing``.
+         */
+        post: operations["idea_to_content_api_v1_ideas__idea_id__to_content_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bookmarks */
+        get: operations["list_bookmarks_api_v1_bookmarks_get"];
+        put?: never;
+        /** Create Bookmark */
+        post: operations["create_bookmark_api_v1_bookmarks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookmarks/{bookmark_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bookmark */
+        get: operations["get_bookmark_api_v1_bookmarks__bookmark_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Bookmark */
+        delete: operations["delete_bookmark_api_v1_bookmarks__bookmark_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Bookmark
+         * @description Filling in hook / structure / takeaway moves an ``inbox`` bookmark to ``analyzed``.
+         */
+        patch: operations["update_bookmark_api_v1_bookmarks__bookmark_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/bookmarks/{bookmark_id}/to-idea": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bookmark To Idea */
+        post: operations["bookmark_to_idea_api_v1_bookmarks__bookmark_id__to_idea_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/materials": {
         parameters: {
             query?: never;
@@ -1041,6 +1156,133 @@ export interface components {
              */
             source_url: string;
         };
+        /** BookmarkIn */
+        BookmarkIn: {
+            /** Url */
+            url: string;
+            /**
+             * Platform Code
+             * @description A registry platform, or 'other'
+             * @default other
+             */
+            platform_code: string;
+            /**
+             * Author
+             * @default
+             */
+            author: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Excerpt
+             * @description An excerpt (≤ 2000 characters), not the whole post
+             * @default
+             */
+            excerpt: string;
+            metrics?: components["schemas"]["BookmarkMetrics"];
+            /**
+             * Hook
+             * @default
+             */
+            hook: string;
+            /**
+             * Structure
+             * @default
+             */
+            structure: string;
+            /**
+             * Takeaway
+             * @default
+             */
+            takeaway: string;
+            /** Topics */
+            topics?: string[];
+        };
+        /** BookmarkMetrics */
+        BookmarkMetrics: {
+            /** Views */
+            views?: number | null;
+            /** Likes */
+            likes?: number | null;
+            /** Comments */
+            comments?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Saves */
+            saves?: number | null;
+        };
+        /** BookmarkOut */
+        BookmarkOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Url */
+            url: string;
+            /** Author */
+            author: string;
+            /** Title */
+            title: string;
+            /** Excerpt */
+            excerpt: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: number;
+            };
+            /** Hook */
+            hook: string;
+            /** Structure */
+            structure: string;
+            /** Takeaway */
+            takeaway: string;
+            /** Topics */
+            topics: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "inbox" | "analyzed" | "adapted";
+            /** Idea Id */
+            idea_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** BookmarkUpdateIn */
+        BookmarkUpdateIn: {
+            /** Platform Code */
+            platform_code?: string | null;
+            /** Author */
+            author?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Excerpt */
+            excerpt?: string | null;
+            metrics?: components["schemas"]["BookmarkMetrics"] | null;
+            /** Hook */
+            hook?: string | null;
+            /** Structure */
+            structure?: string | null;
+            /** Takeaway */
+            takeaway?: string | null;
+            /** Topics */
+            topics?: string[] | null;
+            /** Status */
+            status?: ("inbox" | "analyzed" | "adapted") | null;
+        };
         /** CadenceWeek */
         CadenceWeek: {
             /**
@@ -1113,6 +1355,25 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * CheckOut
+         * @description What ``validate`` returns: the issues, plus the platform's own count and the body as posted,
+         *     so the editor shows the server's numbers rather than an estimate.
+         */
+        CheckOut: {
+            /** Ok */
+            ok: boolean;
+            /** Issues */
+            issues: components["schemas"]["IssueOut"][];
+            /** Checked At */
+            checked_at?: string | null;
+            /** Word Count */
+            word_count: {
+                [key: string]: number;
+            };
+            /** Rendered Body */
+            rendered_body: string;
+        };
         /** ConfirmIn */
         ConfirmIn: {
             /**
@@ -1180,6 +1441,11 @@ export interface components {
             /** Source Ref */
             source_ref: string | null;
             /**
+             * Idea Id
+             * @description The idea it was written from
+             */
+            idea_id: string | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1219,6 +1485,11 @@ export interface components {
             status: "draft" | "published" | "archived";
             /** Source Ref */
             source_ref: string | null;
+            /**
+             * Idea Id
+             * @description The idea it was written from
+             */
+            idea_id: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1360,6 +1631,82 @@ export interface components {
             version: string;
             /** Database */
             database: string;
+        };
+        /** IdeaIn */
+        IdeaIn: {
+            /** Title */
+            title: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Topics */
+            topics?: string[];
+            /** Score */
+            score?: number | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Scheduled For */
+            scheduled_for?: string | null;
+            /**
+             * Status
+             * @default inbox
+             * @enum {string}
+             */
+            status: "inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped";
+        };
+        /** IdeaOut */
+        IdeaOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Note */
+            note: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped";
+            /** Source Url */
+            source_url: string | null;
+            /** Topics */
+            topics: string[];
+            /** Score */
+            score: number | null;
+            /** Scheduled For */
+            scheduled_for: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** IdeaUpdateIn */
+        IdeaUpdateIn: {
+            /** Title */
+            title?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Topics */
+            topics?: string[] | null;
+            /** Score */
+            score?: number | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Scheduled For */
+            scheduled_for?: string | null;
+            /** Status */
+            status?: ("inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped") | null;
         };
         /** IssueOut */
         IssueOut: {
@@ -1651,10 +1998,24 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[BookmarkOut] */
+        Page_BookmarkOut_: {
+            /** Items */
+            items: components["schemas"]["BookmarkOut"][];
+            /** Total */
+            total: number;
+        };
         /** Page[ContentListItem] */
         Page_ContentListItem_: {
             /** Items */
             items: components["schemas"]["ContentListItem"][];
+            /** Total */
+            total: number;
+        };
+        /** Page[IdeaOut] */
+        Page_IdeaOut_: {
+            /** Items */
+            items: components["schemas"]["IdeaOut"][];
             /** Total */
             total: number;
         };
@@ -2109,6 +2470,16 @@ export interface components {
             tags?: string[];
             /** Source Url */
             source_url?: string | null;
+        };
+        /** ToContentIn */
+        ToContentIn: {
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "dynamic" | "article" | "video";
+            /** Platforms */
+            platforms?: string[];
         };
         /** Todo */
         Todo: {
@@ -3415,7 +3786,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ValidationOut"];
+                    "application/json": components["schemas"]["CheckOut"];
                 };
             };
             /** @description Validation Error */
@@ -4161,6 +4532,399 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_ideas_api_v1_ideas_get: {
+        parameters: {
+            query?: {
+                status?: ("inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped") | null;
+                topic?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_IdeaOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_idea_api_v1_ideas_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdeaIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_idea_api_v1_ideas__idea_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_idea_api_v1_ideas__idea_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_idea_api_v1_ideas__idea_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdeaUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    idea_to_content_api_v1_ideas__idea_id__to_content_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                idea_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToContentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bookmarks_api_v1_bookmarks_get: {
+        parameters: {
+            query?: {
+                status?: ("inbox" | "analyzed" | "adapted") | null;
+                platform?: string | null;
+                topic?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BookmarkOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_bookmark_api_v1_bookmarks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookmarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookmarkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_bookmark_api_v1_bookmarks__bookmark_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookmark_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookmarkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bookmark_api_v1_bookmarks__bookmark_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookmark_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_bookmark_api_v1_bookmarks__bookmark_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookmark_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookmarkUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookmarkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bookmark_to_idea_api_v1_bookmarks__bookmark_id__to_idea_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookmark_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

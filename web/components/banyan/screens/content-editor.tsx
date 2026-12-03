@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Dropdown, DropdownDivider, DropdownItem, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
-import { api, ApiError, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage, type Schemas } from "@/lib/api";
 import { formatRelative, parseTags } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -32,7 +32,7 @@ import {
   type Validation,
   type Variant,
 } from "@/lib/queries";
-import { composeBody, countText, type ContentRules } from "@/lib/rules";
+import { composeBody, countText, plainLength, type ContentRules } from "@/lib/rules";
 import { useDebounced } from "@/lib/use-debounced";
 
 import { ContentPerformance } from "../analytics/content-performance";
@@ -76,30 +76,51 @@ function ordered(variants: Variant[], platforms: Platform[]): Variant[] {
   return [...variants].sort((a, b) => rank(a.platform_code) - rank(b.platform_code));
 }
 
+type Check = Schemas["CheckOut"];
+
 /**
  * The unsaved draft checked as it is typed: `POST …/validate` with the draft, debounced, so the
- * issues match what a save would store (docs/05 §3). Nothing is sent while the draft equals the
- * saved variant: its stored validation is the answer then.
+ * issues, the count and the rendered body match what a save would store (docs/05 §3). Nothing is
+ * sent while the draft equals the saved variant: its stored validation is the answer then.
+ *
+ * docs/13 §1.1 (resource budget): at most one request per pause in typing, and a request whose text
+ * has already changed is aborted (the query's AbortSignal goes through `api()`), not awaited.
  */
 function useLiveValidation(contentId: string, platform: string | null, body: string | null) {
+  const client = useQueryClient();
   const debounced = useDebounced(body, VALIDATE_DEBOUNCE_MS);
+  const enabled = body !== null && debounced !== null && platform !== null;
   const query = useQuery({
     queryKey: ["validate", contentId, platform, debounced],
     queryFn: ({ signal }) =>
-      api<Validation>(`/contents/${encodeURIComponent(contentId)}/variants/${platform}/validate`, {
+      api<Check>(`/contents/${encodeURIComponent(contentId)}/variants/${platform}/validate`, {
         method: "POST",
         body: JSON.parse(debounced ?? "{}") as Record<string, unknown>,
         signal,
       }),
-    enabled: body !== null && debounced !== null && platform !== null,
+    enabled,
     staleTime: 60_000,
     retry: false,
     // Keep showing the last answer for this platform while the next one is on its way.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2] === platform ? previous : undefined,
   });
+
+  // The text moved on: the answer on its way is for old text, so drop the request.
+  useEffect(() => {
+    if (body !== debounced) {
+      void client.cancelQueries({ queryKey: ["validate", contentId, platform, debounced], exact: true });
+    }
+  }, [body, debounced, client, contentId, platform]);
+  // …and if the text comes back to exactly that before the pause ends, ask again.
+  const { refetch } = query;
+  const dropped = enabled && body === debounced && query.fetchStatus === "idle" && !query.isFetched;
+  useEffect(() => {
+    if (dropped) void refetch();
+  }, [dropped, refetch]);
+
   return {
-    validation: body === null ? null : (query.data ?? null),
+    check: body === null ? null : (query.data ?? null),
     checking: body !== null && (body !== debounced || query.isFetching),
     error: body !== null && query.isError ? query.error : null,
     /** The answer is for exactly what is on screen. */
@@ -221,19 +242,34 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
     activeCode,
     currentView?.dirty ? JSON.stringify(variantInput(currentView.draft, currentView.base)) : null,
   );
-  const validation: Validation | null = currentView?.dirty ? (live.validation ?? current?.validation ?? null) : (current?.validation ?? null);
+  const validation: Validation | null = currentView?.dirty ? (live.check ?? current?.validation ?? null) : (current?.validation ?? null);
   const issues: Issue[] = validation?.issues ?? [];
+  /** The server's answer for exactly the draft on screen, when there is one. */
+  const liveCheck = currentView?.dirty && live.current ? live.check : null;
 
-  /** The body count: the server's own number when its answer is for what is on screen. */
+  /**
+   * The body count: the server's (the saved variant's, or the live check's when it is for what is on
+   * screen); `lib/rules.ts` only bridges the keystrokes in between.
+   */
   function bodyCount(v: ReturnType<typeof view>): number {
-    const found = (v.dirty ? (live.current ? live.validation : null) : v.variant.validation)?.issues.find(
-      (issue) => (issue.rule === "body_length" || issue.rule === "body_recommended") && typeof issue.params.actual === "number",
-    );
-    if (found) return found.params.actual as number;
+    if (liveCheck && v.variant.platform_code === activeCode) return liveCheck.word_count.body ?? 0;
     if (!v.dirty && typeof v.variant.word_count.body === "number") return v.variant.word_count.body;
     const r = platforms.find((p) => p.code === v.variant.platform_code)?.content_types[content.content_type];
     if (!r) return 0;
     return countText(composeBody(v.draft.body, parseTags(v.draft.tags), r.tag_syntax), r.body_counter);
+  }
+
+  function titleCount(v: ReturnType<typeof view>): number {
+    if (liveCheck) return liveCheck.word_count.title ?? 0;
+    if (!v.dirty && typeof v.variant.word_count.title === "number") return v.variant.word_count.title;
+    return plainLength(v.draft.title.trim());
+  }
+
+  /** What gets posted, the same way: the server's rendering when it is for what is on screen. */
+  function renderedBody(v: ReturnType<typeof view>): string {
+    if (liveCheck) return liveCheck.rendered_body;
+    if (!v.dirty) return v.variant.rendered_body;
+    return composeBody(v.draft.body, parseTags(v.draft.tags), rules?.tag_syntax ?? "list");
   }
 
   const masterFields = master ?? masterFrom(content);
@@ -626,6 +662,7 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
                       rules={rules}
                       issues={issues}
                       bodyCount={bodyCount(currentView)}
+                      titleCount={titleCount(currentView)}
                       saving={busy === "variant"}
                       error={errors.variant ?? null}
                       refs={refs.current}
@@ -661,6 +698,7 @@ function Editor({ content, platforms }: { content: Content; platforms: Platform[
             draft={currentView.draft}
             dirty={currentView.dirty}
             rules={rules}
+            renderedBody={renderedBody(currentView)}
             validation={validation}
             checking={currentView.dirty && live.checking}
             checkError={live.error ? errorMessage(live.error, t) : null}

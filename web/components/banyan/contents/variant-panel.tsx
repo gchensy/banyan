@@ -28,13 +28,13 @@ import { materialFileUrl } from "@/lib/api";
 import { aspectLabel } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import type { Issue, Material, Variant } from "@/lib/queries";
-import { countText, plainLength, type ContentRules } from "@/lib/rules";
+import { countText, type ContentRules } from "@/lib/rules";
 import { cx } from "@/utils/cx";
 
 import { FormError } from "../ui/form-error";
 import { CountBar } from "./count-bar";
 import type { Draft, DraftMedia } from "./draft";
-import { issueTarget, issueText } from "./issues";
+import { issueTarget, issueText, mediaNamer } from "./issues";
 import { MediaPicker } from "./media-picker";
 
 /** Elements an issue in the checks column can scroll to and focus. */
@@ -65,6 +65,7 @@ export function VariantPanel({
   rules,
   issues,
   bodyCount,
+  titleCount,
   saving,
   error,
   refs,
@@ -85,6 +86,7 @@ export function VariantPanel({
   issues: Issue[];
   /** The body's length the platform's way, tags included. */
   bodyCount: number;
+  titleCount: number;
   saving: boolean;
   error: string | null;
   refs: FieldRefs;
@@ -125,19 +127,17 @@ export function VariantPanel({
     setMedia([...covers, ...list]);
   }
 
-  function mediaIssues(item: DraftMedia, attachedIndex: number | null, overallIndex: number): Issue[] {
+  /** `media[i]` indexes the whole list, cover included; cover-wide issues have the path `cover`. */
+  function mediaIssues(item: DraftMedia, index: number): Issue[] {
     return issues.filter((issue) => {
       const target = issueTarget(issue);
-      if (item.role === "cover") return target.field === "cover" && issue.rule !== "cover_required";
-      if (target.field !== "media" || target.index === null) return false;
-      // `media_missing` counts every attachment; the kind and ratio rules count non-cover ones only.
-      return issue.rule === "media_missing" ? target.index === overallIndex : target.index === attachedIndex;
+      if (item.role === "cover" && target.field === "cover" && issue.rule !== "cover_required") return true;
+      return target.field === "media" && target.index === index;
     });
   }
 
   function renderMedia(item: DraftMedia, attachedIndex: number | null) {
-    const overallIndex = draft.media.indexOf(item);
-    const own = mediaIssues(item, attachedIndex, overallIndex);
+    const own = mediaIssues(item, draft.media.indexOf(item));
     return (
       <li
         key={`${item.material_id}-${item.role}`}
@@ -168,7 +168,7 @@ export function VariantPanel({
                 issue.level === "block" ? "text-text-error-primary" : "text-status-yellow-text",
               )}
             >
-              {issueText(issue, t, rules, typeName)}
+              {issueText(issue, t, rules, typeName, mediaNamer(draft.media, t))}
             </span>
           ))}
         </div>
@@ -268,7 +268,7 @@ export function VariantPanel({
             isRequired={rules?.title_required}
           />
           {rules?.title_max != null && (
-            <CountBar count={plainLength(draft.title.trim())} max={rules.title_max} label={t("editor.count.title")} />
+            <CountBar count={titleCount} max={rules.title_max} label={t("editor.count.title")} />
           )}
         </div>
       )}

@@ -66,8 +66,19 @@ function list(value: unknown, t: Translate): string {
   return Array.isArray(value) ? value.map(String).join(t("common.orSeparator")) : "";
 }
 
+/**
+ * How to name the attachment at `media[i]`. Paths index the variant's whole media list, cover
+ * included (docs/05 §3); the editor shows the cover apart, so it passes a namer that counts the way
+ * the person sees the list. Without one: "attachment i + 1".
+ */
+export type MediaNamer = (index: number) => string;
+
+function kindName(kind: unknown, t: Translate): string {
+  return kind === "image" || kind === "video" ? t(`materials.kind.${kind}`) : String(kind ?? "");
+}
+
 /** "the title", "the text", "post 3 of the thread": where in the variant an issue was found. */
-export function fieldName(target: IssueTarget, t: Translate): string {
+export function fieldName(target: IssueTarget, t: Translate, mediaName?: MediaNamer): string {
   switch (target.field) {
     case "title":
       return t("issues.field.title");
@@ -79,7 +90,8 @@ export function fieldName(target: IssueTarget, t: Translate): string {
     case "tags":
       return t("issues.field.tags");
     case "media":
-      return target.index === null ? t("issues.field.media") : t("issues.field.mediaItem", { n: target.index + 1 });
+      if (target.index === null) return t("issues.field.media");
+      return mediaName ? mediaName(target.index) : t("issues.field.mediaItem", { n: target.index + 1 });
     case "cover":
       return t("issues.field.cover");
     default:
@@ -87,11 +99,17 @@ export function fieldName(target: IssueTarget, t: Translate): string {
   }
 }
 
-export function issueText(issue: Issue, t: Translate, rules: ContentRules | undefined, typeName: (type: string) => string): string {
+export function issueText(
+  issue: Issue,
+  t: Translate,
+  rules: ContentRules | undefined,
+  typeName: (type: string) => string,
+  mediaName?: MediaNamer,
+): string {
   if (!KNOWN.has(issue.rule)) return issue.message;
   const p = issue.params;
   const target = issueTarget(issue);
-  const n = target.index === null ? "" : target.index + 1;
+  const item = fieldName(target, t, mediaName);
   switch (issue.rule) {
     case "content_type":
       return t("issues.content_type", {
@@ -116,8 +134,11 @@ export function issueText(issue: Issue, t: Translate, rules: ContentRules | unde
       });
     case "media_kind":
       return t("issues.media_kind", {
-        n,
-        kinds: (rules?.media_kinds ?? []).map((kind) => t(`materials.kind.${kind}`)).join(t("common.orSeparator")),
+        item,
+        kind: kindName(p.kind, t),
+        kinds: (Array.isArray(p.allowed) ? p.allowed : (rules?.media_kinds ?? []))
+          .map((kind) => kindName(kind, t))
+          .join(t("common.orSeparator")),
       });
     case "media_min":
       return t(rules?.media_kinds.length === 1 && rules.media_kinds[0] === "video" ? "issues.media_min_video" : "issues.media_min", {
@@ -127,9 +148,9 @@ export function issueText(issue: Issue, t: Translate, rules: ContentRules | unde
     case "media_max":
       return t("issues.media_max", { max: num(p.max), actual: num(p.actual) });
     case "media_ratio":
-      return t("issues.media_ratio", { n, width: num(p.width), height: num(p.height), expected: list(p.expected, t) });
+      return t("issues.media_ratio", { item, width: num(p.width), height: num(p.height), expected: list(p.expected, t) });
     case "media_missing":
-      return t("issues.media_missing", { n });
+      return t("issues.media_missing", { item });
     case "cover_ratio":
       return t("issues.cover_ratio", { width: num(p.width), height: num(p.height), expected: list(p.expected, t) });
     case "tag_invalid":
@@ -140,9 +161,18 @@ export function issueText(issue: Issue, t: Translate, rules: ContentRules | unde
     case "commercial_word":
       return t(issue.rule === "sensitive_word" ? "issues.sensitive_word" : "issues.commercial_word", {
         term: String(p.term ?? ""),
-        field: fieldName(target, t),
+        field: item,
       });
     default:
       return t(`issues.${issue.rule}` as MessageKey);
   }
+}
+
+/** Name attachments the way the editor lists them: the cover by itself, the others counted 1, 2, … */
+export function mediaNamer(media: readonly { role: string }[], t: Translate): MediaNamer {
+  return (index) => {
+    if (media[index]?.role === "cover") return t("issues.field.cover");
+    const n = media.slice(0, index + 1).filter((m) => m.role !== "cover").length;
+    return t("issues.field.mediaItem", { n: n || index + 1 });
+  };
 }

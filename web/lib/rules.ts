@@ -1,9 +1,9 @@
 /**
  * The editor's instant counterpart of `backend/banyan/platforms/rules.py`: how a variant's body is
  * composed (in-body tags appended) and counted, so the count bar and the preview follow every
- * keystroke. The server stays the judge: the debounced `POST …/validate` returns the issues, and a
- * `body_length` / `body_recommended` issue carries the server's own count, which the editor shows
- * in place of this estimate (docs/05 §3).
+ * keystroke. The server stays the judge: once the debounced `POST …/validate` answers for the text
+ * on screen, its `word_count` and `rendered_body` replace these (docs/05 §3). This only bridges
+ * the keystrokes in between.
  */
 
 import type { Schemas } from "./api";
@@ -18,14 +18,22 @@ export function normaliseTag(raw: string): string {
   return raw.replace(TAG_EDGES, "");
 }
 
+/**
+ * Close to Python's `str.casefold()`, which the backend compares tags with: upper-casing first
+ * folds the special cases (`ß` → `SS` → `ss`) that `toLowerCase()` alone keeps apart.
+ */
+function fold(text: string): string {
+  return text.toUpperCase().toLowerCase();
+}
+
 /** Normalised, non-empty, de-duplicated ignoring case; the first spelling wins. */
 export function cleanTags(tags: readonly string[]): string[] {
   const seen = new Set<string>();
   const words: string[] = [];
   for (const tag of tags) {
     const word = normaliseTag(tag);
-    if (word && !seen.has(word.toLowerCase())) {
-      seen.add(word.toLowerCase());
+    if (word && !seen.has(fold(word))) {
+      seen.add(fold(word));
       words.push(word);
     }
   }
@@ -61,7 +69,8 @@ const LIGHT_RANGES: readonly [number, number][] = [
   [8242, 8247],
 ];
 const URL_LENGTH = 23;
-// URLs as X shortens them; bare domains only for common endings. An estimate, see the module comment.
+// URLs as X shortens them. twitter-text knows every TLD; bare domains here only for common endings,
+// so a rarer one counts as text until the server's answer arrives (see the module comment).
 const URL_PATTERN =
   /\bhttps?:\/\/[^\s<>"]+|\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|co|me|cn|info|xyz|tech|so|sh|gg|tv)\b(?:\/[^\s<>"]*)?/gi;
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
