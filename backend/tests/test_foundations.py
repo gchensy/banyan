@@ -2,6 +2,7 @@
 
 import os
 import stat
+import time
 import uuid
 from pathlib import Path
 
@@ -106,6 +107,17 @@ def test_failure_limiter_blocks_after_the_limit_and_resets() -> None:
     assert limiter.blocked_for("other") == 0
     limiter.reset("k")
     assert limiter.blocked_for("k") == 0
+
+
+def test_failure_limiter_forgets_addresses_without_recent_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    limiter = FailureLimiter(limit=3, window=60)
+    for n in range(100):
+        limiter.blocked_for(f"addr-{n}")  # asking keeps nothing
+    limiter.fail("k")
+    assert set(limiter._failures) == {"k"}
+    later = time.monotonic() + 61
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    assert limiter.blocked_for("k") == 0 and limiter._failures == {}
 
 
 def test_create_admin_command(

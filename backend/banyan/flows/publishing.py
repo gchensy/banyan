@@ -14,7 +14,7 @@ from ..channels import get_publisher
 from ..channels.base import SubmitOutcomeUnknown, TargetSnapshot
 from ..db.base import Database
 from ..db.queue import ClaimedJob
-from ..services import publishing
+from ..services import extension, publishing
 from .runtime import data_dir
 
 
@@ -150,3 +150,9 @@ async def cancel(db: Database, job: ClaimedJob) -> None:
     publisher = get_publisher(str(job.payload["channel_kind"]))
     if publisher is not None:
         await asyncio.wait_for(publisher.cancel(str(job.payload["handle"])), publisher.timeout_s)
+
+
+@jobs.tick
+def sweep_extension(db: Database) -> None:
+    """Once a minute: offline extensions go down, tasks nobody claimed in time fail (docs/05 §9)."""
+    extension.sweep(db)

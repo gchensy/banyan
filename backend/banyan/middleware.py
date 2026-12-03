@@ -5,6 +5,9 @@ from urllib.parse import urlsplit
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# The browser extension's API sends ``Origin: chrome-extension://…``. Nothing there honours a cookie:
+# it takes the pairing code or the extension's own credential only, so a cross-site post gains nothing.
+NO_ORIGIN_CHECK = "/api/v1/extension/"
 
 
 def host_name(header: str) -> str:
@@ -33,7 +36,8 @@ class RequestGuardMiddleware:
     * **Origin**, when a browser sends one on a state-changing request, must be an allowed host too.
       That stops cross-site form posts, including to the sign-in and setup endpoints that run
       before there is a session (and so before the CSRF token exists). Ports are not compared, so
-      the dev server on :3010 proxying to :8010 works.
+      the dev server on :3010 proxying to :8010 works. The browser extension's API is exempt
+      (``NO_ORIGIN_CHECK``).
     """
 
     def __init__(self, app: ASGIApp, allowed: frozenset[str]) -> None:
@@ -49,7 +53,12 @@ class RequestGuardMiddleware:
                 return
             origin = headers.get(b"origin")
             unsafe = scope["type"] == "websocket" or scope.get("method", "GET") not in SAFE_METHODS
-            if origin is not None and unsafe and origin_host(origin.decode("latin-1")) not in self.allowed:
+            if (
+                origin is not None
+                and unsafe
+                and not (scope["type"] == "http" and scope.get("path", "").startswith(NO_ORIGIN_CHECK))
+                and origin_host(origin.decode("latin-1")) not in self.allowed
+            ):
                 await self._reject(scope, send, 403, "CROSS_ORIGIN", "Cross-origin request refused")
                 return
         if scope["type"] == "http":

@@ -52,6 +52,8 @@ class ChannelRef(Model):
     id: uuid.UUID
     kind: str
     name: str
+    # An offline extension leaves its targets in ``filling``; the publish centre says why.
+    health_status: str = "unknown"
 
 
 class LogEntry(Model):

@@ -62,7 +62,54 @@ class ChannelOut(Model):
     enabled: bool
     health_status: Literal["ok", "degraded", "down", "unknown"]
     health_checked_at: datetime | None
+    health_error: str | None = None
     built_in: bool
+    # Whether the caller may rename, switch off, delete or pair it (their own, or an admin).
+    manageable: bool = False
+    # The browser extension's pairing; empty for every other kind.
+    paired_at: datetime | None = None
+    extension_version: str | None = None
+
+
+class ChannelCreateIn(Model):
+    """P2 creates browser-extension channels only; MCP and API channels arrive in P3."""
+
+    kind: Literal["extension"]
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ChannelUpdateIn(Model):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    enabled: bool | None = None
+
+
+class PairingOut(Model):
+    """Shown once: the person types it into the extension within 15 minutes."""
+
+    code: str
+    expires_at: datetime
+
+
+class ChannelCreatedOut(Model):
+    channel: ChannelOut
+    pairing: PairingOut
+
+
+class AccountLinkIn(Model):
+    account_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+
+
+class AccountChannelOut(Model):
+    account_id: uuid.UUID
+    channel: ChannelOut
+    is_default_publish: bool
+    is_default_collect: bool
+    created_at: datetime
+
+
+class AccountChannelUpdateIn(Model):
+    is_default_publish: bool | None = None
+    is_default_collect: bool | None = None
 
 
 class MaterialOut(Model):

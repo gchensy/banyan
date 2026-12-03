@@ -45,6 +45,7 @@ WINDOW_KINDS = ("d1", "d7", "d30", "custom")
 METRIC_SOURCES = ("api", "mcp", "import", "manual")
 IDEA_STATUSES = ("inbox", "researching", "scheduled", "writing", "done", "dropped")
 BOOKMARK_STATUSES = ("inbox", "analyzed", "adapted")
+EXTENSION_TASK_STATES = ("queued", "claimed", "filled", "failed", "published", "cancelled")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -260,6 +261,8 @@ class AccountChannel(Base):
     is_default_publish: Mapped[bool] = mapped_column(default=False)
     is_default_collect: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    channel: Mapped[Channel] = relationship()
 
     __table_args__ = (UniqueConstraint("channel_id", "remote_account_id"),)
 
@@ -570,4 +573,37 @@ class Bookmark(Base):
         CheckConstraint(_in("status", BOOKMARK_STATUSES), name="status"),
         UniqueConstraint("owner_id", "url"),
         Index("ix_bookmarks_owner_id_created_at", "owner_id", "created_at"),
+    )
+
+
+class ExtensionTask(Base):
+    """A prefill waiting for the browser extension (docs/05 §5.2). Its id is the target's ``handle``.
+
+    queued → claimed (the extension took it) → filled (the page is ready, a person publishes) →
+    published (the extension saw the post's URL). failed / cancelled end it early. The extension
+    never submits: ``filled`` hands the target to the person (``awaiting_manual``).
+    """
+
+    __tablename__ = "extension_tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    channel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channels.id", ondelete="RESTRICT"))
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("publish_targets.id", ondelete="CASCADE"), index=True
+    )
+    state: Mapped[str] = mapped_column(String(16), default="queued")
+    platform_code: Mapped[str] = mapped_column(String(32))
+    # What the extension needs to fill the page: the frozen payload, the publish page, the fields.
+    payload: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    unfilled: Mapped[list[Any]] = mapped_column(default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    post_url: Mapped[str | None] = mapped_column(String(1000))
+    claimed_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("state", EXTENSION_TASK_STATES), name="state"),
+        Index("ix_extension_tasks_channel_state", "channel_id", "state"),
     )
