@@ -294,3 +294,18 @@ def test_old_gaps_leave_the_todo_list(client: TestClient, db: Database) -> None:
     todo = client.get("/api/v1/analytics/overview").json()["todo"]
     # D+1, D+7 and D+30 all closed more than two weeks ago: history, not a to-do
     assert todo["metrics_missed"] == [] and todo["metrics_due"] == []
+
+
+def test_the_overview_says_its_timezone_and_links_posts_to_jobs(client: TestClient, db: Database) -> None:
+    account(client, "x", "ana")
+    cid = approved_content(client)
+    tid = published(client, db, cid, "x", "tz")
+    o = client.get("/api/v1/analytics/overview").json()
+    assert o["timezone"] == "Asia/Shanghai"
+    assert (
+        len(o["week_start_date"]) == 10
+        and o["cards"]["cadence"][-1]["week_start_date"] == o["week_start_date"]
+    )
+    (post,) = o["this_week"]
+    job_id = client.get(f"/api/v1/publish-targets/{tid}").json()["job_id"]
+    assert post["job_id"] == job_id

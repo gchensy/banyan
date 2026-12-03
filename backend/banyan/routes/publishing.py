@@ -61,6 +61,8 @@ def target_out(target: PublishTarget) -> TargetOut:
         confirmed_via=target.confirmed_via,
         published_at=target.published_at,
         error=target.error,
+        error_code=target.error_code,
+        error_params=target.error_params,
         attempts=target.attempts,
         logs=[LogEntry.model_validate(entry) for entry in target.logs],
         created_at=target.created_at,

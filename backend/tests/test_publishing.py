@@ -669,3 +669,75 @@ def test_review_fixes(client: TestClient, db: Database) -> None:
     run_jobs(db)
     events = [(e["event"], e.get("detail")) for e in target_of(client, second["id"])["logs"]]
     assert ("warning", "account_expiring") in events
+
+
+# --- what the publish center needed (PR #18 notes) -----------------------------------------------
+
+
+def test_failures_carry_a_code_the_ui_can_translate(
+    client: TestClient, db: Database, fake_api: FakeApi
+) -> None:
+    x = account(client, "x", "ana")
+    cid = approved_content(client)
+    h = csrf(client)
+    job = publish(client, {"content_id": cid, "targets": [{"platform": "x"}]}).json()
+    client.patch(f"/api/v1/accounts/{x}", json={"status": "disabled"}, headers=h)
+    run_jobs(db)
+    failed = target_of(client, job["id"])
+    assert (failed["error_code"], failed["error_params"]) == ("ACCOUNT_INACTIVE", {"status": "disabled"})
+    assert failed["error"] == "The account is disabled"  # the English fallback stays
+
+    # a retry clears the old reason
+    client.patch(f"/api/v1/accounts/{x}", json={"status": "active"}, headers=h)
+    retried = client.post(f"/api/v1/publish-targets/{failed['id']}/retry", headers=h).json()
+    assert (retried["error"], retried["error_code"], retried["error_params"]) == (None, None, None)
+
+    # several reasons at once: the first is the code, all of them are listed
+    with db.session() as session:
+        target = session.get(PublishTarget, uuid.UUID(failed["id"]))
+        assert target is not None
+        publishing._fail(
+            target,
+            publishing.Problem("ACCOUNT_INACTIVE", "The account is expired", {"status": "expired"}),
+            publishing.Problem("CHANNEL_DOWN", "The channel is down"),
+        )
+        session.commit()
+    both = target_of(client, job["id"])
+    assert both["error_code"] == "ACCOUNT_INACTIVE"
+    assert [p["code"] for p in both["error_params"]["problems"]] == ["ACCOUNT_INACTIVE", "CHANNEL_DOWN"]
+
+
+def test_unknown_outcomes_say_why(client: TestClient, db: Database, fake_api: FakeApi) -> None:
+    x = account(client, "x", "ana")
+    link_api_channel(db, x)
+    cid = approved_content(client)
+    job = publish(client, {"content_id": cid, "targets": [{"platform": "x"}]}).json()
+    run_jobs(db)
+    tid = target_of(client, job["id"])["id"]
+    fake_api.mode = "hang"
+    client.post(f"/api/v1/publish-targets/{tid}/confirm", headers=csrf(client))
+    run_jobs(db)
+    unknown = target_of(client, job["id"])
+    assert (unknown["error_code"], unknown["error_params"]) == ("OUTCOME_UNKNOWN", {"cause": "timeout"})
+    resolved = client.post(
+        f"/api/v1/publish-targets/{tid}/resolve", json={"outcome": "failed"}, headers=csrf(client)
+    ).json()
+    assert resolved["error_code"] == "NOT_PUBLISHED"
+
+
+def test_variants_count_their_targets(client: TestClient, db: Database) -> None:
+    account(client, "x", "ana")
+    cid = approved_content(client)
+    publish(client, {"content_id": cid, "targets": [{"platform": "x"}]}, key="one")
+    run_jobs(db)
+    variant = client.get(f"/api/v1/contents/{cid}").json()["variants"][0]
+    assert variant["targets"] == {"awaiting_manual": 1}
+    single = client.get(f"/api/v1/contents/{cid}/variants/x").json()
+    assert single["targets"] == {"awaiting_manual": 1}
+
+
+def test_platforms_name_their_metrics(client: TestClient) -> None:
+    by_code = {p["code"]: p for p in client.get("/api/v1/platforms").json()}
+    assert by_code["x"]["metric_labels"]["shares"] == {"zh": "转帖", "en": "Reposts"}
+    assert by_code["zhihu"]["metric_labels"]["likes"] == {"zh": "赞同", "en": "Upvotes"}
+    assert set(by_code["xiaohongshu"]["metric_labels"]) == {"views", "likes", "comments", "shares", "saves"}

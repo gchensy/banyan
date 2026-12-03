@@ -15,7 +15,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -180,7 +180,7 @@ def _redispatch(session: Session, target: PublishTarget, event: str) -> None:
     _enqueue_cancel(session, target)
     _clear_prefill(target)
     target.state = "pending"
-    target.error = None
+    _set_error(target, None)
     target.attempts += 1
     _log(target, event)
     _enqueue_dispatch(session, target)
@@ -510,6 +510,22 @@ def redispatch_for_variant(session: Session, variant: ContentVariant) -> None:
         refresh_job(target.job)
 
 
+def target_states(session: Session, variant_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dict[str, int]]:
+    """How many publish targets each variant has in each state: "published 2, failed 1" (docs/10 §4)."""
+    ids = list(variant_ids)
+    counts: dict[uuid.UUID, dict[str, int]] = {vid: {} for vid in ids}
+    if not ids:
+        return counts
+    rows = session.execute(
+        select(PublishTarget.variant_id, PublishTarget.state, func.count())
+        .where(PublishTarget.variant_id.in_(ids))
+        .group_by(PublishTarget.variant_id, PublishTarget.state)
+    ).all()
+    for variant_id, state, n in rows:
+        counts[variant_id][state] = n
+    return counts
+
+
 def has_targets(session: Session, variant_id: uuid.UUID) -> bool:
     return (
         session.scalar(select(PublishTarget.id).where(PublishTarget.variant_id == variant_id).limit(1))
@@ -558,29 +574,42 @@ def build_payload(session: Session, target: PublishTarget) -> dict[str, Any]:
     }
 
 
-def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[str]:
-    """The checks run before every prefill (docs/05 §7). Each returned line blocks."""
-    problems: list[str] = []
+@dataclass(frozen=True)
+class Problem:
+    """Why a target failed: a stable code and its numbers for the UI, an English line as fallback."""
+
+    code: str
+    message: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[Problem]:
+    """The checks run before every prefill (docs/05 §7). Each returned problem blocks."""
+    problems: list[Problem] = []
     content = target.variant.content
     if content.deleted_at is not None:
-        problems.append("The content was deleted")
+        problems.append(Problem("CONTENT_DELETED", "The content was deleted"))
         return problems
     account = target.account
     if account.deleted_at is not None or account.status in ("expired", "disabled"):
-        problems.append(f"The account is {'deleted' if account.deleted_at else account.status}")
+        status = "deleted" if account.deleted_at else account.status
+        problems.append(Problem("ACCOUNT_INACTIVE", f"The account is {status}", {"status": status}))
     elif account.status == "expiring":
         # Not blocking (docs/05 §7), but the publish center shows it: the login may lapse mid-way.
         _log(target, "warning", "account_expiring")
     channel = target.channel
     if channel is None or not channel.enabled:
-        problems.append("The channel is switched off")
+        problems.append(Problem("CHANNEL_DISABLED", "The channel is switched off"))
     elif channel.health_status == "down":
-        problems.append("The channel is down")
+        problems.append(Problem("CHANNEL_DOWN", "The channel is down"))
     owner = _owner_actor(session, target.job.created_by)
     result = contents.validate_stored(session, owner, target.variant, content.content_type)
     blocking = sorted({i.rule for i in result.issues if i.level == "block"})
     if blocking:
-        problems.append("Validation failed: " + ", ".join(blocking))
+        problems.append(
+            Problem("VALIDATION_FAILED", "Validation failed: " + ", ".join(blocking), {"rules": blocking})
+        )
+    missing: list[str] = []
     for m in target.variant.media:
         try:
             path = media.resolve(data_dir, m.material.file_path or "")
@@ -588,7 +617,11 @@ def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[
         except ApiError:
             readable = False
         if not readable:
-            problems.append(f"Media file missing: {m.material.title}")
+            missing.append(m.material.title)
+    if missing:
+        problems.append(
+            Problem("MEDIA_MISSING", "Media file missing: " + ", ".join(missing), {"titles": missing})
+        )
     return problems
 
 
@@ -651,10 +684,24 @@ def _ticket(session: Session, target: PublishTarget) -> Ticket:
     )
 
 
-def _fail(target: PublishTarget, message: str) -> None:
+def _set_error(target: PublishTarget, problem: Problem | None) -> None:
+    target.error = problem.message if problem else None
+    target.error_code = problem.code if problem else None
+    target.error_params = dict(problem.params) if problem else None
+
+
+def _fail(target: PublishTarget, *problems: Problem) -> None:
+    """Failed, for the first reason; every reason is kept in ``error_params.problems``."""
+    first = problems[0]
+    if len(problems) > 1:
+        first = Problem(
+            first.code,
+            "; ".join(p.message for p in problems),
+            {**first.params, "problems": [{"code": p.code, "params": p.params} for p in problems]},
+        )
     target.state = "failed"
-    target.error = message
-    _log(target, "failed", message)
+    _set_error(target, first)
+    _log(target, "failed", {"code": first.code, "message": first.message})
     refresh_job(target.job)
 
 
@@ -679,10 +726,16 @@ def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: 
             target.payload = build_payload(session, target)
             target.payload_sha256 = payload_hash(target.payload, target.account_id)
             if _duplicate(session, target):
-                problems.append("Already published to this account in the last 30 days")
+                problems.append(
+                    Problem(
+                        "DUPLICATE_POST",
+                        "Already published to this account in the last 30 days",
+                        {"days": 30},
+                    )
+                )
         if problems:
             _clear_prefill(target)
-            _fail(target, "; ".join(problems))
+            _fail(target, *problems)
             session.commit()
             return None
         target.state = "filling"
@@ -726,19 +779,21 @@ def note_dispatch_error(
             return
         if final:
             _clear_prefill(target)
-            _fail(target, f"The channel could not prefill: {error}")
+            _fail(
+                target, Problem("PREFILL_FAILED", f"The channel could not prefill: {error}", {"error": error})
+            )
         else:
             _log(target, "fill_error", error[:500])
         session.commit()
 
 
-def fail_dispatch(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
+def fail_dispatch(db: Database, target_id: uuid.UUID, attempts: int, problem: Problem) -> None:
     with db.session() as session:
         target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state not in ("pending", "filling"):
             return
         _clear_prefill(target)
-        _fail(target, message)
+        _fail(target, problem)
         session.commit()
 
 
@@ -866,7 +921,7 @@ def _succeed(
     target.post_url = post_url
     target.external_id = external_id
     target.published_at = published_at
-    target.error = None
+    _set_error(target, None)
     _log(target, "success", post_url)
     content: Content = target.variant.content
     if content.published_at is None:
@@ -889,6 +944,8 @@ def finish_submit(
     external_id: str | None = None,
     published_at: datetime | None = None,
     error: str | None = None,
+    error_code: str = "CHANNEL_REFUSED",
+    error_params: dict[str, Any] | None = None,
 ) -> None:
     with db.session() as session:
         target = _load(session, target_id)
@@ -900,28 +957,40 @@ def finish_submit(
             )
             audit.record(session, None, "publish.success", target_type="publish_target", target_id=target.id)
         elif state == "failed":
-            _fail(target, error or "The channel refused the post")
+            message = error or "The channel refused the post"
+            params = error_params if error_params is not None else ({"error": error} if error else {})
+            _fail(target, Problem(error_code, message, params))
         else:
             # Asynchronous submits are polled once such channels exist (P2); until then nobody can
             # say whether it went out.
-            _to_unknown(target, "The channel accepted the post but did not say whether it was published")
+            _to_unknown(
+                target,
+                Problem(
+                    "OUTCOME_UNKNOWN",
+                    "The channel accepted the post but did not say whether it was published",
+                    {"cause": "no_answer"},
+                ),
+            )
         session.commit()
 
 
-def _to_unknown(target: PublishTarget, message: str) -> None:
+def _to_unknown(target: PublishTarget, problem: Problem) -> None:
     target.state = "unknown"
-    target.error = message
-    _log(target, "unknown", message)
+    _set_error(target, problem)
+    _log(target, "unknown", {"code": problem.code, "message": problem.message})
     refresh_job(target.job)
 
 
-def submit_unknown(db: Database, target_id: uuid.UUID, attempts: int, message: str) -> None:
-    """Never retried: the platform may already have the post (docs/05 §4)."""
+def submit_unknown(
+    db: Database, target_id: uuid.UUID, attempts: int, message: str, *, cause: str = "broken_off"
+) -> None:
+    """Never retried: the platform may already have the post (docs/05 §4). ``cause`` is
+    ``timeout`` / ``broken_off`` / ``worker_stopped``."""
     with db.session() as session:
         target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return
-        _to_unknown(target, message)
+        _to_unknown(target, Problem("OUTCOME_UNKNOWN", message, {"cause": cause}))
         audit.record(session, None, "publish.unknown", target_type="publish_target", target_id=target.id)
         session.commit()
 
@@ -1062,7 +1131,7 @@ def resolve_target(
             raise ApiError(422, "INVALID_POST_URL", "Paste the post's link")
         _succeed(target, _check_url(post_url), None, _published_time(published_at))
     elif outcome == "failed":
-        _fail(target, "A person checked: it was not published")
+        _fail(target, Problem("NOT_PUBLISHED", "A person checked: it was not published"))
     else:
         raise ApiError(422, "INVALID_OUTCOME", "outcome is 'success' or 'failed'")
     audit.record(

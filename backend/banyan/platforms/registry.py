@@ -73,6 +73,9 @@ class PlatformCapability:
     extension_fills: frozenset[str] = field(default_factory=frozenset)
     # How the platform's own numbers map onto Banyan's metrics, for analytics (docs/06 §8).
     notes: str = ""
+    # What each metric is called on the platform, (zh, en): the metrics form says "转帖" on X and
+    # "赞同" on 知乎 rather than one generic word (docs/06 §2).
+    metric_labels: Mapping[str, tuple[str, str]] = field(default_factory=lambda: MappingProxyType({}))
 
     def rules(self, content_type: str) -> ContentRules | None:
         for kind, rules in self.content_types.items():
@@ -94,8 +97,49 @@ def _platform(
     notes: str,
 ) -> PlatformCapability:
     return PlatformCapability(
-        code, name_zh, name_en, risk_level, profile_url_template, MappingProxyType(content_types), notes=notes
+        code,
+        name_zh,
+        name_en,
+        risk_level,
+        profile_url_template,
+        MappingProxyType(content_types),
+        notes=notes,
+        metric_labels=MappingProxyType(METRIC_LABELS[code]),
     )
+
+
+# docs/06 §2: the platform's word for each metric. Cross-platform comparisons stay on rates; these
+# only tell a person which number on the platform to copy into which field.
+METRIC_LABELS: dict[str, dict[str, tuple[str, str]]] = {
+    "xiaohongshu": {
+        "views": ("观看", "Views"),
+        "likes": ("点赞", "Likes"),
+        "comments": ("评论", "Comments"),
+        "shares": ("分享", "Shares"),
+        "saves": ("收藏", "Saves"),
+    },
+    "x": {
+        "views": ("展示", "Impressions"),
+        "likes": ("喜欢", "Likes"),
+        "comments": ("回复", "Replies"),
+        "shares": ("转帖", "Reposts"),
+        "saves": ("书签", "Bookmarks"),
+    },
+    "bilibili": {
+        "views": ("播放 / 阅读", "Plays / reads"),
+        "likes": ("点赞", "Likes"),
+        "comments": ("评论", "Comments"),
+        "shares": ("分享", "Shares"),
+        "saves": ("收藏", "Favourites"),
+    },
+    "zhihu": {
+        "views": ("阅读", "Reads"),
+        "likes": ("赞同", "Upvotes"),
+        "comments": ("评论", "Comments"),
+        "shares": ("分享", "Shares"),
+        "saves": ("收藏", "Saves"),
+    },
+}
 
 
 _XHS_PUBLISH = "https://creator.xiaohongshu.com/publish/publish"

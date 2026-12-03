@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Header, Query, Request, Response, status
+from sqlalchemy.orm import object_session
 
 from ..deps import Reader, ReadSession, Writer, WriteSession, client_ip
 from ..errors import ApiError
@@ -25,7 +26,7 @@ from ..schemas.contents import (
     VariantOut,
     VariantSummary,
 )
-from ..services import contents
+from ..services import contents, publishing
 from ..services.contents import MediaRef, VariantInput
 
 router = APIRouter(prefix="/contents", tags=["contents"])
@@ -42,7 +43,7 @@ def expected_version(header: str | None) -> int:
     return int(value)
 
 
-def variant_out(variant: ContentVariant) -> VariantOut:
+def variant_out(variant: ContentVariant, targets: dict[str, int] | None = None) -> VariantOut:
     return VariantOut(
         id=variant.id,
         platform_code=variant.platform_code,
@@ -71,16 +72,29 @@ def variant_out(variant: ContentVariant) -> VariantOut:
         agent_modified_at=variant.agent_modified_at,
         approved_by=variant.approved_by,
         approved_at=variant.approved_at,
+        targets=targets if targets is not None else _states(variant),
         created_at=variant.created_at,
         updated_at=variant.updated_at,
     )
 
 
+def _states(variant: ContentVariant) -> dict[str, int]:
+    session = object_session(variant)
+    return publishing.target_states(session, [variant.id])[variant.id] if session is not None else {}
+
+
 def content_out(content: Content) -> ContentOut:
+    session = object_session(content)
+    counts = (
+        publishing.target_states(session, [v.id for v in content.variants]) if session is not None else {}
+    )
     return ContentOut.model_validate(
         {
             **{k: getattr(content, k) for k in ContentOut.model_fields if k != "variants"},
-            "variants": [variant_out(v) for v in sorted(content.variants, key=lambda v: v.platform_code)],
+            "variants": [
+                variant_out(v, counts.get(v.id, {}))
+                for v in sorted(content.variants, key=lambda v: v.platform_code)
+            ],
         }
     )
 

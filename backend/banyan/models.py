@@ -467,6 +467,10 @@ class PublishTarget(Base):
     confirmed_via: Mapped[str | None] = mapped_column(String(8))
     published_at: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(Text)
+    # A stable code and its numbers, so the UI says it in the person's language (docs/09 §2);
+    # ``error`` is the English fallback.
+    error_code: Mapped[str | None] = mapped_column(String(40))
+    error_params: Mapped[dict[str, Any] | None]
     attempts: Mapped[int] = mapped_column(default=0)
     logs: Mapped[list[Any]] = mapped_column(default=list)  # [{at, event, detail}]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

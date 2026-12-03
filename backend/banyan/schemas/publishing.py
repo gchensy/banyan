@@ -84,7 +84,9 @@ class TargetOut(Model):
     confirmed_at: datetime | None
     confirmed_via: str | None
     published_at: datetime | None
-    error: str | None
+    error: str | None = Field(description="English fallback; show error_code in the person's language")
+    error_code: str | None
+    error_params: dict[str, Any] | None
     attempts: int
     logs: list[LogEntry]
     created_at: datetime
