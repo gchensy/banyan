@@ -37,8 +37,11 @@ def get_channel(session: Session, actor: Actor, channel_id: uuid.UUID) -> Channe
 
 
 def managed_channel(session: Session, actor: Actor, channel_id: uuid.UUID) -> Channel:
-    """A channel the actor may change: their own, or any for an admin; never the built-in one."""
-    channel = get_channel(session, actor, channel_id)
+    """A channel the actor may change: their own, or any for an admin (who can switch off a member's
+    lost browser even though its channel is not shared); never the built-in one."""
+    channel = session.get(Channel, channel_id) if actor.is_admin else get_channel(session, actor, channel_id)
+    if channel is None:
+        raise not_found("Channel")
     if channel.id == MANUAL_CHANNEL_ID or channel.owner_id is None:
         raise forbidden("The built-in manual channel cannot be changed")
     if channel.owner_id != actor.user_id and not actor.is_admin:
@@ -57,7 +60,9 @@ def update_channel(
 ) -> Channel:
     channel = managed_channel(session, actor, channel_id)
     changed: list[str] = []
-    if name is not None and name.strip() and name.strip() != channel.name:
+    if name is not None and not name.strip():
+        raise ApiError(422, "VALIDATION_FAILED", "Give the channel a name")
+    if name is not None and name.strip() != channel.name:
         channel.name = name.strip()
         changed.append("name")
     if enabled is not None and enabled != channel.enabled:

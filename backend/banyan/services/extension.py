@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from .. import audit, media
@@ -33,9 +33,13 @@ from . import publishing
 
 CREDENTIAL_PREFIX = "banyan_ext_"
 PAIRING_TTL = timedelta(minutes=15)
-CLAIM_BATCH = 5
+CLAIM_BATCH = 5  # new tasks handed out per poll
+MAX_OPEN = 20  # claimed, unreported tasks sent again per poll
 OFFLINE_AFTER = timedelta(minutes=2)  # health: no claim for this long → down (docs/05 §5.2)
-UNCLAIMED_AFTER = timedelta(minutes=10)  # a task nobody claimed in this long fails (docs/05 §9)
+# A queued task fails when its extension has not been seen for this long (docs/05 §9); a claimed one,
+# open in a tab, gets longer: a restarted browser picks it up again.
+UNCLAIMED_AFTER = timedelta(minutes=10)
+ABANDONED_AFTER = timedelta(hours=1)
 MAX_URL = 1000
 
 
@@ -76,6 +80,9 @@ def new_pairing_code(session: Session, actor: Actor, channel: Channel, *, ip: st
         raise ApiError(422, "NOT_EXTENSION", "Only an extension channel is paired")
     if channel.owner_id != actor.user_id and not actor.is_admin:
         raise forbidden("Only the channel's owner can pair it")
+    if not channel.enabled:
+        # Its credential would be refused at once; switch the channel on first.
+        raise ApiError(422, "CHANNEL_DISABLED", "Switch the channel on before pairing it")
     code = _pairing_code()
     expires = utcnow() + PAIRING_TTL
     channel.config_public = {
@@ -123,7 +130,7 @@ def pair(
         if config.get("pairing_code_sha256") != wanted:
             continue
         expires = config.get("pairing_expires_at")
-        if not expires or _aware(datetime.fromisoformat(expires)) < now:
+        if not expires or _aware(datetime.fromisoformat(expires)) < now or not channel.enabled:
             break
         credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
         rest = {k: v for k, v in config.items() if k not in ("pairing_code_sha256", "pairing_expires_at")}
@@ -178,26 +185,32 @@ def claim(session: Session, channel: Channel) -> list[ExtensionTask]:
     """Queued tasks for this channel, now claimed; also refreshes the channel's health. Tasks claimed
     earlier but not reported yet come back too, so a restarted browser picks up where it was."""
     _seen(channel)
-    ids = list(
-        session.scalars(
-            select(ExtensionTask.id)
-            .where(ExtensionTask.channel_id == channel.id, ExtensionTask.state.in_(("queued", "claimed")))
-            .order_by(ExtensionTask.created_at, ExtensionTask.id)
-            .limit(CLAIM_BATCH)
+
+    def ids(state: str, limit: int) -> list[uuid.UUID]:
+        return list(
+            session.scalars(
+                select(ExtensionTask.id)
+                .where(ExtensionTask.channel_id == channel.id, ExtensionTask.state == state)
+                .order_by(ExtensionTask.created_at, ExtensionTask.id)
+                .limit(limit)
+            )
         )
-    )
-    if not ids:
+
+    # New work is never held back by tabs the person has not finished yet.
+    fresh, open_ = ids("queued", CLAIM_BATCH), ids("claimed", MAX_OPEN)
+    if fresh:
+        # Conditional, so a task cancelled meanwhile stays cancelled.
+        session.execute(
+            update(ExtensionTask)
+            .where(ExtensionTask.id.in_(fresh), ExtensionTask.state == "queued")
+            .values(state="claimed", claimed_at=utcnow())
+        )
+    if not fresh and not open_:
         return []
-    # Conditional, so a task cancelled meanwhile stays cancelled.
-    session.execute(
-        update(ExtensionTask)
-        .where(ExtensionTask.id.in_(ids), ExtensionTask.state == "queued")
-        .values(state="claimed", claimed_at=utcnow())
-    )
     return list(
         session.scalars(
             select(ExtensionTask)
-            .where(ExtensionTask.id.in_(ids), ExtensionTask.state == "claimed")
+            .where(ExtensionTask.id.in_(fresh + open_), ExtensionTask.state == "claimed")
             .order_by(ExtensionTask.created_at, ExtensionTask.id)
             .execution_options(populate_existing=True)
         )
@@ -304,17 +317,31 @@ def _url(value: str | None) -> str | None:
 
 
 def sweep(db: Database) -> None:
-    """Once a minute: channels not seen for 2 minutes are down; tasks nobody claimed in 10 minutes
-    fail their targets (the extension is offline). Claimed tasks are left alone: a person may take
-    their time on the page."""
+    """Once a minute: channels not seen for 2 minutes are down. Tasks fail their targets only when
+    their extension is gone, judged by when it last checked in, never by a task's age alone: a busy,
+    online extension works through its queue. Queued tasks go after 10 minutes without the extension,
+    claimed ones (open in a tab) after an hour."""
     now = utcnow()
+
+    def unseen(since: timedelta) -> ColumnElement[bool]:
+        return or_(Channel.health_checked_at.is_(None), Channel.health_checked_at < now - since)
+
     offline = select(Channel.id).where(
-        Channel.kind == "extension",
-        Channel.health_status == "ok",
-        or_(Channel.health_checked_at.is_(None), Channel.health_checked_at < now - OFFLINE_AFTER),
+        Channel.kind == "extension", Channel.health_status == "ok", unseen(OFFLINE_AFTER)
     )
-    unclaimed = select(ExtensionTask.id).where(
-        ExtensionTask.state == "queued", ExtensionTask.created_at < now - UNCLAIMED_AFTER
+    unclaimed = (
+        select(ExtensionTask.id)
+        .join(Channel, Channel.id == ExtensionTask.channel_id)
+        .where(
+            or_(
+                and_(
+                    ExtensionTask.state == "queued",
+                    ExtensionTask.created_at < now - UNCLAIMED_AFTER,
+                    unseen(UNCLAIMED_AFTER),
+                ),
+                and_(ExtensionTask.state == "claimed", unseen(ABANDONED_AFTER)),
+            )
+        )
     )
     with db.read_session() as session:
         # Most minutes there is nothing to do; only then take the write lock.
@@ -326,9 +353,9 @@ def sweep(db: Database) -> None:
             channel.health_error = "The browser extension has not checked in"
         for stale in session.scalars(select(ExtensionTask).where(ExtensionTask.id.in_(unclaimed))).all():
             task, target = _lock(session, stale)
-            if task.state != "queued":
-                continue  # claimed or cancelled meanwhile
-            task.state, task.error, task.finished_at = "failed", "Not claimed in time", now
+            if task.state not in ("queued", "claimed"):
+                continue  # reported or cancelled meanwhile
+            task.state, task.error, task.finished_at = "failed", "The browser extension went away", now
             if target is not None:
                 publishing.extension_failed(session, target, error=None)
         session.commit()

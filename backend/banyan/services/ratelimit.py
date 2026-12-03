@@ -14,9 +14,14 @@ class FailureLimiter:
         self._lock = threading.Lock()
 
     def _trim(self, key: str, now: float) -> deque[float]:
-        hits = self._failures[key]
+        hits = self._failures.get(key)
+        if hits is None:
+            return deque()
         while hits and hits[0] <= now - self.window:
             hits.popleft()
+        if not hits:
+            # Keep only keys with recent failures, so every address that ever asked is not kept forever.
+            del self._failures[key]
         return hits
 
     def blocked_for(self, key: str) -> float:
@@ -31,7 +36,8 @@ class FailureLimiter:
     def fail(self, key: str) -> None:
         now = time.monotonic()
         with self._lock:
-            self._trim(key, now).append(now)
+            self._trim(key, now)
+            self._failures[key].append(now)
 
     def reset(self, key: str) -> None:
         with self._lock:

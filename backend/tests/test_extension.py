@@ -363,3 +363,62 @@ def test_a_switched_off_channel_locks_its_extension_out(client: TestClient) -> N
     channel_id, ext = paired_channel(client)
     client.patch(f"/api/v1/channels/{channel_id}", json={"enabled": False}, headers=csrf(client))
     assert client.get("/api/v1/extension/tasks", headers=ext).status_code == 401
+
+
+def test_a_busy_online_extension_is_not_taken_for_offline(client: TestClient, db: Database) -> None:
+    channel_id, ext = paired_channel(client)
+    account_id = account(client, "x", "ana")
+    link(client, channel_id, account_id)
+    for n in range(7):
+        publish(client, {"content_id": approved_content(client), "targets": [{"platform": "x"}]}, key=f"k{n}")
+    run_jobs(db)
+    first = claim(client, ext)
+    assert len(first) == 5  # five new ones per poll
+    # The person has not finished those tabs; the queue behind them still moves.
+    assert len(claim(client, ext)) == 7
+    with db.session() as session:
+        session.execute(update(ExtensionTask).values(created_at=utcnow() - timedelta(minutes=30)))
+        session.commit()
+    extension.sweep(db)  # old tasks, but the extension checked in just now
+    with db.read_session() as session:
+        assert set(session.scalars(select(ExtensionTask.state))) == {"claimed"}
+
+    # Claimed tasks fail only once the extension has been gone an hour.
+    with db.session() as session:
+        long_ago = utcnow() - timedelta(minutes=30)
+        session.execute(update(Channel).where(Channel.kind == "extension").values(health_checked_at=long_ago))
+        session.commit()
+    extension.sweep(db)
+    with db.read_session() as session:
+        assert set(session.scalars(select(ExtensionTask.state))) == {"claimed"}
+    with db.session() as session:
+        session.execute(
+            update(Channel)
+            .where(Channel.kind == "extension")
+            .values(health_checked_at=utcnow() - timedelta(hours=2))
+        )
+        session.commit()
+    extension.sweep(db)
+    with db.read_session() as session:
+        assert set(session.scalars(select(ExtensionTask.state))) == {"failed"}
+
+
+def test_an_admin_can_switch_off_a_members_extension(
+    client: TestClient, db: Database, tmp_path: Path
+) -> None:
+    channel_id = new_channel(client)["channel"]["id"]
+    add_user(db, "root", role="admin")
+    with _client(db, tmp_path) as admin:
+        login(admin, "root")
+        off = admin.patch(f"/api/v1/channels/{channel_id}", json={"enabled": False}, headers=csrf(admin))
+        assert off.status_code == 200 and off.json()["enabled"] is False
+
+
+def test_pairing_and_renaming_are_checked(client: TestClient) -> None:
+    channel_id = new_channel(client)["channel"]["id"]
+    h = csrf(client)
+    blank = client.patch(f"/api/v1/channels/{channel_id}", json={"name": "   "}, headers=h)
+    assert blank.status_code == 422
+    client.patch(f"/api/v1/channels/{channel_id}", json={"enabled": False}, headers=h)
+    refused = client.post(f"/api/v1/channels/{channel_id}/pairing-code", headers=h)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "CHANNEL_DISABLED"
