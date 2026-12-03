@@ -445,6 +445,201 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/publish-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["list_jobs_api_v1_publish_jobs_get"];
+        put?: never;
+        /**
+         * Create Job
+         * @description Targets start ``pending`` and the worker prefills them. The same ``Idempotency-Key`` again
+         *     returns the existing job with 200; with a different body, 409.
+         */
+        post: operations["create_job_api_v1_publish_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_v1_publish_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Reschedule Job
+         * @description Move the time of every target that has not started prefilling (calendar drag and drop).
+         */
+        patch: operations["reschedule_job_api_v1_publish_jobs__job_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/publish-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Job */
+        post: operations["cancel_job_api_v1_publish_jobs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-jobs/{job_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Job
+         * @description Confirm several ``ready`` targets at once (low and medium risk only).
+         */
+        post: operations["confirm_job_api_v1_publish_jobs__job_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Target */
+        get: operations["get_target_api_v1_publish_targets__target_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Reschedule Target */
+        patch: operations["reschedule_target_api_v1_publish_targets__target_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Target
+         * @description Submit a ``ready`` target. People always may; tokens only as docs/08 §4 allows.
+         */
+        post: operations["confirm_target_api_v1_publish_targets__target_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Target */
+        post: operations["cancel_target_api_v1_publish_targets__target_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Target
+         * @description Prefill a ``failed`` target again (at most three times); it needs confirming again after.
+         */
+        post: operations["retry_target_api_v1_publish_targets__target_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}/manual-done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manual Done
+         * @description "I published it": paste the link. People only (403 HUMAN_ONLY for tokens).
+         */
+        post: operations["manual_done_api_v1_publish_targets__target_id__manual_done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/publish-targets/{target_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Target
+         * @description Say what happened to an ``unknown`` target after checking the platform. People only.
+         */
+        post: operations["resolve_target_api_v1_publish_targets__target_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/materials": {
         parameters: {
             query?: never;
@@ -601,6 +796,20 @@ export interface components {
              */
             updated_at: string;
         };
+        /** AccountRef */
+        AccountRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Handle */
+            handle: string | null;
+        };
         /** AccountUpdateIn */
         AccountUpdateIn: {
             /** Display Name */
@@ -666,6 +875,25 @@ export interface components {
              */
             created_at: string;
         };
+        /** BatchConfirmIn */
+        BatchConfirmIn: {
+            /** Target Ids */
+            target_ids: string[];
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+        };
+        /** BatchConfirmOut */
+        BatchConfirmOut: {
+            job: components["schemas"]["JobOut"];
+            /**
+             * Stale Target Ids
+             * @description Changed since they were prefilled: back to pending, nothing submitted
+             */
+            stale_target_ids: string[];
+        };
         /** Body_upload_material_api_v1_materials_post */
         Body_upload_material_api_v1_materials_post: {
             /** File */
@@ -722,6 +950,27 @@ export interface components {
             health_checked_at: string | null;
             /** Built In */
             built_in: boolean;
+        };
+        /** ChannelRef */
+        ChannelRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** ConfirmIn */
+        ConfirmIn: {
+            /**
+             * Confirmed
+             * @description Tokens must send true (docs/08 §4)
+             * @default false
+             */
+            confirmed: boolean;
         };
         /** ContentCreateIn */
         ContentCreateIn: {
@@ -948,6 +1197,85 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** JobOut */
+        JobOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "active" | "done" | "failed" | "cancelled";
+            /** Scheduled At */
+            scheduled_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /** Targets */
+            targets: components["schemas"]["TargetOut"][];
+        };
+        /** JobSummary */
+        JobSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "active" | "done" | "failed" | "cancelled";
+            /** Scheduled At */
+            scheduled_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * States
+             * @description How many targets are in each state
+             */
+            states: {
+                [key: string]: number;
+            };
+        };
+        /** LogEntry */
+        LogEntry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Event */
+            event: string;
+            /** Detail */
+            detail?: unknown;
+        };
         /** LoginIn */
         LoginIn: {
             /**
@@ -957,6 +1285,16 @@ export interface components {
             login: string;
             /** Password */
             password: string;
+        };
+        /** ManualDoneIn */
+        ManualDoneIn: {
+            /** Post Url */
+            post_url: string;
+            /**
+             * Published At
+             * @description Default: now
+             */
+            published_at?: string | null;
         };
         /** MaterialOut */
         MaterialOut: {
@@ -1071,6 +1409,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[JobSummary] */
+        Page_JobSummary_: {
+            /** Items */
+            items: components["schemas"]["JobSummary"][];
+            /** Total */
+            total: number;
+        };
         /** Page[MaterialOut] */
         Page_MaterialOut_: {
             /** Items */
@@ -1115,6 +1460,35 @@ export interface components {
             extension_fills: string[];
             /** Notes */
             notes: string;
+        };
+        /** PublishJobIn */
+        PublishJobIn: {
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Targets */
+            targets: components["schemas"]["TargetSpecIn"][];
+            /** Scheduled At */
+            scheduled_at?: string | null;
+        };
+        /** ResolveIn */
+        ResolveIn: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "success" | "failed";
+            /** Post Url */
+            post_url?: string | null;
+            /** Published At */
+            published_at?: string | null;
+        };
+        /** ScheduleIn */
+        ScheduleIn: {
+            /** Scheduled At */
+            scheduled_at: string | null;
         };
         /** SetupIn */
         SetupIn: {
@@ -1167,6 +1541,106 @@ export interface components {
             user: components["schemas"]["UserOut"];
             /** Requires Approval */
             requires_approval: boolean;
+        };
+        /** TargetOut */
+        TargetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high";
+            /**
+             * Variant Id
+             * Format: uuid
+             */
+            variant_id: string;
+            /** Variant Version */
+            variant_version: number;
+            account: components["schemas"]["AccountRef"];
+            channel: components["schemas"]["ChannelRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "validating" | "filling" | "ready" | "awaiting_manual" | "submitting" | "unknown" | "success" | "failed" | "cancelled";
+            /**
+             * Payload
+             * @description Frozen at prefill: what goes out (the manual channel's publish package)
+             */
+            payload: {
+                [key: string]: unknown;
+            } | null;
+            /** Payload Sha256 */
+            payload_sha256: string | null;
+            /** Handle */
+            handle: string | null;
+            /** Filled Url */
+            filled_url: string | null;
+            /** Post Url */
+            post_url: string | null;
+            /** External Id */
+            external_id: string | null;
+            /** Scheduled At */
+            scheduled_at: string | null;
+            /** Auto Submit */
+            auto_submit: boolean;
+            /** Confirmed By */
+            confirmed_by: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Confirmed Via */
+            confirmed_via: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Error */
+            error: string | null;
+            /** Attempts */
+            attempts: number;
+            /** Logs */
+            logs: components["schemas"]["LogEntry"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TargetSpecIn */
+        TargetSpecIn: {
+            /** Platform */
+            platform: string;
+            /**
+             * Account Id
+             * @description Default: the platform's default account
+             */
+            account_id?: string | null;
+            /**
+             * Channel Id
+             * @description Default: the account's channel, else manual
+             */
+            channel_id?: string | null;
+            /**
+             * Auto Submit
+             * @description Submit at the scheduled time: people only, low-risk platforms, mcp/api channels
+             * @default false
+             */
+            auto_submit: boolean;
         };
         /** TextMaterialIn */
         TextMaterialIn: {
@@ -2609,6 +3083,440 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WordlistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_v1_publish_jobs_get: {
+        parameters: {
+            query?: {
+                status?: ("scheduled" | "active" | "done" | "failed" | "cancelled") | null;
+                content_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_JobSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_job_api_v1_publish_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishJobIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_api_v1_publish_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reschedule_job_api_v1_publish_jobs__job_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_job_api_v1_publish_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_job_api_v1_publish_jobs__job_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchConfirmOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_target_api_v1_publish_targets__target_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reschedule_target_api_v1_publish_targets__target_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_target_api_v1_publish_targets__target_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_target_api_v1_publish_targets__target_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_target_api_v1_publish_targets__target_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manual_done_api_v1_publish_targets__target_id__manual_done_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualDoneIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_target_api_v1_publish_targets__target_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
                 };
             };
             /** @description Validation Error */

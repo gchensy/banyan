@@ -80,7 +80,6 @@ export function MaterialsScreen() {
   const [ratio, setRatio] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
-  const [page, setPage] = useState(1);
   const [open, setOpen] = useState<Material | null>(null);
   const [writing, setWriting] = useState(false);
 
@@ -88,6 +87,12 @@ export function MaterialsScreen() {
   const debouncedTag = useDebounced(tag.trim().replace(/^#+/, ""));
   // Ratios only exist for pictures and videos; a text kind makes the ratio filter meaningless.
   const ratioApplies = !isTextKind(kind) && kind !== "audio" && kind !== "document";
+  // The page belongs to the filter it was chosen under: a changed filter (the debounced search and tag
+  // included) reads as page 1 in the same render, so no request goes out with the old offset.
+  const filterKey = JSON.stringify([kind, license, ratioApplies ? ratio : null, debouncedQ, debouncedTag]);
+  const [paging, setPaging] = useState({ key: filterKey, page: 1 });
+  const page = paging.key === filterKey ? paging.page : 1;
+  const setPage = (next: number) => setPaging({ key: filterKey, page: next });
   const filter: MaterialFilter = {
     kind,
     license,
@@ -99,9 +104,6 @@ export function MaterialsScreen() {
   };
   const materials = useMaterials(filter);
   const picks = useMemo(() => ratioPicks(platforms.data ?? [], locale), [platforms.data, locale]);
-
-  // A changed filter starts again from the first page.
-  useEffect(() => setPage(1), [kind, license, ratio, debouncedQ, debouncedTag]);
 
   // Pasting files anywhere on the screen uploads them (docs/07 §3: drag, choose or paste); not while
   // a dialog is open, where a paste belongs to the field being edited.

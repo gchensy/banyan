@@ -43,6 +43,15 @@ interface UploadItem {
 let serial = 0;
 
 /**
+ * The backend's default `BANYAN_MAX_UPLOAD_MB`. No endpoint exposes the configured value yet, so the
+ * default is checked here: the server refuses an oversized body before reading it, which the browser
+ * usually reports as a dropped connection (a "network error"), not the 413 FILE_TOO_LARGE it means.
+ * A server configured with a different limit still answers for itself on files under this one.
+ */
+const MAX_UPLOAD_MB = 200;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+
+/**
  * The upload queue: files go up one at a time, which keeps SQLite's single writer free for the rest
  * of the app and makes the progress readable. A 200 with `deduplicated: true` is not an error: the
  * same bytes are already in the library, and the existing material is what comes back (docs/07 §3).
@@ -92,16 +101,18 @@ export function useUploads() {
       });
   }, [items, tick, update, client, t]);
 
-  const add = useCallback((files: Iterable<File>, defaults: { tags: string; license: License }) => {
-    const added = [...files].map<UploadItem>((file) => ({
-      key: `upload-${++serial}`,
-      file,
-      ...defaults,
-      state: "queued",
-      progress: 0,
-    }));
-    if (added.length) setItems((all) => [...all, ...added]);
-  }, []);
+  const add = useCallback(
+    (files: Iterable<File>, defaults: { tags: string; license: License }) => {
+      const added = [...files].map<UploadItem>((file) => {
+        const base = { key: `upload-${++serial}`, file, ...defaults, progress: 0 };
+        return file.size > MAX_UPLOAD_BYTES
+          ? { ...base, state: "failed", error: t("errors.FILE_TOO_LARGE", { max_mb: MAX_UPLOAD_MB }), retryable: false }
+          : { ...base, state: "queued" };
+      });
+      if (added.length) setItems((all) => [...all, ...added]);
+    },
+    [t],
+  );
 
   return {
     items,
