@@ -186,7 +186,7 @@ export function MaterialDrawer({
         <dd className="text-text-primary">{formatDate(material.created_at, locale)}</dd>
         {material.sha256 && (
           <>
-            <dt className="text-text-tertiary">SHA-256</dt>
+            <dt className="text-text-tertiary">{t("materials.sha256")}</dt>
             <dd className="truncate font-mono text-caption-1-regular text-text-secondary" title={material.sha256}>
               {material.sha256.slice(0, 16)}…
             </dd>

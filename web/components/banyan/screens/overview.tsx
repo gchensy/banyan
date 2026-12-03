@@ -8,6 +8,7 @@ import {
   RiCheckboxCircleLine,
   RiDownload2Line,
   RiExternalLinkLine,
+  RiLightbulbLine,
 } from "@remixicon/react";
 import type { ReactNode } from "react";
 
@@ -17,11 +18,12 @@ import { API_BASE, type Schemas } from "@/lib/api";
 import { formatDate, formatDateTime, formatDay, formatRelative } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
-import { platformName, useOverview, usePlatforms, type Platform, type PostMetrics } from "@/lib/queries";
+import { platformName, useOverview, usePlatforms, useTopIdeas, type Platform, type PostMetrics } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 import { directionalIconClass } from "@/utils/directional-icon";
 
 import { formatCount, formatRate, WINDOW_LABEL } from "../analytics/numbers";
+import { ScoreChip } from "../ideas/labels";
 import { AppLink, appLink } from "../link";
 import { PageHeader, Panel } from "../page";
 import { PlatformMark } from "../platform-mark";
@@ -82,7 +84,10 @@ export function OverviewScreen() {
   return (
     <>
       <PageHeader title={t("overview.title")} subtitle={t("overview.subtitle")} actions={actions} />
-      <TodoPanel todo={data.todo} platforms={list} />
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <TodoPanel todo={data.todo} platforms={list} />
+        <NextIdeasPanel />
+      </div>
       <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
         <RankPanel title={t("overview.top")} posts={data.cards.top} platforms={list} empty={t("overview.rankEmpty")} />
         <RankPanel
@@ -220,6 +225,55 @@ function TodoPanel({ todo, platforms }: { todo: Schemas["Todo"]; platforms: Plat
             </TodoGroup>
           )}
         </div>
+      )}
+    </Panel>
+  );
+}
+
+/**
+ * "下一个选题" (docs/06 §5): the five best-scored ideas still in the inbox. Scores are set by hand in
+ * P1; the rule-based suggestions of P3 land in the same inbox.
+ */
+function NextIdeasPanel() {
+  const { t } = useI18n();
+  const ideas = useTopIdeas("inbox", 5);
+  return (
+    <Panel
+      title={
+        <span className="flex items-center justify-between gap-2">
+          {t("overview.nextIdeas")}
+          <AppLink
+            href="/ideas"
+            className="text-caption-1-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+          >
+            {t("overview.allIdeas")}
+          </AppLink>
+        </span>
+      }
+    >
+      {ideas.isPending ? (
+        <Skeleton className="h-32" />
+      ) : ideas.isError || ideas.data.items.length === 0 ? (
+        <p className="text-body-2-regular text-text-tertiary">{t("overview.nextIdeasEmpty")}</p>
+      ) : (
+        <ol className="flex flex-col">
+          {ideas.data.items.map((idea) => (
+            <li key={idea.id}>
+              <AppLink href="/ideas" className={ROW}>
+                <RiLightbulbLine className="size-4 shrink-0 text-foreground-icon-tertiary" aria-hidden />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-body-2-medium text-text-primary">{idea.title}</span>
+                  {idea.topics.length > 0 && (
+                    <span className="truncate text-caption-1-regular text-text-tertiary">
+                      {idea.topics.map((topic) => `#${topic}`).join(" ")}
+                    </span>
+                  )}
+                </span>
+                <ScoreChip score={idea.score} />
+              </AppLink>
+            </li>
+          ))}
+        </ol>
       )}
     </Panel>
   );

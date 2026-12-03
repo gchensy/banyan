@@ -104,7 +104,7 @@ export function SetupScreen() {
           isRequired
           inputDir="ltr"
           fieldClassName="font-mono uppercase"
-          placeholder="XXXX-XXXX-XXXX"
+          placeholder={t("setup.codePlaceholder")}
         />
         <Input
           label={t("fields.username")}

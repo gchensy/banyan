@@ -90,6 +90,10 @@ jobs:
       - name: Type check
         run: pnpm typecheck
 
+      # Every UI string in zh-CN and en, none hard-coded (docs/10 §1).
+      - name: i18n check
+        run: pnpm check:i18n
+
       # The static export; fails on anything that needs a server (docs/10 §10).
       - name: Build
         run: pnpm build
