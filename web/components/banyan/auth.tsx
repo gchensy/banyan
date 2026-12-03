@@ -11,7 +11,7 @@ import { Splash } from "./splash";
 import { ErrorState } from "./ui/states";
 
 /** Routes that render without a session and outside the app shell (routes.tsx). */
-export const PUBLIC_PATHS = new Set(["/login", "/setup"]);
+export const PUBLIC_PATHS = new Set(["/login", "/signup", "/setup"]);
 
 /**
  * Where to go after signing in. Only a same-origin path is accepted, so `?next=` cannot send anyone

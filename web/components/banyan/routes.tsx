@@ -18,7 +18,12 @@ import { IdeasScreen } from "./screens/ideas";
 import { OverviewScreen } from "./screens/overview";
 import { PublishScreen } from "./screens/publish";
 import { PublishJobScreen } from "./screens/publish-job";
+import { AuditScreen } from "./screens/audit";
 import { SetupScreen } from "./screens/setup";
+import { SignupScreen } from "./screens/signup";
+import { TokensScreen } from "./screens/tokens";
+import { UsersScreen } from "./screens/users";
+import { WordlistScreen } from "./screens/wordlist";
 
 export interface ScreenProps {
   params: RouteParams;
@@ -33,6 +38,7 @@ interface Route {
 /** Every screen of the app. The export has a single page, so this table is the whole URL space. */
 export const ROUTES: readonly Route[] = [
   { path: "/login", screen: LoginScreen },
+  { path: "/signup", screen: SignupScreen },
   { path: "/setup", screen: SetupScreen },
   { path: "/", screen: OverviewScreen },
   { path: "/contents", screen: ContentsScreen },
@@ -43,6 +49,10 @@ export const ROUTES: readonly Route[] = [
   { path: "/bookmarks", screen: BookmarksScreen },
   { path: "/accounts", screen: AccountsScreen },
   { path: "/materials", screen: MaterialsScreen },
+  { path: "/settings/tokens", screen: TokensScreen },
+  { path: "/settings/wordlist", screen: WordlistScreen },
+  { path: "/admin/users", screen: UsersScreen },
+  { path: "/admin/audit", screen: AuditScreen },
 ];
 
 /**

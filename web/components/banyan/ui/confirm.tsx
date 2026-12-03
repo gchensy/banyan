@@ -1,7 +1,7 @@
 "use client";
 
 import { RiDeleteBinLine } from "@remixicon/react";
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 
 import { Button } from "@/components/base/buttons/button";
 import { errorMessage } from "@/lib/api";
@@ -10,7 +10,12 @@ import { useI18n } from "@/lib/i18n/provider";
 import { FormError } from "./form-error";
 import { Modal } from "./modal";
 
-/** Destructive confirmation: says what goes and what stays. */
+type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
+
+/**
+ * Confirmation for a consequential step: says what goes and what stays. Destructive by default; a
+ * grant (making someone an administrator) passes `variant="primary"` and its own icon.
+ */
 export function ConfirmDelete({
   isOpen,
   onClose,
@@ -18,6 +23,8 @@ export function ConfirmDelete({
   description,
   confirmLabel,
   onConfirm,
+  icon = RiDeleteBinLine,
+  variant = "danger",
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -25,6 +32,8 @@ export function ConfirmDelete({
   description: string;
   confirmLabel: string;
   onConfirm: () => Promise<unknown>;
+  icon?: IconComponent;
+  variant?: "danger" | "primary";
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -37,8 +46,8 @@ export function ConfirmDelete({
           {t("common.cancel")}
         </Button>
         <Button
-          variant="danger"
-          leadingIcon={RiDeleteBinLine}
+          variant={variant}
+          leadingIcon={icon}
           disabled={busy}
           onClick={async () => {
             setBusy(true);

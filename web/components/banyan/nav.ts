@@ -1,0 +1,47 @@
+import {
+  RiBookmarkLine,
+  RiDashboardLine,
+  RiFileList3Line,
+  RiGalleryLine,
+  RiHistoryLine,
+  RiKey2Line,
+  RiLightbulbLine,
+  RiListCheck3,
+  RiSendPlaneLine,
+  RiTeamLine,
+  RiUserSmileLine,
+} from "@remixicon/react";
+import type { ComponentType } from "react";
+
+import type { MessageKey } from "@/lib/i18n/messages";
+
+type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
+
+export interface NavItem {
+  href: string;
+  label: MessageKey;
+  icon: IconComponent;
+}
+
+export const NAV: NavItem[] = [
+  { href: "/", label: "nav.overview", icon: RiDashboardLine },
+  { href: "/contents", label: "nav.contents", icon: RiFileList3Line },
+  { href: "/publish", label: "nav.publish", icon: RiSendPlaneLine },
+  { href: "/ideas", label: "nav.ideas", icon: RiLightbulbLine },
+  { href: "/bookmarks", label: "nav.bookmarks", icon: RiBookmarkLine },
+  { href: "/accounts", label: "nav.accounts", icon: RiUserSmileLine },
+  { href: "/materials", label: "nav.materials", icon: RiGalleryLine },
+];
+
+/** Your own settings, for everyone. */
+export const SETTINGS_NAV: NavItem[] = [
+  { href: "/settings/tokens", label: "nav.tokens", icon: RiKey2Line },
+  { href: "/settings/wordlist", label: "nav.wordlist", icon: RiListCheck3 },
+];
+
+/** The instance, for administrators only; the API refuses members anyway (docs/10 §3). */
+export const ADMIN_NAV: NavItem[] = [
+  { href: "/admin/users", label: "nav.users", icon: RiTeamLine },
+  { href: "/admin/audit", label: "nav.audit", icon: RiHistoryLine },
+];
+

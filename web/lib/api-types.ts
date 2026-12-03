@@ -3570,6 +3570,8 @@ export interface operations {
                 content_type?: ("dynamic" | "article" | "video") | null;
                 platform?: string | null;
                 q?: string | null;
+                /** @description Only contents written from an idea */
+                from_idea?: boolean;
                 limit?: number;
                 offset?: number;
             };
