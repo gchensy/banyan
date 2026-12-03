@@ -564,5 +564,6 @@ class Bookmark(Base):
 
     __table_args__ = (
         CheckConstraint(_in("status", BOOKMARK_STATUSES), name="status"),
+        UniqueConstraint("owner_id", "url"),
         Index("ix_bookmarks_owner_id_created_at", "owner_id", "created_at"),
     )

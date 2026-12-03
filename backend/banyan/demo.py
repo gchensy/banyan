@@ -33,6 +33,14 @@ class AlreadySeeded(Exception):
     pass
 
 
+class NotEmpty(Exception):
+    """seed-demo would add a demo administrator (with a printed password) to a database in use."""
+
+
+class SeedFailed(Exception):
+    """Seeding stopped partway; the users exist, so a rerun refuses. Start from an empty database."""
+
+
 @dataclass
 class Seeded:
     password: str
@@ -70,12 +78,24 @@ def _write_and_approve(
     contents.approve_variant(session, actor, content_id, platform, expected_version=variant.version)
 
 
-def seed(db: Database, settings: Settings, password: str | None = None) -> Seeded:
+def seed(db: Database, settings: Settings, password: str | None = None, *, force: bool = False) -> Seeded:
+    """Demo data into an empty database. ``force`` allows a database that already has users (a demo
+    administrator with a printed password is the last thing a real instance needs)."""
     generated = not password
     password = password or secrets.token_urlsafe(12)
+    # Fail before writing anything when the media directory is unusable.
+    media_dir = settings.data_dir / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    probe = media_dir / ".seed-demo-probe"
+    probe.write_bytes(b"")
+    probe.unlink()
     with db.session() as session:
         if session.scalar(select(User.id).where(User.username == DEMO_ADMIN)) is not None:
             raise AlreadySeeded(f"user '{DEMO_ADMIN}' already exists")
+        if not force and session.scalar(select(User.id).limit(1)) is not None:
+            raise NotEmpty(
+                "this database already has users; seed-demo is for an empty one (--force to add anyway)"
+            )
         admin = identity.create_user(
             session,
             username=DEMO_ADMIN,
@@ -95,6 +115,17 @@ def seed(db: Database, settings: Settings, password: str | None = None) -> Seede
         session.commit()
         actor = Actor.human(admin.id, "admin")
 
+    try:
+        counts = _fill(db, settings, actor)
+    except Exception as error:
+        raise SeedFailed(
+            f"seeding stopped partway ({type(error).__name__}: {error}); the demo users exist now, so start "
+            "again from an empty data directory or database"
+        ) from error
+    return Seeded(password=password, generated_password=generated, counts=counts)
+
+
+def _fill(db: Database, settings: Settings, actor: Actor) -> dict[str, int]:
     counts: dict[str, int] = {}
     with db.session() as session:
         made = {
@@ -377,4 +408,4 @@ def seed(db: Database, settings: Settings, password: str | None = None) -> Seede
         ideas.bookmark_to_idea(session, actor, saved[0].id)
         session.commit()
         counts["bookmarks"] = len(saved)
-    return Seeded(password=password, generated_password=generated, counts=counts)
+    return counts

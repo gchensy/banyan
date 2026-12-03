@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import audit
@@ -335,7 +336,11 @@ def create_bookmark(
         status="analyzed" if analysed else "inbox",
     )
     session.add(bookmark)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as error:
+        # The same link saved twice at once (a double click, an agent's retry): the unique index wins.
+        raise ApiError(409, "BOOKMARK_EXISTS", "This link is already in the library") from error
     audit.record(session, actor, "bookmark.created", target_type="bookmark", target_id=bookmark.id, ip=ip)
     return bookmark
 

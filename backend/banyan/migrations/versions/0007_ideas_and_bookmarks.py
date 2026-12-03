@@ -71,6 +71,7 @@ def upgrade() -> None:
             ["owner_id"], ["users.id"], name=op.f("fk_bookmarks_owner_id_users"), ondelete="RESTRICT"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bookmarks")),
+        sa.UniqueConstraint("owner_id", "url", name=op.f("uq_bookmarks_owner_id_url")),
     )
     with op.batch_alter_table("bookmarks", schema=None) as batch_op:
         batch_op.create_index("ix_bookmarks_owner_id_created_at", ["owner_id", "created_at"], unique=False)

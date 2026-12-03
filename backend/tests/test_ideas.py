@@ -248,3 +248,33 @@ def test_seed_demo(db: Database, tmp_path: Path) -> None:
         overview = c.get("/api/v1/analytics/overview").json()
         assert [t["platform_code"] for t in overview["todo"]["publish_manually"]] == ["xiaohongshu"]
         assert overview["cards"]["ranked_posts"] == 2
+
+
+def test_seed_demo_refuses_a_database_in_use(db: Database, tmp_path: Path) -> None:
+    add_user(db, "real_admin", role="admin")
+    settings = Settings(data_dir=tmp_path, run_worker=False)
+    with pytest.raises(demo.NotEmpty):
+        demo.seed(db, settings, "demo-password-123")
+    assert demo.seed(db, settings, "demo-password-123", force=True).counts["contents"] == 2
+
+
+def test_the_same_link_twice_at_once_is_one_bookmark(
+    client: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import false
+
+    from banyan.actors import Actor
+    from banyan.errors import ApiError
+    from banyan.models import User
+    from banyan.services import ideas as idea_service
+
+    bookmark(client, url="https://a.example/race")
+    # As if the other request committed between our duplicate check and our insert.
+    monkeypatch.setattr(idea_service, "owned", lambda stmt, *_: stmt.where(false()))
+    with db.session() as session:
+        user = session.scalars(select(User).where(User.username == "ana")).one()
+        with pytest.raises(ApiError) as raced:
+            idea_service.create_bookmark(
+                session, Actor.human(user.id, user.role), url="https://a.example/race"
+            )
+        assert raced.value.code == "BOOKMARK_EXISTS"

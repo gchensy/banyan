@@ -84,9 +84,12 @@ def seed_demo(args: argparse.Namespace) -> int:
         return 1
     db = Database(settings.resolved_database_url)
     try:
-        result = demo.seed(db, settings, password)
+        result = demo.seed(db, settings, password, force=args.force)
     except demo.AlreadySeeded as error:
         print(f"demo data is already there ({error})", file=sys.stderr)
+        return 1
+    except (demo.NotEmpty, demo.SeedFailed, OSError) as error:
+        print(str(error), file=sys.stderr)
         return 1
     finally:
         db.dispose()
@@ -226,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
         "seed-demo", help="demo users, accounts, contents, ideas and numbers for every screen"
     )
     p.add_argument("--data-dir", dest="data_dir", type=Path)
+    p.add_argument("--force", action="store_true", help="seed even though the database already has users")
     p.set_defaults(func=seed_demo)
 
     db = commands.add_parser("db", help="database maintenance").add_subparsers(
