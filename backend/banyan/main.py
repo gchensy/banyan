@@ -14,12 +14,14 @@ from .keys import load_keys
 from .middleware import RequestGuardMiddleware
 from .routes import (
     accounts,
+    analytics,
     audit_logs,
     auth,
     channels,
     contents,
     health,
     materials,
+    metrics,
     platforms,
     publishing,
     tokens,
@@ -93,6 +95,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         wordlists.router,
         publishing.jobs_router,
         publishing.targets_router,
+        metrics.router,
+        analytics.router,
     ):
         # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
         # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.
