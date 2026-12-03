@@ -32,18 +32,16 @@ header() { curl -s -o /dev/null -D - "$base$1" | tr -d '\r' | grep -i "^$2:" | c
 
 start() {
     docker run -d --name "$name" -p "${base#http://}:8010" -v "$volume:/data" "$image" >/dev/null
-    for _ in $(seq 90); do
-        case $(docker inspect -f '{{.State.Health.Status}}' "$name") in
-            healthy) return 0 ;;
-            unhealthy) fail "the container's health check failed" ;;
-        esac
+    for _ in $(seq 60); do
+        [ "$(status /api/v1/health)" = 200 ] && return 0
+        [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || fail "the container exited"
         sleep 1
     done
-    fail "the container did not become healthy in 90 s"
+    fail "the server did not answer in 60 s"
 }
 
 start
-echo "ok    container healthy; image filesystem $(docker exec "$name" du -sxh / 2>/dev/null | cut -f1)"
+echo "ok    server up; image filesystem $(docker exec "$name" du -sxh / 2>/dev/null | cut -f1)"
 expect "$(docker exec "$name" id -u)" 10001 "runs as the unprivileged user"
 expect "$(curl -s "$base/api/v1/health" | grep -o '"status":"ok"')" '"status":"ok"' "GET /api/v1/health"
 
@@ -52,6 +50,7 @@ case $index in *"<html"*) echo "ok    GET / returns the UI" ;; *) fail "GET / is
 expect "$(header / cache-control)" no-cache "index.html is revalidated"
 expect "$(curl -s "$base/contents/123")" "$index" "a deep link returns index.html"
 expect "$(status /settings/channels)" 200 "another deep link"
+expect "$(status /accounts/ana.smith)" 200 "a deep link with a dot in it"
 
 [[ $index =~ /_next/static/[^\"]*\.js ]] || fail "index.html references no /_next/static/ script"
 chunk=${BASH_REMATCH[0]}
@@ -66,6 +65,17 @@ expect "$(status /mcp)" 404 "/mcp never falls back"
 logs=$(docker logs "$name" 2>&1)
 [[ $logs == *"one-time setup code"* ]] || fail "no setup code in the log"
 echo "ok    the setup code is in the log"
+
+# Docker's own HEALTHCHECK: every 5 s during the start period on Engine 25+, after 30 s on older
+# engines. Wait for it once.
+for _ in $(seq 75); do
+    case $(docker inspect -f '{{.State.Health.Status}}' "$name") in
+        healthy) break ;;
+        unhealthy) fail "the image's HEALTHCHECK failed" ;;
+    esac
+    sleep 1
+done
+expect "$(docker inspect -f '{{.State.Health.Status}}' "$name")" healthy "the image's HEALTHCHECK passes"
 
 keys=$(docker exec "$name" sha256sum /data/secrets.env)
 docker rm -f "$name" >/dev/null

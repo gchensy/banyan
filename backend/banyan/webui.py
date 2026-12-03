@@ -4,7 +4,9 @@
 route table in the browser picks the screen. The rules, from the deep-link spike:
 
 * a file that exists is served as that file;
-* ``GET``/``HEAD`` on any other path without a file extension falls back to ``index.html`` (200);
+* ``GET``/``HEAD`` on any other path falls back to ``index.html`` (200), unless it names a static
+  asset (``.js``, ``.ico``, ``.txt``…): a deep link may end in a dot (``/accounts/ana.smith``), a
+  missing ``/favicon.ico`` should not come back as HTML;
 * nothing falls back under ``/api`` or ``/mcp`` (an unknown API path keeps the API's JSON 404), nor
   under ``/_next/``: a missing chunk must fail as a 404, not be parsed as HTML;
 * ``/_next/static/`` names are content-hashed and cached for a year; everything else, ``index.html``
@@ -35,6 +37,12 @@ RESERVED_PREFIXES = ("/api", "/mcp")
 IMMUTABLE = "public, max-age=31536000, immutable"
 REVALIDATE = "no-cache"
 NOT_BUILT = "No web UI is installed: run `pnpm build` in web/ and set BANYAN_WEB_DIR=web/out (docs/13 §2)"
+# A missing file with one of these suffixes is a 404, never the app shell. ``.txt`` covers the RSC
+# payloads that <Link> asks for (``/contents/123.txt``); ``.html`` a stale link to an exported page.
+ASSET_SUFFIXES = frozenset(
+    ".js .mjs .css .map .json .txt .html .xml .webmanifest .png .jpg .jpeg .gif .svg .ico .webp .avif"
+    " .bmp .woff .woff2 .ttf .otf .eot .wasm .mp4 .webm .mp3 .pdf".split()
+)
 
 # The Windows registry often maps .js to text/plain, and browsers refuse to run that as a module
 # script; Python's own table is right, so pin the types the export cannot do without.
@@ -44,6 +52,10 @@ mimetypes.add_type("text/css", ".css")
 
 def _under(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix + "/")
+
+
+def _is_asset(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in ASSET_SUFFIXES
 
 
 def resolve_dir(settings: Settings) -> Path | None:
@@ -76,7 +88,7 @@ class WebUI:
             raise HTTPException(404, NOT_BUILT)
 
         full_path, found = await _find(self.files, self.files.get_path(scope))
-        if found is None and not _under(path, "/_next") and not PurePosixPath(path).suffix:
+        if found is None and not _under(path, "/_next") and not _is_asset(path):
             full_path, found = await _find(self.files, "index.html")
         if found is None:
             raise HTTPException(404)

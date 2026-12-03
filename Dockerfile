@@ -63,7 +63,9 @@ WORKDIR /app
 USER banyan
 VOLUME /data
 EXPOSE 8010
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+# No --start-interval: older engines reject it. Engine 25+ checks every 5 s during the start period
+# anyway; older ones run the first check after the 30 s interval.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/v1/health' % os.environ['BANYAN_PORT'], timeout=4)"]
 ENTRYPOINT ["banyan"]
 CMD ["serve"]

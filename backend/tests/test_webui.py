@@ -52,7 +52,19 @@ def _is_index(response: Response) -> bool:
 
 @pytest.mark.parametrize(
     "path",
-    ["/", "/contents/123", "/contents/a%20b/", "/settings/channels?tab=x", "/apix", "/mcpanel", "/_nextish"],
+    [
+        "/",
+        "/contents/123",
+        "/contents/a%20b/",
+        "/settings/channels?tab=x",
+        "/apix",
+        "/mcpanel",
+        "/_nextish",
+        # A dot in the last segment is not a file extension unless it names a static asset.
+        "/accounts/ana.smith",
+        "/accounts/v1.2",
+        "/settings.backup",
+    ],
 )
 def test_ui_paths_fall_back_to_index_html(client: TestClient, path: str) -> None:
     assert _is_index(client.get(path))
@@ -87,7 +99,11 @@ def test_hashed_assets_are_cached_for_a_year(client: TestClient) -> None:
         "/_next/data",
         "/_next",
         "/favicon.ico",  # browsers ask for it unprompted
+        "/FAVICON.ICO",
         "/contents/123.txt",  # what <Link> fetches; the export has no such payload
+        "/apple-touch-icon.png",
+        "/manifest.webmanifest",
+        "/old-page.html",
     ],
 )
 def test_missing_files_are_404_not_html(client: TestClient, path: str) -> None:

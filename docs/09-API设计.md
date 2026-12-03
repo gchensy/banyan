@@ -16,7 +16,7 @@
 | 路由前的守卫 | 所有请求先校验 `Host` 是否在 `BANYAN_ALLOWED_HOSTS` 里（任意端口），否则 `400 INVALID_HOST`。浏览器发来的改状态请求若带 `Origin`，其主机也必须在白名单里，否则 `403 CROSS_ORIGIN`；这一条连还没有会话的登录、初始化、注册也能保护到。不比较端口，所以开发时 3010 代理到 8010 可用。带 `Authorization` 头的请求不做 Origin 检查（阶段 P2 随扩展实现）：浏览器扩展从 `chrome-extension://` 发来的请求要能通过，而跨站网页不经 CORS 预检发不出自定义的 `Authorization` 头，所以这不放宽 CSRF 防护 |
 | 常用错误码 | `UNAUTHENTICATED`（401）、`FORBIDDEN`（403，缺 scope 或角色）、`HUMAN_ONLY`（403）、`NOT_FOUND`（404；别人的数据也报 404，不泄露是否存在）、`INVALID_REQUEST`（422，请求体不合法，`details` 列出字段）、`REQUEST_TOO_LARGE` / `FILE_TOO_LARGE`（413）、`UNSUPPORTED_MEDIA_TYPE`（415） |
 | 请求体上限 | 读取前就检查：JSON 请求体 ≤ 1 MiB；素材上传 ≤ `BANYAN_MAX_UPLOAD_MB` 加 64 KiB 的 multipart 余量。超出返回 `413 REQUEST_TOO_LARGE`；文件本身超过上限返回 `413 FILE_TOO_LARGE` |
-| 界面 | 生产环境由后端同源托管在 `/`：导出里存在的文件按文件返回，其余没有扩展名的 `GET` / `HEAD` 路径回退到 `index.html`，交给前端路由；`/api`、`/mcp`、`/_next/` 下永不回退（[10 §10](10-前端设计.md#10-静态导出的约束)） |
+| 界面 | 生产环境由后端同源托管在 `/`：导出里存在的文件按文件返回，其余 `GET` / `HEAD` 路径只要不以静态资源的扩展名结尾（`.js`、`.ico`、`.txt`…）就回退到 `index.html`，交给前端路由；`/api`、`/mcp`、`/_next/` 下永不回退（[10 §10](10-前端设计.md#10-静态导出的约束)） |
 
 REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端类型与工具 schema 互相印证。
 
