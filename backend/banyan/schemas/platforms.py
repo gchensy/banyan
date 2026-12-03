@@ -1,5 +1,7 @@
 from typing import Literal
 
+from pydantic import Field
+
 from ..platforms.registry import ContentRules, PlatformCapability
 from .common import Model
 
@@ -44,6 +46,11 @@ class ContentRulesOut(Model):
         )
 
 
+class MetricLabel(Model):
+    zh: str
+    en: str
+
+
 class PlatformOut(Model):
     code: str
     name_zh: str
@@ -53,6 +60,7 @@ class PlatformOut(Model):
     content_types: dict[str, ContentRulesOut]
     extension_fills: list[str]
     notes: str
+    metric_labels: dict[str, MetricLabel] = Field(description="The platform's word for views, likes, …")
 
     @classmethod
     def of(cls, platform: PlatformCapability) -> "PlatformOut":
@@ -65,4 +73,7 @@ class PlatformOut(Model):
             content_types={kind: ContentRulesOut.of(r) for kind, r in platform.content_types.items()},
             extension_fills=sorted(platform.extension_fills),
             notes=platform.notes,
+            metric_labels={
+                name: MetricLabel(zh=zh, en=en) for name, (zh, en) in platform.metric_labels.items()
+            },
         )

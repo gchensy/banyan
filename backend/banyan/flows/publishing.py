@@ -55,8 +55,12 @@ async def dispatch(db: Database, job: ClaimedJob) -> None:
         return
     publisher = get_publisher(ticket.channel_kind)
     if publisher is None:
-        message = f"The {ticket.channel_kind} channel is not available in this version"
-        await asyncio.to_thread(publishing.fail_dispatch, db, target_id, attempts, message)
+        problem = publishing.Problem(
+            "CHANNEL_UNAVAILABLE",
+            f"The {ticket.channel_kind} channel is not available in this version",
+            {"kind": ticket.channel_kind},
+        )
+        await asyncio.to_thread(publishing.fail_dispatch, db, target_id, attempts, problem)
         return
     try:
         result = await asyncio.wait_for(publisher.fill(_snapshot(ticket)), publisher.timeout_s)
@@ -82,7 +86,11 @@ async def dispatch(db: Database, job: ClaimedJob) -> None:
 def _submit_dead(db: Database, job: ClaimedJob) -> None:
     target_id, attempts = _ids(job)
     publishing.submit_unknown(
-        db, target_id, attempts, "The worker stopped while submitting; check the platform"
+        db,
+        target_id,
+        attempts,
+        "The worker stopped while submitting; check the platform",
+        cause="worker_stopped",
     )
 
 
@@ -103,6 +111,7 @@ async def submit(db: Database, job: ClaimedJob) -> None:
             attempts,
             state="failed",
             error=f"The {ticket.channel_kind} channel is not available in this version",
+            error_code="CHANNEL_UNAVAILABLE",
         )
         return
     try:
@@ -110,7 +119,10 @@ async def submit(db: Database, job: ClaimedJob) -> None:
             publisher.submit(_snapshot(ticket), ticket.handle), publisher.timeout_s
         )
     except (SubmitOutcomeUnknown, Exception) as error:  # noqa: BLE001 - any break-off may have posted
-        await asyncio.to_thread(publishing.submit_unknown, db, target_id, attempts, _describe(error))
+        cause = "timeout" if isinstance(error, TimeoutError) else "broken_off"
+        await asyncio.to_thread(
+            publishing.submit_unknown, db, target_id, attempts, _describe(error), cause=cause
+        )
         return
     await asyncio.to_thread(
         publishing.finish_submit,

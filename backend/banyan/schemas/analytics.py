@@ -1,7 +1,7 @@
 """Post metrics and analytics (docs/06, docs/09 §2)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import Field
@@ -60,6 +60,7 @@ class MetricsOut(Model):
 
 class PostRef(Model):
     target_id: uuid.UUID
+    job_id: uuid.UUID
     content_id: uuid.UUID
     content_title: str
     platform_code: str
@@ -93,6 +94,7 @@ class BestPlatform(Model):
 
 class CadenceWeek(Model):
     week_start: datetime
+    week_start_date: date = Field(description="The Monday, in BANYAN_TIMEZONE")
     posts: int
     contents: int
 
@@ -121,6 +123,7 @@ class TargetTodo(Model):
     account_name: str
     state: str
     error: str | None
+    error_code: str | None
     updated_at: datetime
 
 
@@ -143,7 +146,9 @@ class Todo(Model):
 
 class OverviewOut(Model):
     generated_at: datetime
+    timezone: str = Field(description="BANYAN_TIMEZONE: weeks and days are counted in it")
     week_start: datetime
+    week_start_date: date
     cards: Cards
     this_week: list[PostMetrics]
     todo: Todo

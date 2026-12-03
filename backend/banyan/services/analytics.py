@@ -85,6 +85,7 @@ def _post_ref(post: Post) -> dict[str, Any]:
     content = target.variant.content
     return {
         "target_id": target.id,
+        "job_id": target.job_id,
         "content_id": content.id,
         "content_title": content.title,
         "platform_code": target.variant.platform_code,
@@ -222,6 +223,7 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
         cadence.append(
             {
                 "week_start": start,
+                "week_start_date": start.astimezone(tz).date(),
                 "posts": len(in_week),
                 "contents": len({p.target.variant.content_id for p in in_week}),
             }
@@ -235,7 +237,9 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
 
     return {
         "generated_at": now,
+        "timezone": timezone,
         "week_start": week_start,
+        "week_start_date": week_start.astimezone(tz).date(),
         "cards": {
             "top": top,
             "bottom": bottom,
@@ -261,6 +265,7 @@ def _target_ref(target: PublishTarget) -> dict[str, Any]:
         "account_name": target.account.display_name,
         "state": target.state,
         "error": target.error,
+        "error_code": target.error_code,
         "updated_at": _aware(target.updated_at),
     }
 

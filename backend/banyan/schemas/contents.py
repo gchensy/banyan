@@ -64,6 +64,10 @@ class VariantOut(Model):
     agent_modified_at: datetime | None
     approved_by: uuid.UUID | None
     approved_at: datetime | None
+    targets: dict[str, int] = Field(
+        default_factory=dict,
+        description="This variant's publish targets by state, e.g. {success: 2, failed: 1}",
+    )
     created_at: datetime
     updated_at: datetime
 
