@@ -49,16 +49,16 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD。`POST` 的 `platforms[]` 为每个平台建一个 `empty` 变体，平台必须支持该 `content_type`（否则 `422 UNSUPPORTED_CONTENT_TYPE`）。`PATCH` 改 `content_type` 等于写了每个变体（重新校验、清空人审、版本加 1）；`status: archived` 归档，`draft` / `published` 恢复（由系统决定是哪个）。列表过滤：`status` `content_type` `platform` `q` | read / write |
 | 内容 | `GET /contents/{id}/variants/{platform}` | 读一个变体（带 `ETag`） | read |
 | 内容 | `PUT /contents/{id}/variants/{platform}` | 整体写入变体（`title` `body` `tags` `extra` `media[]`），自动校验；必须带 `If-Match: <version>`。内容还没有这个平台时用 `If-Match: 0` 写入即添加。附件只能是自己的、未删除的图片或视频（否则 `422 INVALID_MEDIA`）；`extra.thread` 必须是字符串数组（`422 INVALID_THREAD`） | write |
-| 内容 | `DELETE /contents/{id}/variants/{platform}` | 去掉这个平台；带 `If-Match`，不会删掉别人刚写的版本 | write |
+| 内容 | `DELETE /contents/{id}/variants/{platform}` | 去掉这个平台；带 `If-Match`，不会删掉别人刚写的版本。已经进过发布任务的变体不能删（`409 VARIANT_IN_USE`） | write |
 | 内容 | `POST /contents/{id}/variants/{platform}/validate` | 只校验、不写入：没有 body 时校验已存的变体，带 body（同 `PUT`）时校验编辑器里还没保存的草稿 | read |
 | 内容 | `POST /contents/{id}/variants/{platform}/approve` · `/unapprove` | 人审；**只接受人的会话**，token 调用 `403 HUMAN_ONLY`。`approve` 要带审阅时看到的版本（`If-Match`），并且当场重新校验并保存结果：不再通过返回 `409 VARIANT_NOT_VALID`（`details` 是校验结果；附件已从素材库删除记为 `media_missing`） | write |
-| 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填） | write |
-| 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` | 列表 / 详情（含 targets） | read |
+| 发布 | `POST /publish-jobs` | 创建任务（`Idempotency-Key` 必填，没带 `428 IDEMPOTENCY_KEY_REQUIRED`）。新建 `201`，同键同请求 `200` 返回已有任务。拒绝时 `422` 并在 `details.platform` 指出哪个平台：`VALIDATION_FAILED`（变体不是 `approved`）、`AGENT_EDITS_UNREVIEWED`、`NO_DEFAULT_ACCOUNT`、`ACCOUNT_PLATFORM_MISMATCH`、`ACCOUNT_INACTIVE`、`CHANNEL_DISABLED`、`CHANNEL_NOT_ALLOWED`（高风险平台用了会代提交的通道）、`CHANNEL_NOT_LINKED`、`AUTO_SUBMIT_NOT_ALLOWED`、`DUPLICATE_TARGET`；`SCHEDULE_IN_PAST` | write |
+| 发布 | `GET /publish-jobs` · `GET /publish-jobs/{id}` · `GET /publish-targets/{id}` | 列表（按 `status` `content_id` 过滤，每项带各状态的目标数 `states`）/ 详情（含 targets；目标的 `payload` 就是手动通道的发布包：标题、按平台转换好的正文、标签字段、推文串、媒体、发布页链接） | read |
 | 发布 | `PATCH /publish-jobs/{id}` · `PATCH /publish-targets/{id}` | 改期（`scheduled_at`，日历拖拽用）；只对还没开始预填的目标生效 | write |
 | 发布 | `POST /publish-jobs/{id}/cancel` | 取消任务中所有还能取消的目标 | write |
-| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`）。只限 `low` / `medium` 平台的目标，含 `high` 目标时整个请求 `422`（高风险平台必须逐个确认）。人的会话可用；token 仅在 [08 §4](08-MCP与Agent.md#4-人在环上的发布) 允许的组合下可用 | publish |
-| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上。预填之后内容已变则 `409 STALE_PAYLOAD` | publish / write |
-| 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻；**只接受人的会话** | write |
+| 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`、`confirmed`）。只限 `low` / `medium` 平台的目标，含 `high` 目标时整个请求 `422 HIGH_RISK_REQUIRES_INDIVIDUAL`（高风险平台必须逐个确认）。人的会话可用；token 仅在 [08 §4](08-MCP与Agent.md#4-人在环上的发布) 允许的组合下可用。响应 `{job, stale_target_ids}`：内容已变的目标回到 `pending`，没有提交 | publish |
+| 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上（body 可选 `{"confirmed": true}`，token 必须带）。预填之后内容已变则 `409 STALE_PAYLOAD`，目标回到 `pending` 重新预填。状态不对返回 `409 INVALID_STATE`；重试超过 3 次 `409 RETRY_LIMIT` | publish / write |
+| 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻，不能在未来（`422 PUBLISHED_IN_FUTURE`）；链接必须是 http(s)（`422 INVALID_POST_URL`）；**只接受人的会话** | write |
 | 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
 | 分析 | `GET /analytics/overview` | 总览卡片 | read |
 | 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比 | read |
