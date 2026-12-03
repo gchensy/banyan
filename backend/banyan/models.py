@@ -41,6 +41,8 @@ TARGET_STATES = (
     "cancelled",
 )
 CONFIRM_VIAS = ("ui", "api", "mcp")
+WINDOW_KINDS = ("d1", "d7", "d30", "custom")
+METRIC_SOURCES = ("api", "mcp", "import", "manual")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -479,4 +481,33 @@ class PublishTarget(Base):
         Index("ix_publish_targets_state", "state"),
         Index("ix_publish_targets_account_id_published_at", "account_id", "published_at"),
         Index("ix_publish_targets_account_id_payload_sha256", "account_id", "payload_sha256"),
+    )
+
+
+class PostMetricSnapshot(Base):
+    """One reading of a published post's numbers (docs/03 §4.D, docs/06 §3). Missing numbers stay
+    NULL, never 0. ``window_kind`` comes from how long after publishing it was read."""
+
+    __tablename__ = "post_metric_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publish_targets.id", ondelete="CASCADE"))
+    # Not "window": WINDOW is an SQL keyword.
+    window_kind: Mapped[str] = mapped_column(String(8))
+    captured_at: Mapped[datetime]
+    views: Mapped[int | None] = mapped_column(BigInteger)
+    likes: Mapped[int | None] = mapped_column(BigInteger)
+    comments: Mapped[int | None] = mapped_column(BigInteger)
+    shares: Mapped[int | None] = mapped_column(BigInteger)
+    saves: Mapped[int | None] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(8))
+    raw: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # import_id arrives with metric_imports (CSV import, roadmap P3).
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("window_kind", WINDOW_KINDS), name="window_kind"),
+        CheckConstraint(_in("source", METRIC_SOURCES), name="source"),
+        Index("ix_post_metric_snapshots_target_window_captured", "target_id", "window_kind", "captured_at"),
     )
