@@ -1,6 +1,6 @@
 // Installer sizes and the smoke run's memory, as Markdown for the CI job summary, measured against
 // docs/13 §1.1 (desktop total ≤ 400 MB): `node scripts/ci-report.mjs <report.json> <title>`.
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 const BUDGET_MB = 400;
@@ -10,7 +10,7 @@ const release = path.join(here, "release");
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 const lines = [`### ${title}`, "", "| Installer | Size |", "| --- | --- |"];
-for (const file of readdirSync(release).sort()) {
+for (const file of existsSync(release) ? readdirSync(release).sort() : []) {
   if (/\.(dmg|zip|exe|AppImage|deb)$/.test(file)) lines.push(`| ${file} | ${mb(statSync(path.join(release, file)).size)} |`);
 }
 
