@@ -1095,6 +1095,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/materials/crop-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Crop Presets
+         * @description Platform aspect-ratio presets aligned with the platform capability registry.
+         */
+        get: operations["list_crop_presets_api_v1_materials_crop_presets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/materials/{material_id}": {
         parameters: {
             query?: never;
@@ -1112,6 +1132,29 @@ export interface paths {
         head?: never;
         /** Update Material */
         patch: operations["update_material_api_v1_materials__material_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/materials/{material_id}/crop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crop Material
+         * @description Create a derived cropped image material from a static raster image (JPEG, PNG, WebP).
+         *
+         *     Reads metadata in a read-only session, runs Pillow cropping outside any DB transaction, and
+         *     commits the derived row in a short write transaction (docs/07 §3.1).
+         */
+        post: operations["crop_material_api_v1_materials__material_id__crop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/materials/{material_id}/file": {
@@ -1993,6 +2036,85 @@ export interface components {
             /** Source Ref */
             source_ref?: string | null;
         };
+        /** CropBoxIn */
+        CropBoxIn: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /**
+             * Unit
+             * @default px
+             * @enum {string}
+             */
+            unit: "px" | "normalized";
+        };
+        /** CropBoxOut */
+        CropBoxOut: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+        };
+        /** CropFocalOut */
+        CropFocalOut: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** CropMetaOut */
+        CropMetaOut: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "preset" | "ratio" | "box";
+            /** Preset */
+            preset?: string | null;
+            /** Platform */
+            platform?: string | null;
+            /** Ratio */
+            ratio?: string | null;
+            box: components["schemas"]["CropBoxOut"];
+            /** Source Width */
+            source_width: number;
+            /** Source Height */
+            source_height: number;
+            focal?: components["schemas"]["CropFocalOut"] | null;
+        };
+        /** CropPresetOut */
+        CropPresetOut: {
+            /** Code */
+            code: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Ratio */
+            ratio: string;
+            /** Ratio Width */
+            ratio_width: number;
+            /** Ratio Height */
+            ratio_height: number;
+            /** Label Zh */
+            label_zh: string;
+            /** Label En */
+            label_en: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "media" | "cover";
+            /** Content Types */
+            content_types: ("dynamic" | "article" | "video")[];
+        };
         /** DueMetrics */
         DueMetrics: {
             /**
@@ -2307,6 +2429,35 @@ export interface components {
              */
             published_at?: string | null;
         };
+        /** MaterialCropIn */
+        MaterialCropIn: {
+            /** Preset */
+            preset?: string | null;
+            /** Platform */
+            platform?: string | null;
+            /** Ratio */
+            ratio?: string | null;
+            box?: components["schemas"]["CropBoxIn"] | null;
+            /** Focal X */
+            focal_x?: number | null;
+            /** Focal Y */
+            focal_y?: number | null;
+            /** Output Format */
+            output_format?: ("jpeg" | "png" | "webp") | null;
+            /** Title */
+            title?: string | null;
+            /** Tags */
+            tags?: string[] | null;
+        };
+        /** MaterialCropOut */
+        MaterialCropOut: {
+            material: components["schemas"]["MaterialOut"];
+            /**
+             * Deduplicated
+             * @description True when the cropped image already existed in the library
+             */
+            deduplicated: boolean;
+        };
         /** MaterialOut */
         MaterialOut: {
             /**
@@ -2346,6 +2497,9 @@ export interface components {
             license_expires_on: string | null;
             /** Source Url */
             source_url: string | null;
+            /** Source Material Id */
+            source_material_id?: string | null;
+            crop_meta?: components["schemas"]["CropMetaOut"] | null;
             /** Has File */
             has_file: boolean;
             /** Has Thumbnail */
@@ -2667,6 +2821,11 @@ export interface components {
             metric_labels: {
                 [key: string]: components["schemas"]["MetricLabel"];
             };
+            /**
+             * Crop Presets
+             * @description Recommended aspect-ratio crop presets for this platform
+             */
+            crop_presets?: components["schemas"]["CropPresetOut"][];
         };
         /** PostMetrics */
         PostMetrics: {
@@ -6019,6 +6178,7 @@ export interface operations {
                 min_height?: number | null;
                 max_duration_s?: number | null;
                 license?: ("original" | "licensed" | "cc0" | "unknown") | null;
+                source_material_id?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -6114,6 +6274,37 @@ export interface operations {
             };
         };
     };
+    list_crop_presets_api_v1_materials_crop_presets_get: {
+        parameters: {
+            query?: {
+                platform?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropPresetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_material_api_v1_materials__material_id__get: {
         parameters: {
             query?: never;
@@ -6196,6 +6387,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaterialOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    crop_material_api_v1_materials__material_id__crop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                material_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialCropIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialCropOut"];
                 };
             };
             /** @description Validation Error */
