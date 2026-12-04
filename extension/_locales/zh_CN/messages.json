@@ -1,0 +1,265 @@
+{
+  "extName": {
+    "message": "Banyan 发布助手",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "从你的 Banyan 服务预填各平台发布页。只填不发，绝不读取平台 Cookie。",
+    "description": "Extension description"
+  },
+  "pairTitle": {
+    "message": "连接到 Banyan",
+    "description": "Heading on the pairing view"
+  },
+  "pairIntro": {
+    "message": "在 Banyan 的「设置 → 通道」新建浏览器扩展通道，然后在下方填入服务地址和一次性配对码。",
+    "description": "Short instructions for pairing"
+  },
+  "serverUrlLabel": {
+    "message": "Banyan 服务地址",
+    "description": "Label for server URL input"
+  },
+  "serverUrlPlaceholder": {
+    "message": "http://127.0.0.1:8010",
+    "description": "Placeholder for server URL input"
+  },
+  "pairingCodeLabel": {
+    "message": "配对码",
+    "description": "Label for pairing code input"
+  },
+  "pairingCodePlaceholder": {
+    "message": "K7QM-2XPA",
+    "description": "Placeholder for pairing code input"
+  },
+  "pairButton": {
+    "message": "配对扩展",
+    "description": "Submit button for pairing"
+  },
+  "pairingProgress": {
+    "message": "正在配对…",
+    "description": "Button label while pairing is in progress"
+  },
+  "statusConnected": {
+    "message": "已连接",
+    "description": "Connection badge when healthy"
+  },
+  "statusUnauthorized": {
+    "message": "需要重新配对",
+    "description": "Connection badge on 401 unauthorized"
+  },
+  "statusError": {
+    "message": "连接异常",
+    "description": "Connection badge when server unreachable or permission missing"
+  },
+  "statusUnpaired": {
+    "message": "未配对",
+    "description": "Connection badge when unpaired"
+  },
+  "channelLabel": {
+    "message": "通道",
+    "description": "Label for paired channel name"
+  },
+  "serverLabel": {
+    "message": "服务",
+    "description": "Label for paired server URL"
+  },
+  "lastCheckedLabel": {
+    "message": "最近检查",
+    "description": "Label for last poll timestamp"
+  },
+  "lastCheckedNever": {
+    "message": "尚未检查",
+    "description": "Shown before the first poll completes"
+  },
+  "tabModeLabel": {
+    "message": "收到任务时",
+    "description": "Label for tab-opening mode selector"
+  },
+  "tabModeSmart": {
+    "message": "即时发布直接打开，定时任务先通知",
+    "description": "Smart tab-opening mode"
+  },
+  "tabModeAlwaysImmediate": {
+    "message": "始终立即打开标签页",
+    "description": "Always open tab mode"
+  },
+  "tabModeAlwaysNotify": {
+    "message": "始终先发通知再打开",
+    "description": "Always notify mode"
+  },
+  "checkNowButton": {
+    "message": "立即检查",
+    "description": "Manual poll trigger button"
+  },
+  "checkingProgress": {
+    "message": "检查中…",
+    "description": "Button label while polling"
+  },
+  "unpairButton": {
+    "message": "解除配对",
+    "description": "Disconnect extension button"
+  },
+  "recentTasksTitle": {
+    "message": "最近任务",
+    "description": "Heading for recent tasks list"
+  },
+  "clearRecentButton": {
+    "message": "清空",
+    "description": "Clear completed recent tasks button"
+  },
+  "noRecentTasks": {
+    "message": "暂无任务。在 Banyan 发布中心使用此扩展通道发布后，任务会出现在这里。",
+    "description": "Empty state for recent tasks"
+  },
+  "taskStatePendingOpen": {
+    "message": "待打开发布页",
+    "description": "Task waiting for notification click"
+  },
+  "taskStateOpening": {
+    "message": "正在打开…",
+    "description": "Task opening tab"
+  },
+  "taskStateFilling": {
+    "message": "正在预填…",
+    "description": "Task filling form"
+  },
+  "taskStateWaitingFocus": {
+    "message": "请切换到标签页完成预填",
+    "description": "Task paused on throttled hidden tab"
+  },
+  "taskStateFilled": {
+    "message": "已预填，请检查后手动发布",
+    "description": "Task filled and awaiting human publish"
+  },
+  "taskStatePublished": {
+    "message": "已发布（链接已回收）",
+    "description": "Task post URL harvested"
+  },
+  "taskStateFailed": {
+    "message": "预填失败",
+    "description": "Task failed"
+  },
+  "openPageButton": {
+    "message": "打开发布页",
+    "description": "Button to open a pending_open task"
+  },
+  "switchToTabButton": {
+    "message": "前往标签页",
+    "description": "Button to focus the opened publish tab"
+  },
+  "viewPostLink": {
+    "message": "查看帖子",
+    "description": "Link to captured published post"
+  },
+  "unfilledHint": {
+    "message": "需手动复制：$FIELDS$",
+    "description": "Lists fields that could not be prefilled",
+    "placeholders": {
+      "fields": {
+        "content": "$1"
+      }
+    }
+  },
+  "footerNote": {
+    "message": "只填不发：Banyan 从不替你点发布，也不读取平台 Cookie。",
+    "description": "Safety reminder in popup footer"
+  },
+  "notifReadyTitle": {
+    "message": "Banyan 发布页已就绪",
+    "description": "Notification title for scheduled/background tasks"
+  },
+  "notifReadyBody": {
+    "message": "点击打开并预填：$ITEM$",
+    "description": "Notification body for scheduled/background tasks",
+    "placeholders": {
+      "item": {
+        "content": "$1"
+      }
+    }
+  },
+  "errInvalidUrl": {
+    "message": "请输入有效的 http:// 或 https:// Banyan 服务地址。",
+    "description": "Invalid server URL error"
+  },
+  "errCodeRequired": {
+    "message": "请输入 Banyan 中显示的配对码。",
+    "description": "Missing pairing code error"
+  },
+  "errPermissionDenied": {
+    "message": "未授予访问该 Banyan 地址的权限，请同意权限弹窗后再配对。",
+    "description": "Optional host permission denied"
+  },
+  "errPermissionMissing": {
+    "message": "访问 Banyan 服务的权限已被撤销，请解除配对后重新配对。",
+    "description": "Host permission missing during poll"
+  },
+  "errInvalidCode": {
+    "message": "配对码错误或已过期，请在 Banyan 中重新生成。",
+    "description": "400 INVALID_PAIRING_CODE"
+  },
+  "errTooManyAttempts": {
+    "message": "配对码尝试次数过多，请 $SECONDS$ 秒后重试。",
+    "description": "429 TOO_MANY_ATTEMPTS",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "errUnauthorized": {
+    "message": "扩展凭据已被拒绝（通道已停用或已在别处重新配对）。",
+    "description": "401 unauthorized hint"
+  },
+  "errNetwork": {
+    "message": "无法连接到 Banyan 服务，请确认服务已启动且地址正确。",
+    "description": "Network error hint"
+  },
+  "platformX": {
+    "message": "X",
+    "description": "Platform display name"
+  },
+  "platformBilibili": {
+    "message": "B站",
+    "description": "Platform display name"
+  },
+  "platformXiaohongshu": {
+    "message": "小红书",
+    "description": "Platform display name"
+  },
+  "platformZhihu": {
+    "message": "知乎",
+    "description": "Platform display name"
+  },
+  "contentTypeDynamic": {
+    "message": "动态",
+    "description": "Content type dynamic"
+  },
+  "contentTypeArticle": {
+    "message": "专栏",
+    "description": "Content type article"
+  },
+  "contentTypeVideo": {
+    "message": "视频",
+    "description": "Content type video"
+  },
+  "fieldTitle": {
+    "message": "标题",
+    "description": "Field name title"
+  },
+  "fieldBody": {
+    "message": "正文",
+    "description": "Field name body"
+  },
+  "fieldTags": {
+    "message": "标签",
+    "description": "Field name tags"
+  },
+  "fieldMedia": {
+    "message": "素材",
+    "description": "Field name media"
+  },
+  "fieldCover": {
+    "message": "封面",
+    "description": "Field name cover"
+  }
+}
