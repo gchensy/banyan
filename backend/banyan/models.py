@@ -289,6 +289,11 @@ class Material(Base):
     license: Mapped[str] = mapped_column(String(16), default="unknown")
     license_expires_on: Mapped[date | None]
     source_url: Mapped[str | None] = mapped_column(String(500))
+    # Derived crop provenance (docs/07 §3.1): source deletion clears the link and keeps the crop.
+    source_material_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("materials.id", ondelete="SET NULL")
+    )
+    crop_meta: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     deleted_at: Mapped[datetime | None]
 
@@ -296,6 +301,7 @@ class Material(Base):
         CheckConstraint(_in("kind", MATERIAL_KINDS), name="kind"),
         CheckConstraint(_in("license", LICENSES), name="license"),
         Index("ix_materials_owner_id_created_at", "owner_id", "created_at"),
+        Index("ix_materials_source_material_id", "source_material_id"),
         Index(
             "uq_materials_owner_sha256",
             "owner_id",

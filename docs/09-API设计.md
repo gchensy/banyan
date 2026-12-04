@@ -73,7 +73,8 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` · `DELETE /posts/{target_id}/metrics/{snapshot_id}` | 帖子快照查询 / 回填 / 删除录错的手动读数。只有 `success` 的目标能回填（否则 `409 NOT_PUBLISHED`）；缺的数不填（不补零），至少填一个（`422 NO_METRICS`）；`captured_at` 默认当前时刻，决定归入哪个窗口（`CAPTURED_BEFORE_PUBLISH` / `CAPTURED_IN_FUTURE`）；只能删 `manual` 读数（`409 NOT_MANUAL`） | read / write |
 | 导入 | `POST /metric-imports`（multipart）→ `GET /metric-imports/{id}`（预览）→ `POST /metric-imports/{id}/commit` | CSV 导入三步 | write |
 | 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
-| 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201` | read / write |
+| 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license` `source_material_id`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201`。响应带 `source_material_id` 与 `crop_meta` | read / write |
+| 素材 | `GET /materials/crop-presets` · `POST /materials/{id}/crop` | 平台比例裁切预设列表（可选 `platform` 过滤，未知平台 `422 UNKNOWN_PLATFORM`）；对静态光栅图（JPEG / PNG / WebP）按预设、自定义比例（可选 `focal_x` / `focal_y`）或显式裁切框（`box`，支持 `px` / `normalized`）生成派生素材，返回 `{material, deduplicated}`（新建 `201`，同哈希去重 `200`）。错误码：`NOT_AN_IMAGE`、`UNSUPPORTED_IMAGE_FORMAT`、`INVALID_IMAGE`、`IMAGE_TOO_LARGE`、`INVALID_CROP_REQUEST`、`UNKNOWN_PRESET`、`UNKNOWN_PLATFORM`、`INVALID_RATIO`、`INVALID_CROP_BOX`、`TOO_MANY_TAGS`（均为 `422`）及 `FILE_TOO_LARGE`（`413`） | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
 | 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | 列表按 `status` `topic` `q` 过滤，分数高的在前（未评分在后），默认一页 100 条给看板用；状态可任意改；`to-content` 的 body 是 `{content_type, platforms[]}`，返回新内容（[07 §7](07-素材库与选题.md#7-选题池)） | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | 列表按 `status` `platform` `topic` `q` 过滤；同一链接重复收藏 `409 BOOKMARK_EXISTS`；摘录超过 2000 字 `422 EXCERPT_TOO_LONG`；填拆解自动转 `analyzed`；`to-idea` 幂等（[07 §8](07-素材库与选题.md#8-对标库)） | read / write |
@@ -128,6 +129,46 @@ POST /api/v1/publish-targets/0198a1d1…/confirm
 
 ```json
 { "state": "submitting", "confirmed_by": "0198…", "confirmed_via": "ui", "confirmed_at": "2026-12-01T12:00:00Z" }
+```
+
+### 裁切素材
+
+```http
+POST /api/v1/materials/0198a1c2…/crop
+Content-Type: application/json
+```
+
+```json
+{
+  "preset": "xiaohongshu_3_4",
+  "focal_x": 0.5,
+  "focal_y": 0.4,
+  "title": "封面（小红书 3:4）"
+}
+```
+
+```json
+{
+  "material": {
+    "id": "0198a1e0-…",
+    "kind": "image",
+    "title": "封面（小红书 3:4）",
+    "width": 900,
+    "height": 1200,
+    "source_material_id": "0198a1c2-…",
+    "crop_meta": {
+      "mode": "preset",
+      "preset": "xiaohongshu_3_4",
+      "platform": "xiaohongshu",
+      "ratio": "3:4",
+      "box": { "x": 350, "y": 0, "width": 900, "height": 1200 },
+      "source_width": 1600,
+      "source_height": 1200,
+      "focal": { "x": 0.5, "y": 0.4 }
+    }
+  },
+  "deduplicated": false
+}
 ```
 
 ### 错误

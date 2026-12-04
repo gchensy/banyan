@@ -18,6 +18,7 @@ BodyCounter = Literal["plain", "x_weighted"]
 BodyFormat = Literal["plain", "markdown"]
 MediaKind = Literal["image", "video"]
 CoverRule = Literal["required", "optional"]
+CropRole = Literal["media", "cover"]
 # What the browser extension can put on a publish page (docs/02 §4). The names are shared verbatim with the
 # extension's TypeScript and the task payload's `fields`.
 ExtensionField = Literal["title", "body", "tags", "media", "cover"]
@@ -36,6 +37,19 @@ class Ratio:
 
     def __str__(self) -> str:
         return f"{self.width}:{self.height}"
+
+
+@dataclass(frozen=True)
+class CropPreset:
+    """A recommended image aspect-ratio preset for a platform (docs/07 §3.1)."""
+
+    code: str
+    platform_code: str
+    ratio: Ratio
+    label_zh: str
+    label_en: str
+    role: CropRole = "media"
+    content_types: tuple[ContentType, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,6 +94,8 @@ class PlatformCapability:
     # What each metric is called on the platform, (zh, en): the metrics form says "转帖" on X and
     # "赞同" on 知乎 rather than one generic word (docs/06 §2).
     metric_labels: Mapping[str, tuple[str, str]] = field(default_factory=lambda: MappingProxyType({}))
+    # Recommended image aspect-ratio presets for cropping materials to fit this platform (docs/07 §3.1).
+    crop_presets: tuple[CropPreset, ...] = ()
 
     def rules(self, content_type: str) -> ContentRules | None:
         for kind, rules in self.content_types.items():
@@ -88,7 +104,7 @@ class PlatformCapability:
         return None
 
 
-R3_4, R16_9, R1_1, R9_16 = Ratio(3, 4), Ratio(16, 9), Ratio(1, 1), Ratio(9, 16)
+R3_4, R4_3, R16_9, R1_1, R9_16 = Ratio(3, 4), Ratio(4, 3), Ratio(16, 9), Ratio(1, 1), Ratio(9, 16)
 
 
 def _platform(
@@ -99,6 +115,7 @@ def _platform(
     profile_url_template: str,
     content_types: dict[ContentType, ContentRules],
     notes: str,
+    crop_presets: tuple[CropPreset, ...] = (),
 ) -> PlatformCapability:
     return PlatformCapability(
         code,
@@ -109,6 +126,7 @@ def _platform(
         MappingProxyType(content_types),
         notes=notes,
         metric_labels=MappingProxyType(METRIC_LABELS[code]),
+        crop_presets=crop_presets,
     )
 
 
@@ -187,6 +205,26 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                     ),
                 },
                 "views = 观看; saves = 收藏",
+                crop_presets=(
+                    CropPreset(
+                        "xiaohongshu_3_4",
+                        "xiaohongshu",
+                        R3_4,
+                        "小红书 竖图 / 封面 (3:4)",
+                        "Xiaohongshu Portrait / Cover (3:4)",
+                        "media",
+                        ("dynamic", "video"),
+                    ),
+                    CropPreset(
+                        "xiaohongshu_1_1",
+                        "xiaohongshu",
+                        R1_1,
+                        "小红书 方图 (1:1)",
+                        "Xiaohongshu Square (1:1)",
+                        "media",
+                        ("dynamic",),
+                    ),
+                ),
             ),
             _platform(
                 "x",
@@ -220,6 +258,26 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                     ),
                 },
                 "views = impressions; shares = reposts; saves = bookmarks",
+                crop_presets=(
+                    CropPreset(
+                        "x_16_9",
+                        "x",
+                        R16_9,
+                        "X 横图 (16:9)",
+                        "X Landscape (16:9)",
+                        "media",
+                        ("dynamic",),
+                    ),
+                    CropPreset(
+                        "x_1_1",
+                        "x",
+                        R1_1,
+                        "X 方图 (1:1)",
+                        "X Square (1:1)",
+                        "media",
+                        ("dynamic",),
+                    ),
+                ),
             ),
             _platform(
                 "bilibili",
@@ -267,6 +325,26 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                     ),
                 },
                 "views = 播放 / 阅读; saves = 收藏 (投币 kept in raw)",
+                crop_presets=(
+                    CropPreset(
+                        "bilibili_16_9",
+                        "bilibili",
+                        R16_9,
+                        "B站 封面 (16:9)",
+                        "Bilibili Cover (16:9)",
+                        "cover",
+                        ("video", "article"),
+                    ),
+                    CropPreset(
+                        "bilibili_4_3",
+                        "bilibili",
+                        R4_3,
+                        "B站 推荐封面 (4:3)",
+                        "Bilibili Feed Cover (4:3)",
+                        "cover",
+                        ("video", "dynamic"),
+                    ),
+                ),
             ),
             _platform(
                 "zhihu",
@@ -285,11 +363,38 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                     ),
                 },
                 "views = 阅读; likes = 赞同",
+                crop_presets=(
+                    CropPreset(
+                        "zhihu_16_9",
+                        "zhihu",
+                        R16_9,
+                        "知乎 封面 / 配图 (16:9)",
+                        "Zhihu Cover / Image (16:9)",
+                        "cover",
+                        ("article",),
+                    ),
+                ),
             ),
         )
     }
 )
 
 
+CROP_PRESETS: Mapping[str, CropPreset] = MappingProxyType(
+    {preset.code: preset for platform in PLATFORMS.values() for preset in platform.crop_presets}
+)
+
+
 def get_platform(code: str) -> PlatformCapability | None:
     return PLATFORMS.get(code)
+
+
+def get_crop_preset(code: str) -> CropPreset | None:
+    return CROP_PRESETS.get(code)
+
+
+def list_crop_presets(platform_code: str | None = None) -> tuple[CropPreset, ...]:
+    if platform_code is not None:
+        platform = PLATFORMS.get(platform_code)
+        return platform.crop_presets if platform is not None else ()
+    return tuple(CROP_PRESETS.values())
