@@ -13,6 +13,10 @@ import { keys, useChannel, type Channel, type Pairing } from "@/lib/queries";
 import { CopyButton } from "../publish/copy-button";
 import { FormError } from "../ui/form-error";
 
+const PAIRING_TTL_MS = 15 * 60_000;
+// Millisecond-rounding slack between `expires_at` and `paired_at` from the same server clock.
+const CLOCK_SLACK_MS = 1000;
+
 /**
  * Displays a browser-extension channel's Banyan URL and one-time 15-minute pairing code, with copy
  * actions, live countdown, regenerate button, and live connection detection (docs/05 §5.2, docs/10 §4).
@@ -34,6 +38,7 @@ export function PairingPanel({
   const client = useQueryClient();
   const [initialPairedAt] = useState<string | null>(() => channel.paired_at ?? null);
   const [pairing, setPairing] = useState<Pairing | null>(initialPairing);
+  const [issuedAt, setIssuedAt] = useState<number>(() => (initialPairing ? Date.now() : 0));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -44,28 +49,35 @@ export function PairingPanel({
   const expiresMs = pairing ? new Date(pairing.expires_at).getTime() : 0;
   const remainingSec = pairing ? Math.max(0, Math.ceil((expiresMs - now) / 1000)) : 0;
   const expired = Boolean(pairing && remainingSec <= 0);
+  const waiting = Boolean(pairing && issuedAt > 0 && !expired && !connectedChannel);
 
   const live = useChannel(channel.id, {
-    poll: Boolean(pairing && !expired && !connectedChannel),
+    enabled: waiting,
+    poll: waiting,
   });
 
   useEffect(() => {
     const polled = live.data;
-    if (!polled || connectedChannel) return;
-    if (polled.paired_at && polled.paired_at !== initialPairedAt) {
+    // Ignore stale cache entries fetched before this code was issued, and require `paired_at` to be
+    // at or after the code's server-side issuance time (`expires_at - 15 min`) so a prior pairing
+    // from another tab cannot trigger a false positive before this code is used.
+    if (!polled || !waiting || live.dataUpdatedAt <= issuedAt || !polled.paired_at) return;
+    const pairedMs = new Date(polled.paired_at).getTime();
+    const codeIssuedServerMs = expiresMs - PAIRING_TTL_MS - CLOCK_SLACK_MS;
+    if (polled.paired_at !== initialPairedAt && pairedMs >= codeIssuedServerMs) {
       setConnectedChannel(polled);
       void client.invalidateQueries({ queryKey: keys.channels });
       void client.invalidateQueries({ queryKey: keys.accountChannelsAll });
       onPaired?.(polled);
     }
-  }, [live.data, connectedChannel, initialPairedAt, client, onPaired]);
+  }, [live.data, live.dataUpdatedAt, waiting, issuedAt, expiresMs, initialPairedAt, client, onPaired]);
 
   // Tick the countdown only while an unexpired code is waiting to be paired.
   useEffect(() => {
-    if (!pairing || expired || connectedChannel) return;
+    if (!waiting) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [pairing, expired, connectedChannel]);
+  }, [waiting]);
 
   const generate = useCallback(async () => {
     setBusy(true);
@@ -75,14 +87,17 @@ export function PairingPanel({
         method: "POST",
         body: {},
       });
+      const ts = Date.now();
+      client.removeQueries({ queryKey: keys.channel(channel.id) });
       setPairing(next);
-      setNow(Date.now());
+      setIssuedAt(ts);
+      setNow(ts);
     } catch (err) {
       setError(errorMessage(err, t));
     } finally {
       setBusy(false);
     }
-  }, [channel.id, t]);
+  }, [channel.id, client, t]);
 
   useEffect(() => {
     if (!autoGenerate || initialPairing || generatedOnce.current) return;
@@ -180,14 +195,14 @@ export function PairingPanel({
         ) : null}
       </div>
 
-      {!connectedChannel && pairing && !expired && (
+      {waiting && !live.isError && (
         <p className="flex items-center gap-2 text-body-2-regular text-text-secondary">
           <RiLoader4Line className="size-4 animate-spin text-foreground-icon-secondary" aria-hidden />
           {t("channels.pairing.waiting")}
         </p>
       )}
 
-      <FormError message={error} />
+      <FormError message={error ?? (live.isError ? errorMessage(live.error, t) : null)} />
 
       <div className="flex flex-col gap-1.5 rounded-2xl bg-background-secondary-default p-3.5 dark:bg-background-tertiary-default">
         <h3 className="text-body-medium text-text-primary">{t("channels.pairing.stepsTitle")}</h3>

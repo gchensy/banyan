@@ -98,10 +98,15 @@ export function PublishDialog({
   function channelOptionsFor(account: Account | undefined, platform: Platform): {
     options: Channel[];
     defaultChannel: Channel | undefined;
+    rawDefaultChannel: Channel | undefined;
     effective: Channel | undefined;
   } {
-    if (!account) return { options: [], defaultChannel: manualChannel, effective: manualChannel };
-    const accountLinks = (links.byAccount.get(account.id) ?? []).filter(
+    if (!account) {
+      return { options: [], defaultChannel: manualChannel, rawDefaultChannel: manualChannel, effective: manualChannel };
+    }
+    const allLinks = links.byAccount.get(account.id) ?? [];
+    const rawDefaultChannel = allLinks.find((link) => link.is_default_publish)?.channel ?? manualChannel;
+    const accountLinks = allLinks.filter(
       (link) => platform.risk_level !== "high" || link.channel.kind === "extension" || link.channel.kind === "manual",
     );
     const defaultLink = accountLinks.find((link) => link.is_default_publish);
@@ -117,7 +122,7 @@ export function PublishDialog({
     }
     const overrideId = pickedChannel[platform.code];
     const effective = (overrideId ? list.find((c) => c.id === overrideId) : undefined) ?? defaultChannel;
-    return { options: list, defaultChannel, effective };
+    return { options: list, defaultChannel, rawDefaultChannel, effective };
   }
 
   const selected = ordered.filter((row) => chosen.has(row.platform.code) && row.variant.status === "approved");
@@ -188,8 +193,8 @@ export function PublishDialog({
           content_id: content.id,
           targets: selected.map((row) => {
             const account = accountFor(row.platform.code);
-            const { effective, defaultChannel } = channelOptionsFor(account, row.platform);
-            const override = effective && effective.id !== defaultChannel?.id ? effective.id : undefined;
+            const { effective, rawDefaultChannel } = channelOptionsFor(account, row.platform);
+            const override = effective && effective.id !== rawDefaultChannel?.id ? effective.id : undefined;
             return {
               platform: row.platform.code,
               account_id: account?.id,

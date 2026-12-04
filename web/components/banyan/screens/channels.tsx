@@ -208,24 +208,25 @@ export function ChannelsScreen() {
 
       {editing && <EditChannelModal channel={editing} onClose={() => setEditing(null)} />}
 
-      <ConfirmDelete
-        isOpen={disabling !== null}
-        onClose={() => setDisabling(null)}
-        title={t("channels.edit.disableTitle", { name: disabling?.name ?? "" })}
-        description={t("channels.edit.disableWarning")}
-        confirmLabel={t("channels.actions.disable")}
-        icon={RiPauseCircleLine}
-        onConfirm={async () => {
-          if (!disabling) return;
-          await api(`/channels/${encodeURIComponent(disabling.id)}`, {
-            method: "PATCH",
-            body: { enabled: false },
-          });
-          await client.invalidateQueries({ queryKey: keys.channels });
-          await client.invalidateQueries({ queryKey: keys.accountChannelsAll });
-          notify(t("channels.edit.disabledDone"));
-        }}
-      />
+      {disabling && (
+        <ConfirmDelete
+          isOpen
+          onClose={() => setDisabling(null)}
+          title={t("channels.edit.disableTitle", { name: disabling.name })}
+          description={t("channels.edit.disableWarning")}
+          confirmLabel={t("channels.actions.disable")}
+          icon={RiPauseCircleLine}
+          onConfirm={async () => {
+            await api(`/channels/${encodeURIComponent(disabling.id)}`, {
+              method: "PATCH",
+              body: { enabled: false },
+            });
+            await client.invalidateQueries({ queryKey: keys.channels });
+            await client.invalidateQueries({ queryKey: keys.accountChannelsAll });
+            notify(t("channels.edit.disabledDone"));
+          }}
+        />
+      )}
 
       {deleting && <DeleteChannelModal channel={deleting} onClose={() => setDeleting(null)} />}
     </>

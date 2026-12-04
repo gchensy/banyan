@@ -206,14 +206,17 @@ export function useChannels() {
 
 /**
  * One channel, optionally polled while a pairing dialog is open and waiting for the browser
- * extension to connect (stops immediately when `poll` flips false or the dialog unmounts).
+ * extension to connect (stops immediately when `poll` flips false, on error, or on unmount).
  */
-export function useChannel(id: string | null, { poll = false }: { poll?: boolean } = {}) {
+export function useChannel(
+  id: string | null,
+  { enabled = true, poll = false }: { enabled?: boolean; poll?: boolean } = {},
+) {
   return useQuery({
     queryKey: keys.channel(id ?? ""),
-    enabled: Boolean(id),
+    enabled: Boolean(id) && enabled,
     queryFn: ({ signal }) => api<Channel>(`/channels/${encodeURIComponent(id ?? "")}`, { signal }),
-    refetchInterval: poll ? POLL_MS : false,
+    refetchInterval: (query) => (poll && !query.state.error ? POLL_MS : false),
   });
 }
 

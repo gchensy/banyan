@@ -34,7 +34,7 @@ export function PublishScreen() {
   const jobs = useJobs(filter);
   const total = jobs.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const live = nextListPoll(jobs.data?.items) !== false;
+  const live = !jobs.isError && nextListPoll(jobs.data?.items) !== false;
 
   return (
     <>

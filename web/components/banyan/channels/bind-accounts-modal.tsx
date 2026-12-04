@@ -67,13 +67,21 @@ export function AccountBinder({
   }, [accounts, platforms]);
 
   if (accounts.length === 0) {
+    const toAccounts = appLink("/accounts");
     return (
       <EmptyState
         icon={RiUserAddLine}
         title={t("channels.bind.noAccountsTitle")}
         body={t("channels.bind.noAccountsBody")}
         action={
-          <ButtonLink size="small" {...appLink("/accounts")} onClick={() => onNavigate?.()}>
+          <ButtonLink
+            size="small"
+            href={toAccounts.href}
+            onClick={(event) => {
+              toAccounts.onClick(event);
+              if (event.defaultPrevented) onNavigate?.();
+            }}
+          >
             {t("channels.bind.toAccounts")}
           </ButtonLink>
         }
