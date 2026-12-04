@@ -825,6 +825,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Calendar
+         * @description Scheduled & published targets in ``[start, end)`` plus scheduled ideas in the covered days.
+         */
+        get: operations["get_calendar_api_v1_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/posts/{target_id}/metrics": {
         parameters: {
             query?: never;
@@ -1516,6 +1536,135 @@ export interface components {
             /** Contents */
             contents: number;
         };
+        /**
+         * CalendarIdeaOut
+         * @description A scheduled idea falling on a day within the requested calendar range.
+         */
+        CalendarIdeaOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped";
+            /** Topics */
+            topics: string[];
+            /** Score */
+            score: number | null;
+            /**
+             * Scheduled For
+             * Format: date
+             */
+            scheduled_for: string;
+        };
+        /** CalendarOut */
+        CalendarOut: {
+            /**
+             * Timezone
+             * @description BANYAN_TIMEZONE: day boundaries for ideas and calendar display
+             */
+            timezone: string;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Targets */
+            targets: components["schemas"]["CalendarTargetOut"][];
+            /** Ideas */
+            ideas: components["schemas"]["CalendarIdeaOut"][];
+        };
+        /**
+         * CalendarTargetOut
+         * @description One scheduled or published target positioned on the calendar.
+         */
+        CalendarTargetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Job Status
+             * @enum {string}
+             */
+            job_status: "scheduled" | "active" | "done" | "failed" | "cancelled";
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "dynamic" | "article" | "video";
+            /**
+             * Variant Id
+             * Format: uuid
+             */
+            variant_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high";
+            account: components["schemas"]["AccountRef"];
+            channel: components["schemas"]["ChannelRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "validating" | "filling" | "ready" | "awaiting_manual" | "submitting" | "unknown" | "success" | "failed" | "cancelled";
+            /**
+             * At
+             * Format: date-time
+             * @description Canonical UTC time: published_at for success, else scheduled_at
+             */
+            at: string;
+            /** Scheduled At */
+            scheduled_at: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Auto Submit */
+            auto_submit: boolean;
+            /**
+             * Reschedulable
+             * @description True when pending and draggable to another time
+             */
+            reschedulable: boolean;
+            /**
+             * Waiting For Review
+             * @description True when pending because the variant changed and awaits re-approval
+             */
+            waiting_for_review: boolean;
+            /** Post Url */
+            post_url: string | null;
+            /** Filled Url */
+            filled_url: string | null;
+            /** Error Code */
+            error_code: string | null;
+        };
         /** Cards */
         Cards: {
             /** Top */
@@ -1914,6 +2063,12 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "claimed" | "filled" | "failed" | "published" | "cancelled";
+            /**
+             * Scheduled
+             * @description True when the target was scheduled: notify first, open the publish tab on click
+             * @default false
+             */
+            scheduled: boolean;
             /** Payload */
             payload: {
                 [key: string]: unknown;
@@ -2803,6 +2958,16 @@ export interface components {
              */
             updated_at: string;
         };
+        /** TargetScheduleIn */
+        TargetScheduleIn: {
+            /** Scheduled At */
+            scheduled_at?: string | null;
+            /**
+             * Auto Submit
+             * @description Toggle auto-submit on a pending scheduled target (people only, low-risk, mcp/api)
+             */
+            auto_submit?: boolean | null;
+        };
         /** TargetSpecIn */
         TargetSpecIn: {
             /** Platform */
@@ -2817,6 +2982,11 @@ export interface components {
              * @description Default: the account's channel, else manual
              */
             channel_id?: string | null;
+            /**
+             * Scheduled At
+             * @description Override the job's scheduled_at for this target (docs/05 §6)
+             */
+            scheduled_at?: string | null;
             /**
              * Auto Submit
              * @description Submit at the scheduled time: people only, low-risk platforms, mcp/api channels
@@ -2849,6 +3019,8 @@ export interface components {
             account_name: string;
             /** State */
             state: string;
+            /** Scheduled At */
+            scheduled_at?: string | null;
             /** Error */
             error: string | null;
             /** Error Code */
@@ -5044,7 +5216,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ScheduleIn"];
+                "application/json": components["schemas"]["TargetScheduleIn"];
             };
         };
         responses: {
@@ -5222,6 +5394,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_api_v1_calendar_get: {
+        parameters: {
+            query: {
+                /** @description Inclusive range start (ISO 8601) */
+                start: string;
+                /** @description Exclusive range end (ISO 8601; max 93 days after start) */
+                end: string;
+                platform?: string | null;
+                account_id?: string | null;
+                state?: ("pending" | "validating" | "filling" | "ready" | "awaiting_manual" | "submitting" | "unknown" | "success" | "failed" | "cancelled") | null;
+                include_cancelled?: boolean;
+                include_ideas?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarOut"];
                 };
             };
             /** @description Validation Error */
