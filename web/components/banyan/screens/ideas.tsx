@@ -91,6 +91,7 @@ export function IdeasScreen() {
       notify(errorMessage(error, t), "info");
     } finally {
       void client.invalidateQueries({ queryKey: keys.ideasAll });
+      void client.invalidateQueries({ queryKey: keys.calendarAll });
     }
   }
 

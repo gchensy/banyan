@@ -3,9 +3,11 @@
 import {
   RiAlertFill,
   RiArrowGoForwardLine,
+  RiCalendarLine,
   RiCheckboxCircleLine,
   RiCloseCircleLine,
   RiExternalLinkLine,
+  RiFlashlightLine,
   RiLoader4Line,
   RiPencilLine,
   RiPlugLine,
@@ -17,11 +19,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
+import { Switch } from "@/components/base/switch/switch";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import { formatDateTime, fromLocalInput } from "@/lib/format";
-import type { MessageKey } from "@/lib/i18n/messages";
+import { formatDateTime, fromLocalInput, isFutureIso } from "@/lib/format";
+import type { Locale, MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
-import { waitingForReview } from "@/lib/publish";
+import { canAutoSubmit, isTargetReschedulable, waitingForReview } from "@/lib/publish";
 import { platformName, TERMINAL_STATES, type Platform, type Target } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 
@@ -29,12 +32,14 @@ import { AppLink } from "../link";
 import { PlatformMark } from "../platform-mark";
 import { FormError } from "../ui/form-error";
 import { Modal } from "../ui/modal";
+import { useNotice } from "../ui/notice";
 import { CANCELLABLE, TargetStateChip } from "./labels";
 import { targetErrorLines } from "./errors";
 import { forgetCopiedSteps, ManualPackage, packageOf } from "./manual-package";
 import { MetricsPanel } from "./metrics-panel";
+import { RescheduleTargetModal } from "./reschedule-modal";
 
-type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve";
+type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve" | "auto-submit";
 
 /** Log events the backend writes (services/publishing.py); an unknown one shows as written. */
 const EVENTS = new Set([
@@ -54,6 +59,7 @@ const EVENTS = new Set([
   "cancelled",
   "retry",
   "rescheduled",
+  "auto_submit_updated",
   "stale_payload",
   "missed",
   "due",
@@ -61,12 +67,19 @@ const EVENTS = new Set([
 ]);
 
 const KNOWN_UNFILLED_FIELDS = new Set(["title", "body", "tags", "media", "cover", "thread"]);
+const ISO_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
-function detailText(detail: unknown, t: ReturnType<typeof useI18n>["t"]): string {
+function detailText(detail: unknown, t: ReturnType<typeof useI18n>["t"], locale: Locale): string {
   if (detail == null) return "";
-  if (typeof detail === "string" || typeof detail === "number") return String(detail);
+  if (typeof detail === "string") {
+    return ISO_PREFIX.test(detail) ? formatDateTime(detail, locale) : detail;
+  }
+  if (typeof detail === "number") return String(detail);
   if (typeof detail === "object") {
     const obj = detail as Record<string, unknown>;
+    if (typeof obj.auto_submit === "boolean") {
+      return t(obj.auto_submit ? "publish.timeline.autoSubmitOn" : "publish.timeline.autoSubmitOff");
+    }
     if (Array.isArray(obj.unfilled)) {
       const names = obj.unfilled
         .filter((f): f is string => typeof f === "string")
@@ -95,11 +108,18 @@ export function TargetCard({
   onChange: (target: Target) => void;
 }) {
   const { t, locale } = useI18n();
+  const notify = useNotice();
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notPublished, setNotPublished] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const pkg = packageOf(target.payload);
   const errorLines = targetErrorLines(target, t);
+  const reviewPending = waitingForReview(target);
+  const reschedulable = isTargetReschedulable(target);
+  const hasFutureSchedule = isFutureIso(target.scheduled_at);
+  const autoSubmitEligible = reschedulable && canAutoSubmit(target.risk_level, target.channel?.kind, hasFutureSchedule);
+  const showAutoToggle = reschedulable && Boolean(target.scheduled_at) && (autoSubmitEligible || target.auto_submit);
 
   // The copy progress is only useful while the post still has to go out (docs/10 §7).
   useEffect(() => {
@@ -145,6 +165,23 @@ export function TargetCard({
     }
   }
 
+  async function toggleAutoSubmit(next: boolean) {
+    setBusy("auto-submit");
+    setError(null);
+    try {
+      const updated = await api<Target>(`/publish-targets/${encodeURIComponent(target.id)}`, {
+        method: "PATCH",
+        body: { auto_submit: next },
+      });
+      onChange(updated);
+      notify(t(next ? "publish.target.autoSubmitEnabled" : "publish.target.autoSubmitDisabled"));
+    } catch (err) {
+      setError(errorMessage(err, t));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <article
       id={`target-${target.id}`}
@@ -160,6 +197,12 @@ export function TargetCard({
             <span className="flex flex-wrap items-center gap-2 text-headline-medium text-text-primary">
               {name}
               <TargetStateChip state={target.state} />
+              {target.auto_submit && (
+                <Chip variant="caption" color="purple" className="gap-1">
+                  <RiFlashlightLine className="size-3.5" aria-hidden />
+                  {t("publish.target.autoSubmitBadge")}
+                </Chip>
+              )}
               {target.risk_level === "high" && (
                 <Chip variant="caption" color="orange">
                   {t("publish.risk.high")}
@@ -195,6 +238,17 @@ export function TargetCard({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          {reschedulable && (
+            <Button
+              size="small"
+              variant="secondary"
+              leadingIcon={RiCalendarLine}
+              disabled={busy !== null}
+              onClick={() => setRescheduling(true)}
+            >
+              {target.scheduled_at ? t("publish.target.reschedule") : t("publish.target.schedule")}
+            </Button>
+          )}
           {target.state === "ready" && (
             <Button
               size="small"
@@ -232,7 +286,7 @@ export function TargetCard({
 
       {!(target.state === "awaiting_manual" && pkg) && target.state !== "unknown" && <FormError message={error} />}
 
-      {waitingForReview(target) && (
+      {reviewPending && (
         <p className="flex flex-wrap items-center gap-2 rounded-xl bg-status-yellow-background px-3 py-2 text-body-2-medium text-status-yellow-text">
           {t("publish.target.changed")}
           <AppLink
@@ -300,10 +354,29 @@ export function TargetCard({
         </p>
       )}
 
-      {target.state === "pending" && !waitingForReview(target) && (
-        <p className="text-body-2-regular text-text-secondary">
-          {target.scheduled_at ? t("publish.target.pendingScheduled") : t("publish.target.pending")}
-        </p>
+      {target.state === "pending" && !reviewPending && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-background-primary-default px-3 py-2.5 shadow-2xs dark:bg-background-tertiary-default">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-body-2-medium text-text-primary">
+              {target.scheduled_at
+                ? t("publish.target.scheduled", { time: formatDateTime(target.scheduled_at, locale) })
+                : t("publish.target.pending")}
+            </span>
+            {target.scheduled_at && (
+              <span className="text-caption-1-regular text-text-tertiary">{t("publish.target.pendingScheduled")}</span>
+            )}
+          </div>
+          {showAutoToggle && (
+            <Switch
+              size="sm"
+              isSelected={target.auto_submit}
+              isDisabled={busy !== null || (!target.auto_submit && (!autoSubmitEligible || reviewPending))}
+              onChange={(checked) => void toggleAutoSubmit(checked)}
+            >
+              <span className="text-caption-1-medium text-text-primary">{t("publish.create.autoSubmit")}</span>
+            </Switch>
+          )}
+        </div>
       )}
 
       {target.state === "awaiting_manual" && pkg && (
@@ -408,13 +481,23 @@ export function TargetCard({
               <span className="text-text-primary">
                 {EVENTS.has(entry.event) ? t(`publish.event.${entry.event}` as MessageKey) : entry.event}
               </span>
-              {detailText(entry.detail, t) && (
-                <span className="break-all text-text-tertiary">{detailText(entry.detail, t)}</span>
+              {detailText(entry.detail, t, locale) && (
+                <span className="break-all text-text-tertiary">{detailText(entry.detail, t, locale)}</span>
               )}
             </li>
           ))}
         </ol>
       </details>
+
+      {rescheduling && (
+        <RescheduleTargetModal
+          target={target}
+          platform={platform}
+          waitingForReview={reviewPending}
+          onClose={() => setRescheduling(false)}
+          onSaved={onChange}
+        />
+      )}
 
       <Modal
         isOpen={notPublished}

@@ -3,6 +3,7 @@
 import {
   RiAlertFill,
   RiArrowLeftLine,
+  RiCalendarLine,
   RiCheckDoubleLine,
   RiCloseCircleLine,
   RiPencilLine,
@@ -26,6 +27,7 @@ import { ContentPerformance } from "../analytics/content-performance";
 import { AppLink, appLink } from "../link";
 import { PageHeader } from "../page";
 import { CANCELLABLE, JobStatusChip, STATE_ORDER, TARGET_STATE } from "../publish/labels";
+import { RescheduleJobModal } from "../publish/reschedule-modal";
 import { TargetCard } from "../publish/target-card";
 import type { ScreenProps } from "../routes";
 import { FormError } from "../ui/form-error";
@@ -47,6 +49,7 @@ export function PublishJobScreen({ params }: ScreenProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
 
   // Bring the highlighted target into view once it is on the page.
   const loaded = Boolean(job.data);
@@ -70,6 +73,7 @@ export function PublishJobScreen({ params }: ScreenProps) {
   function setJob(next: Job) {
     client.setQueryData(keys.job(next.id), next);
     void client.invalidateQueries({ queryKey: keys.jobsAll, predicate: (q) => q.queryKey[1] === "list" });
+    void client.invalidateQueries({ queryKey: keys.calendarAll });
     void client.invalidateQueries({ queryKey: keys.analyticsAll });
   }
 
@@ -109,6 +113,7 @@ export function PublishJobScreen({ params }: ScreenProps) {
   const data = job.data;
   // docs/05 §4: a batch confirm covers low and medium platforms only; high ones one by one.
   const batchable = data.targets.filter((x) => x.state === "ready" && x.risk_level !== "high");
+  const reschedulable = data.targets.some((x) => x.state === "pending");
   const cancellable = data.targets.some((x) => CANCELLABLE.has(x.state));
   const running = nextPoll(data) === POLL_MS;
   const active = hasActiveTargets(data);
@@ -197,6 +202,11 @@ export function PublishJobScreen({ params }: ScreenProps) {
             <ButtonLink variant="secondary" size="small" leadingIcon={RiPencilLine} {...appLink(`/contents/${data.content_id}`)}>
               {t("publish.job.openContent")}
             </ButtonLink>
+            {reschedulable && (
+              <Button variant="secondary" size="small" leadingIcon={RiCalendarLine} onClick={() => setRescheduling(true)}>
+                {data.scheduled_at ? t("publish.job.reschedule") : t("publish.job.schedule")}
+              </Button>
+            )}
             {cancellable && (
               <Button variant="secondary" size="small" leadingIcon={RiCloseCircleLine} onClick={() => setCancelling(true)}>
                 {t("publish.job.cancel")}
@@ -320,6 +330,10 @@ export function PublishJobScreen({ params }: ScreenProps) {
       ))}
 
       {data.targets.some((x) => x.state === "success") && <ContentPerformance contentId={data.content_id} />}
+
+      {rescheduling && (
+        <RescheduleJobModal job={data} onClose={() => setRescheduling(false)} onSaved={setJob} />
+      )}
 
       <Modal
         isOpen={cancelling}

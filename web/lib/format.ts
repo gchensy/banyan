@@ -103,3 +103,57 @@ export function fromLocalInput(value: string): string | null {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
+
+/** Local time of day (`HH:mm`) for an ISO instant. */
+export function formatTime(iso: string, locale: Locale): string {
+  return new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The browser's IANA time zone name, e.g. `Asia/Shanghai`. */
+export function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+/** Human-readable local time zone with UTC offset, e.g. `Asia/Shanghai (UTC+8)`. */
+export function localTimeZoneLabel(now = new Date()): string {
+  const tz = localTimeZone();
+  const offsetMin = -now.getTimezoneOffset();
+  if (tz === "UTC" && offsetMin === 0) return "UTC";
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  const utc = mins ? `UTC${sign}${hours}:${String(mins).padStart(2, "0")}` : `UTC${sign}${hours}`;
+  return `${tz} (${utc})`;
+}
+
+/** `YYYY-MM-DD` for a local Date. */
+export function localDayKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** `YYYY-MM-DD` of an ISO instant in the reader's local time zone. */
+export function isoToLocalDayKey(iso: string): string {
+  return localDayKey(new Date(iso));
+}
+
+/** True when an ISO timestamp is valid and strictly in the future. */
+export function isFutureIso(iso: string | null, now = Date.now()): boolean {
+  if (!iso) return false;
+  const ms = new Date(iso).getTime();
+  return !Number.isNaN(ms) && ms > now;
+}
+
+/**
+ * Move an ISO timestamp onto another local calendar day (`YYYY-MM-DD`) while keeping its original
+ * local clock time (hours & minutes). Used when dragging a scheduled target to another day.
+ */
+export function combineDayWithTimeFromIso(dayKey: string, originalIso: string | null, fallbackHour = 9): string {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const ref = originalIso ? new Date(originalIso) : null;
+  const validRef = ref && !Number.isNaN(ref.getTime()) ? ref : null;
+  const hours = validRef ? validRef.getHours() : fallbackHour;
+  const minutes = validRef ? validRef.getMinutes() : 0;
+  return new Date(y, m - 1, d, hours, minutes, 0, 0).toISOString();
+}

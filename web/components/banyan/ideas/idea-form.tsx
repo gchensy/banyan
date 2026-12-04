@@ -106,6 +106,7 @@ export function IdeaForm({
         notify(t("ideas.created"));
       }
       await client.invalidateQueries({ queryKey: keys.ideasAll });
+      void client.invalidateQueries({ queryKey: keys.calendarAll });
       onClose();
     } catch (err) {
       setError(errorMessage(err, t));
@@ -191,6 +192,7 @@ export function IdeaForm({
           onConfirm={async () => {
             await api(`/ideas/${idea.id}`, { method: "DELETE" });
             await client.invalidateQueries({ queryKey: keys.ideasAll });
+            void client.invalidateQueries({ queryKey: keys.calendarAll });
             notify(t("ideas.deleted"));
             onClose();
           }}

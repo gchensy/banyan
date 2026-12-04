@@ -39,7 +39,7 @@ export function CreateContent({
   onClose,
 }: {
   platforms: Platform[];
-  idea?: Idea;
+  idea?: Pick<Idea, "id" | "title">;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -80,7 +80,10 @@ export function CreateContent({
             method: "POST",
             body: { content_type: type, title: title.trim(), summary: "", body_md: "", platforms: codes },
           });
-      if (idea) void client.invalidateQueries({ queryKey: keys.ideasAll });
+      if (idea) {
+        void client.invalidateQueries({ queryKey: keys.ideasAll });
+        void client.invalidateQueries({ queryKey: keys.calendarAll });
+      }
       client.setQueryData(keys.content(content.id), content);
       await client.invalidateQueries({ queryKey: keys.contentsAll });
       onClose();

@@ -52,6 +52,9 @@ export type JobSummary = Schemas["JobSummary"];
 export type JobStatus = Job["status"];
 export type Target = Schemas["TargetOut"];
 export type TargetState = Target["state"];
+export type CalendarData = Schemas["CalendarOut"];
+export type CalendarTarget = Schemas["CalendarTargetOut"];
+export type CalendarIdea = Schemas["CalendarIdeaOut"];
 export type Snapshot = Schemas["SnapshotOut"];
 export type Performance = Schemas["PerformanceOut"];
 export type PerformanceWindow = Performance["window"];
@@ -114,6 +117,8 @@ export const keys = {
   jobs: (filter: JobFilter) => ["publish-jobs", "list", filter] as const,
   jobsAll: ["publish-jobs"] as const,
   job: (id: string) => ["publish-jobs", "one", id] as const,
+  calendarAll: ["calendar"] as const,
+  calendar: (filter: CalendarFilter) => ["calendar", filter] as const,
   metrics: (targetId: string) => ["metrics", targetId] as const,
   performance: (contentId: string, window: PerformanceWindow) => ["analytics", "performance", contentId, window] as const,
   analyticsAll: ["analytics"] as const,
@@ -350,6 +355,37 @@ export function useJob(id: string) {
       return nextPoll(job);
     },
     refetchOnWindowFocus: (query) => hasActiveTargets(query.state.data),
+  });
+}
+
+export interface CalendarFilter {
+  start: string;
+  end: string;
+  platform: string | null;
+  account_id: string | null;
+  state: TargetState | null;
+  include_cancelled: boolean;
+  include_ideas: boolean;
+}
+
+/** Scheduled & published targets plus scheduled ideas in half-open `[start, end)` (docs/09 §2). */
+export function useCalendar(filter: CalendarFilter) {
+  return useQuery({
+    queryKey: keys.calendar(filter),
+    queryFn: ({ signal }) =>
+      api<CalendarData>(
+        `/calendar${searchParams({
+          start: filter.start,
+          end: filter.end,
+          platform: filter.platform,
+          account_id: filter.account_id,
+          state: filter.state,
+          include_cancelled: filter.include_cancelled,
+          include_ideas: filter.include_ideas,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
   });
 }
 

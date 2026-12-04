@@ -1,16 +1,18 @@
 "use client";
 
-import { RiAlertFill, RiPlugLine, RiSendPlaneLine, RiWifiOffLine } from "@remixicon/react";
+import { RiAlertFill, RiFlashlightLine, RiPlugLine, RiSendPlaneLine, RiTimeLine, RiWifiOffLine } from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Input } from "@/components/base/input/input";
+import { Switch } from "@/components/base/switch/switch";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import { fromLocalInput, toLocalInput } from "@/lib/format";
+import { fromLocalInput, isFutureIso, localTimeZoneLabel, toLocalInput } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
+import { canAutoSubmit } from "@/lib/publish";
 import {
   keys,
   platformName,
@@ -75,8 +77,12 @@ export function PublishDialog({
   const [pickedChannel, setPickedChannel] = useState<Record<string, string>>({});
   const [scheduled, setScheduled] = useState(false);
   const [when, setWhen] = useState(() => toLocalInput(new Date(Date.now() + 60 * 60_000)));
+  const [customSchedule, setCustomSchedule] = useState<Set<string>>(() => new Set());
+  const [targetWhen, setTargetWhen] = useState<Record<string, string>>({});
+  const [autoSubmitMap, setAutoSubmitMap] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tzLabel = useMemo(() => localTimeZoneLabel(), []);
 
   const manualChannel = channels.data?.find((c) => c.built_in && c.kind === "manual");
 
@@ -127,7 +133,23 @@ export function PublishDialog({
 
   const selected = ordered.filter((row) => chosen.has(row.platform.code) && row.variant.status === "approved");
   const missingAccount = selected.find((row) => !accountFor(row.platform.code));
+  const now = Date.now();
   const whenIso = scheduled ? fromLocalInput(when) : null;
+  const whenInPast = scheduled && Boolean(whenIso) && !isFutureIso(whenIso, now);
+  const whenInvalid = scheduled && (!whenIso || whenInPast);
+
+  function targetScheduleState(code: string, checkNow = now) {
+    const hasCustom = customSchedule.has(code);
+    const customIso = hasCustom ? fromLocalInput(targetWhen[code] ?? "") : null;
+    const customInPast = hasCustom && Boolean(customIso) && !isFutureIso(customIso, checkNow);
+    const customInvalid = hasCustom && (!customIso || customInPast);
+    const effectiveIso = hasCustom ? customIso : whenIso;
+    const effectiveValid = hasCustom ? !customInvalid : !whenInvalid;
+    return { hasCustom, customIso, customInPast, customInvalid, effectiveIso, effectiveValid };
+  }
+
+  const anyCustomInvalid = selected.some((row) => targetScheduleState(row.platform.code).customInvalid);
+  const hasAnyCustomSchedule = selected.some((row) => customSchedule.has(row.platform.code));
 
   const selectedChannels = selected
     .map((row) => {
@@ -182,7 +204,23 @@ export function PublishDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!selected.length || missingAccount || (scheduled && !whenIso)) return;
+    const submitNow = Date.now();
+    const submitJobIso = scheduled ? fromLocalInput(when) : null;
+    if (!selected.length || missingAccount) return;
+    if (scheduled && (!submitJobIso || !isFutureIso(submitJobIso, submitNow))) {
+      setError(t("errors.SCHEDULE_IN_PAST"));
+      return;
+    }
+    for (const row of selected) {
+      if (customSchedule.has(row.platform.code)) {
+        const customIso = fromLocalInput(targetWhen[row.platform.code] ?? "");
+        if (!customIso || !isFutureIso(customIso, submitNow)) {
+          const name = platformName(row.platform, row.platform.code, locale);
+          setError(`${name}${t("common.colon")}${t("errors.SCHEDULE_IN_PAST")}`);
+          return;
+        }
+      }
+    }
     setBusy(true);
     setError(null);
     try {
@@ -195,17 +233,25 @@ export function PublishDialog({
             const account = accountFor(row.platform.code);
             const { effective, rawDefaultChannel } = channelOptionsFor(account, row.platform);
             const override = effective && effective.id !== rawDefaultChannel?.id ? effective.id : undefined;
+            const customIso = customSchedule.has(row.platform.code)
+              ? fromLocalInput(targetWhen[row.platform.code] ?? "")
+              : null;
+            const effectiveIso = customIso ?? submitJobIso;
+            const allowAuto = canAutoSubmit(row.platform.risk_level, effective?.kind, isFutureIso(effectiveIso, submitNow));
             return {
               platform: row.platform.code,
               account_id: account?.id,
               ...(override ? { channel_id: override } : {}),
+              ...(customIso ? { scheduled_at: customIso } : {}),
+              auto_submit: allowAuto ? Boolean(autoSubmitMap[row.platform.code]) : false,
             };
           }),
-          scheduled_at: whenIso,
+          scheduled_at: submitJobIso,
         },
       });
       client.setQueryData(keys.job(job.id), job);
       void client.invalidateQueries({ queryKey: keys.jobsAll });
+      void client.invalidateQueries({ queryKey: keys.calendarAll });
       void client.invalidateQueries({ queryKey: keys.analyticsAll });
       onClose();
       navigate(`/publish/${job.id}`);
@@ -238,6 +284,12 @@ export function PublishDialog({
               on &&
               effective?.kind === "extension" &&
               (!effective.enabled || effective.health_status !== "ok" || !effective.paired_at);
+            const sched = targetScheduleState(platform.code);
+            const autoEligible =
+              on &&
+              Boolean(account) &&
+              canAutoSubmit(platform.risk_level, effective?.kind, Boolean(sched.effectiveIso) && sched.effectiveValid);
+            const showSubRow = on && Boolean(account);
             return (
               <div
                 key={platform.code}
@@ -295,35 +347,103 @@ export function PublishDialog({
                     )}
                   </div>
                 </div>
-                {showChannelSelect && (
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-separator-border pt-2">
-                    {extUnhealthy && (
-                      <Chip variant="caption" color={effective?.health_status === "down" || !effective?.enabled ? "rose" : "yellow"}>
-                        {!effective?.enabled
-                          ? t("channels.disabled")
-                          : !effective?.paired_at
-                            ? t("publish.target.channelUnpaired")
-                            : effective.health_status === "down"
-                              ? t("publish.target.channelOffline")
-                              : t("publish.target.channelDegraded")}
-                      </Chip>
+                {showSubRow && (
+                  <div className="flex flex-col gap-2 border-t border-separator-border pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Checkbox
+                        isSelected={sched.hasCustom}
+                        onChange={(enabled) => {
+                          setCustomSchedule((previous) => {
+                            const next = new Set(previous);
+                            if (enabled) next.add(platform.code);
+                            else next.delete(platform.code);
+                            return next;
+                          });
+                          if (enabled && !targetWhen[platform.code]) {
+                            setTargetWhen((previous) => ({
+                              ...previous,
+                              [platform.code]: scheduled && when ? when : toLocalInput(new Date(Date.now() + 60 * 60_000)),
+                            }));
+                          }
+                          setError(null);
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1 text-caption-1-medium text-text-secondary">
+                          <RiTimeLine className="size-3.5" aria-hidden />
+                          {t("publish.create.customTime")}
+                        </span>
+                      </Checkbox>
+                      {showChannelSelect && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {extUnhealthy && (
+                            <Chip variant="caption" color={effective?.health_status === "down" || !effective?.enabled ? "rose" : "yellow"}>
+                              {!effective?.enabled
+                                ? t("channels.disabled")
+                                : !effective?.paired_at
+                                  ? t("publish.target.channelUnpaired")
+                                  : effective.health_status === "down"
+                                    ? t("publish.target.channelOffline")
+                                    : t("publish.target.channelDegraded")}
+                            </Chip>
+                          )}
+                          <SelectField
+                            size="sm"
+                            className="w-56"
+                            aria-label={t("publish.create.channelLabel", {
+                              platform: platformName(platform, platform.code, locale),
+                            })}
+                            value={effective?.id ?? null}
+                            onChange={(id) => setPickedChannel((previous) => ({ ...previous, [platform.code]: id }))}
+                            options={chOptions.map((c) => {
+                              const label = channelDisplayName(c, t);
+                              return {
+                                id: c.id,
+                                label: c.id === defaultChannel?.id ? t("publish.create.channelDefault", { name: label }) : label,
+                              };
+                            })}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    {sched.hasCustom && (
+                      <Input
+                        size="small"
+                        type="datetime-local"
+                        aria-label={t("publish.create.customTimeAria", {
+                          platform: platformName(platform, platform.code, locale),
+                        })}
+                        value={targetWhen[platform.code] ?? ""}
+                        onChange={(value) => {
+                          setTargetWhen((previous) => ({ ...previous, [platform.code]: value }));
+                          setError(null);
+                        }}
+                        hint={
+                          sched.customInPast
+                            ? t("errors.SCHEDULE_IN_PAST")
+                            : t("publish.create.customTimeHint", { tz: tzLabel })
+                        }
+                        isInvalid={sched.customInvalid}
+                      />
                     )}
-                    <SelectField
-                      size="sm"
-                      className="w-56"
-                      aria-label={t("publish.create.channelLabel", {
-                        platform: platformName(platform, platform.code, locale),
-                      })}
-                      value={effective?.id ?? null}
-                      onChange={(id) => setPickedChannel((previous) => ({ ...previous, [platform.code]: id }))}
-                      options={chOptions.map((c) => {
-                        const label = channelDisplayName(c, t);
-                        return {
-                          id: c.id,
-                          label: c.id === defaultChannel?.id ? t("publish.create.channelDefault", { name: label }) : label,
-                        };
-                      })}
-                    />
+                    {autoEligible && (
+                      <div className="flex flex-col gap-0.5 rounded-lg bg-background-secondary-default px-2.5 py-2">
+                        <Switch
+                          size="sm"
+                          isSelected={Boolean(autoSubmitMap[platform.code])}
+                          onChange={(checked) =>
+                            setAutoSubmitMap((previous) => ({ ...previous, [platform.code]: checked }))
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1 text-caption-1-medium text-text-primary">
+                            <RiFlashlightLine className="size-3.5 text-status-purple-text" aria-hidden />
+                            {t("publish.create.autoSubmit")}
+                          </span>
+                        </Switch>
+                        <span className="text-caption-1-regular text-text-tertiary">
+                          {t("publish.create.autoSubmitHint")}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -387,7 +507,13 @@ export function PublishDialog({
         )}
 
         <div className="flex flex-col gap-2">
-          <Checkbox isSelected={scheduled} onChange={setScheduled}>
+          <Checkbox
+            isSelected={scheduled}
+            onChange={(value) => {
+              setScheduled(value);
+              setError(null);
+            }}
+          >
             {t("publish.create.schedule")}
           </Checkbox>
           {scheduled && (
@@ -395,10 +521,18 @@ export function PublishDialog({
               type="datetime-local"
               aria-label={t("publish.create.when")}
               value={when}
-              onChange={setWhen}
-              hint={t("publish.create.whenHint")}
-              isInvalid={!whenIso}
+              onChange={(value) => {
+                setWhen(value);
+                setError(null);
+              }}
+              hint={whenInPast ? t("errors.SCHEDULE_IN_PAST") : t("publish.create.whenHintTz", { tz: tzLabel })}
+              isInvalid={whenInvalid}
             />
+          )}
+          {!scheduled && hasAnyCustomSchedule && (
+            <p className="text-caption-1-regular text-text-tertiary">
+              {t("publish.create.customOnlyNote", { tz: tzLabel })}
+            </p>
           )}
         </div>
 
@@ -419,7 +553,7 @@ export function PublishDialog({
           <Button
             type="submit"
             leadingIcon={RiSendPlaneLine}
-            disabled={busy || !selected.length || Boolean(missingAccount) || (scheduled && !whenIso)}
+            disabled={busy || !selected.length || Boolean(missingAccount) || whenInvalid || anyCustomInvalid}
           >
             {busy ? t("common.saving") : t("publish.create.submit", { count: selected.length })}
           </Button>

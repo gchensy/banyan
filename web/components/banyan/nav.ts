@@ -1,5 +1,6 @@
 import {
   RiBookmarkLine,
+  RiCalendarLine,
   RiDashboardLine,
   RiFileList3Line,
   RiGalleryLine,
@@ -27,6 +28,7 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { href: "/", label: "nav.overview", icon: RiDashboardLine },
   { href: "/contents", label: "nav.contents", icon: RiFileList3Line },
+  { href: "/calendar", label: "nav.calendar", icon: RiCalendarLine },
   { href: "/publish", label: "nav.publish", icon: RiSendPlaneLine },
   { href: "/ideas", label: "nav.ideas", icon: RiLightbulbLine },
   { href: "/bookmarks", label: "nav.bookmarks", icon: RiBookmarkLine },

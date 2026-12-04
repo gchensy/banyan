@@ -1,6 +1,6 @@
 "use client";
 
-import { RiFileList3Line, RiFilterOffLine, RiSendPlaneLine } from "@remixicon/react";
+import { RiCalendarLine, RiFileList3Line, RiFilterOffLine, RiSendPlaneLine } from "@remixicon/react";
 import { useRef, useState } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
@@ -52,16 +52,21 @@ export function PublishScreen() {
           </span>
         }
         actions={
-          <SelectField
-            size="sm"
-            className="w-44"
-            value={status ?? ALL}
-            onChange={(value) => setStatus(value === ALL ? null : (value as JobStatus))}
-            options={[
-              { id: ALL, label: t("publish.allStatuses") },
-              ...JOB_STATUSES.map((id) => ({ id, label: t(JOB_STATUS[id].label) })),
-            ]}
-          />
+          <>
+            <ButtonLink variant="secondary" size="small" leadingIcon={RiCalendarLine} {...appLink("/calendar")}>
+              {t("nav.calendar")}
+            </ButtonLink>
+            <SelectField
+              size="sm"
+              className="w-44"
+              value={status ?? ALL}
+              onChange={(value) => setStatus(value === ALL ? null : (value as JobStatus))}
+              options={[
+                { id: ALL, label: t("publish.allStatuses") },
+                ...JOB_STATUSES.map((id) => ({ id, label: t(JOB_STATUS[id].label) })),
+              ]}
+            />
+          </>
         }
       />
       {jobs.isPending ? (
