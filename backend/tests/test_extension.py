@@ -234,7 +234,8 @@ def test_fill_in_the_browser_then_publish_by_hand(client: TestClient, db: Databa
     assert (
         payload["body"] == "Banyan 0.1 发布"
         and payload["publish_url"]
-        and isinstance(payload["fields"], list)
+        # X's dynamic page: the fields the spike verified (docs/05 §5.2).
+        and payload["fields"] == ["body", "media"]
     )
     assert claim(client, ext)[0]["id"] == task["id"]  # still there until it is reported
 

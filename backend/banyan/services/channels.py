@@ -128,8 +128,8 @@ def link_accounts(
     """Put the caller's own accounts on a browser-extension channel (docs/09 §2). The extension cannot
     list a platform's accounts, so there is no discovery step: the person says which accounts their
     browser is signed in to. An account with no default publish channel yet gets this one. Any platform
-    may be linked: where the registry lists no ``extension_fills`` the extension only opens the publish
-    page, and the person fills it from the copy buttons as with the manual channel."""
+    may be linked: where the registry lists no ``extension_fills`` for a content type the extension only
+    opens the publish page, and the person fills it from the copy buttons as with the manual channel."""
     channel = get_channel(session, actor, channel_id)
     if channel.kind != "extension":
         raise ApiError(422, "NOT_EXTENSION", "Only a browser-extension channel takes accounts this way")

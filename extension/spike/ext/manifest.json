@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Banyan fill spike (dev only)",
+  "version": "0.0.2",
+  "description": "Throwaway probe for Banyan's P2 spike: tries filling publish pages with test data. Never clicks publish.",
+  "host_permissions": [
+    "https://creator.xiaohongshu.com/*",
+    "https://x.com/*",
+    "https://t.bilibili.com/*",
+    "https://member.bilibili.com/*",
+    "https://zhuanlan.zhihu.com/*",
+    "http://127.0.0.1:8021/*"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://creator.xiaohongshu.com/*",
+        "https://x.com/*",
+        "https://t.bilibili.com/*",
+        "https://member.bilibili.com/*",
+        "https://zhuanlan.zhihu.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Banyan spike"
+  },
+  "permissions": [
+    "scripting"
+  ]
+}
