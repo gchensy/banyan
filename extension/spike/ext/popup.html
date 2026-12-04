@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body { font: 13px system-ui, sans-serif; width: 320px; margin: 12px; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  button { display: block; width: 100%; margin: 4px 0; padding: 6px; text-align: left; cursor: pointer; }
+  #status { margin: 8px 0; color: #555; }
+  .warn { color: #b45309; margin-top: 8px; }
+</style>
+<h1>Banyan 预填 spike（开发用）</h1>
+<div id="status">检查本地 spike 服务…</div>
+<button data-url="https://creator.xiaohongshu.com/publish/publish?from=menu&target=image">小红书 · 图文</button>
+<button data-url="https://creator.xiaohongshu.com/publish/publish?from=menu&target=video">小红书 · 视频</button>
+<button data-url="https://x.com/compose/post">X · 发帖</button>
+<button data-url="https://t.bilibili.com/">B站 · 动态</button>
+<button data-url="https://member.bilibili.com/platform/upload/video/frame">B站 · 视频投稿</button>
+<button data-url="https://member.bilibili.com/platform/upload/text/edit">B站 · 专栏</button>
+<button data-url="https://zhuanlan.zhihu.com/write">知乎 · 写文章</button>
+<button id="all">全部打开</button>
+<div class="warn">只填不发：这个扩展从不点"发布"。测试完请直接关掉标签页，不要发布。</div>
+<script src="popup.js"></script>
