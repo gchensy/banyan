@@ -1,0 +1,5 @@
+# Build outputs (scripts/build-desktop.sh)
+.build/
+dist/
+release/
+resources/sidecar/

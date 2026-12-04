@@ -8,7 +8,9 @@ import {
   RiExternalLinkLine,
   RiLoader4Line,
   RiPencilLine,
+  RiPlugLine,
   RiSendPlaneLine,
+  RiWifiOffLine,
 } from "@remixicon/react";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -20,7 +22,7 @@ import { formatDateTime, fromLocalInput } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
 import { waitingForReview } from "@/lib/publish";
-import { platformName, type Platform, type Target } from "@/lib/queries";
+import { platformName, TERMINAL_STATES, type Platform, type Target } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 
 import { AppLink } from "../link";
@@ -58,11 +60,20 @@ const EVENTS = new Set([
   "warning",
 ]);
 
-function detailText(detail: unknown): string {
+const KNOWN_UNFILLED_FIELDS = new Set(["title", "body", "tags", "media", "cover", "thread"]);
+
+function detailText(detail: unknown, t: ReturnType<typeof useI18n>["t"]): string {
   if (detail == null) return "";
   if (typeof detail === "string" || typeof detail === "number") return String(detail);
   if (typeof detail === "object") {
-    return Object.entries(detail as Record<string, unknown>)
+    const obj = detail as Record<string, unknown>;
+    if (Array.isArray(obj.unfilled)) {
+      const names = obj.unfilled
+        .filter((f): f is string => typeof f === "string")
+        .map((f) => (KNOWN_UNFILLED_FIELDS.has(f) ? t(`publish.extensionFilled.field.${f}` as MessageKey) : f));
+      if (names.length > 0) return t("publish.timeline.unfilled", { fields: names.join(t("common.listSeparator")) });
+    }
+    return Object.entries(obj)
       .map(([key, value]) => `${key}: ${String(value)}`)
       .join(", ");
   }
@@ -95,6 +106,20 @@ export function TargetCard({
     if (target.state === "success" || target.state === "cancelled") forgetCopiedSteps(target.id);
   }, [target.state, target.id]);
   const name = platformName(platform, target.platform_code, locale);
+  const isExtension = target.channel?.kind === "extension";
+  const channelHealth = target.channel?.health_status ?? "unknown";
+  const active = !TERMINAL_STATES.has(target.state);
+  const channelUnhealthy =
+    active &&
+    Boolean(target.channel) &&
+    target.channel?.kind !== "manual" &&
+    (isExtension ? channelHealth !== "ok" : channelHealth === "down" || channelHealth === "degraded");
+  const showChannelSettingsOnFail =
+    target.state === "failed" &&
+    (isExtension ||
+      target.error_code === "EXTENSION_OFFLINE" ||
+      target.error_code === "CHANNEL_DOWN" ||
+      target.error_code === "CHANNEL_DISABLED");
   const profile =
     platform && target.account.handle
       ? platform.profile_url_template.replace("{handle}", encodeURIComponent(target.account.handle.replace(/^@/, "")))
@@ -138,6 +163,23 @@ export function TargetCard({
               {target.risk_level === "high" && (
                 <Chip variant="caption" color="orange">
                   {t("publish.risk.high")}
+                </Chip>
+              )}
+              {isExtension && active && channelHealth === "down" && (
+                <Chip variant="caption" color="rose" className="gap-1">
+                  <RiWifiOffLine className="size-3.5" aria-hidden />
+                  {t("publish.target.channelOffline")}
+                </Chip>
+              )}
+              {isExtension && active && channelHealth === "degraded" && (
+                <Chip variant="caption" color="yellow" className="gap-1">
+                  <RiAlertFill className="size-3.5" aria-hidden />
+                  {t("publish.target.channelDegraded")}
+                </Chip>
+              )}
+              {isExtension && active && channelHealth === "unknown" && (
+                <Chip variant="caption" color="yellow">
+                  {t("publish.target.channelUnpaired")}
                 </Chip>
               )}
             </span>
@@ -188,7 +230,7 @@ export function TargetCard({
         </div>
       </header>
 
-      {target.state !== "awaiting_manual" && target.state !== "unknown" && <FormError message={error} />}
+      {!(target.state === "awaiting_manual" && pkg) && target.state !== "unknown" && <FormError message={error} />}
 
       {waitingForReview(target) && (
         <p className="flex flex-wrap items-center gap-2 rounded-xl bg-status-yellow-background px-3 py-2 text-body-2-medium text-status-yellow-text">
@@ -203,10 +245,58 @@ export function TargetCard({
         </p>
       )}
 
+      {channelUnhealthy && target.channel && (
+        <div
+          role="alert"
+          className={cx(
+            "flex flex-wrap items-start justify-between gap-2 rounded-xl px-3 py-2.5 text-body-2-medium",
+            channelHealth === "down"
+              ? "bg-status-orange-background text-status-orange-text"
+              : "bg-status-yellow-background text-status-yellow-text",
+          )}
+        >
+          <span className="flex min-w-0 flex-1 items-start gap-2">
+            {channelHealth === "down" ? (
+              <RiWifiOffLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+            ) : (
+              <RiAlertFill className="mt-0.5 size-4 shrink-0" aria-hidden />
+            )}
+            <span>
+              {isExtension
+                ? channelHealth === "down"
+                  ? t(
+                      target.state === "awaiting_manual"
+                        ? "publish.target.extensionOfflineManualAlert"
+                        : "publish.target.extensionOfflineAlert",
+                    )
+                  : channelHealth === "degraded"
+                    ? t("publish.target.extensionDegradedAlert", { name: target.channel.name })
+                    : t("publish.target.extensionUnpairedAlert", { name: target.channel.name })
+                : t("publish.target.channelUnhealthyAlert", { name: target.channel.name })}
+            </span>
+          </span>
+          <AppLink
+            href="/settings/channels"
+            className="inline-flex shrink-0 items-center gap-1 underline underline-offset-2"
+          >
+            <RiPlugLine className="size-4" aria-hidden />
+            {t("publish.target.checkChannelSettings")}
+          </AppLink>
+        </div>
+      )}
+
       {(target.state === "filling" || target.state === "submitting" || target.state === "validating") && (
         <p className="flex items-center gap-2 text-body-2-regular text-text-secondary">
           <RiLoader4Line className="size-4 animate-spin" aria-hidden />
-          {t(target.state === "submitting" ? "publish.target.submitting" : "publish.target.filling")}
+          {target.state === "submitting"
+            ? t("publish.target.submitting")
+            : target.state === "filling" && isExtension
+              ? t(
+                  channelHealth === "down" || channelHealth === "unknown"
+                    ? "publish.target.fillingExtensionOffline"
+                    : "publish.target.fillingExtension",
+                )
+              : t("publish.target.filling")}
         </p>
       )}
 
@@ -220,6 +310,7 @@ export function TargetCard({
         <ManualPackage
           target={target}
           pkg={pkg}
+          platform={platform}
           busy={busy === "manual-done"}
           error={error}
           onDone={(postUrl, publishedAt) =>
@@ -288,11 +379,22 @@ export function TargetCard({
       )}
 
       {target.state === "failed" && errorLines.length > 0 && (
-        <ul className="flex flex-col gap-1 rounded-xl bg-status-rose-background px-3 py-2 text-body-2-medium text-status-rose-text">
-          {errorLines.map((line, i) => (
-            <li key={i}>{line}</li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-2 rounded-xl bg-status-rose-background px-3 py-2 text-body-2-medium text-status-rose-text">
+          <ul className="flex flex-col gap-1">
+            {errorLines.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+          {showChannelSettingsOnFail && (
+            <AppLink
+              href="/settings/channels"
+              className="inline-flex items-center gap-1 self-start text-caption-1-medium underline underline-offset-2"
+            >
+              <RiPlugLine className="size-3.5" aria-hidden />
+              {t("publish.target.checkChannelSettings")}
+            </AppLink>
+          )}
+        </div>
       )}
 
       <details className="group">
@@ -306,7 +408,9 @@ export function TargetCard({
               <span className="text-text-primary">
                 {EVENTS.has(entry.event) ? t(`publish.event.${entry.event}` as MessageKey) : entry.event}
               </span>
-              {detailText(entry.detail) && <span className="break-all text-text-tertiary">{detailText(entry.detail)}</span>}
+              {detailText(entry.detail, t) && (
+                <span className="break-all text-text-tertiary">{detailText(entry.detail, t)}</span>
+              )}
             </li>
           ))}
         </ol>

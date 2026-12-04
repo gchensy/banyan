@@ -4,11 +4,13 @@ import { RiFileList3Line, RiFilterOffLine, RiSendPlaneLine } from "@remixicon/re
 import { useRef, useState } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
+import { StatusDot } from "@/components/base/badges/status-dot";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Pagination } from "@/components/base/pagination/pagination";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
 import { formatDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
+import { nextListPoll } from "@/lib/publish";
 import { JOB_STATUSES, useJobs, type JobFilter, type JobStatus, type TargetState } from "@/lib/queries";
 import { cx } from "@/utils/cx";
 
@@ -32,12 +34,23 @@ export function PublishScreen() {
   const jobs = useJobs(filter);
   const total = jobs.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const live = !jobs.isError && nextListPoll(jobs.data?.items) !== false;
 
   return (
     <>
       <PageHeader
         title={t("publish.title")}
-        subtitle={t("publish.subtitle")}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{t("publish.subtitle")}</span>
+            {live && (
+              <span className="inline-flex items-center gap-1.5 text-caption-1-medium text-text-secondary">
+                <StatusDot color="green" />
+                {t("publish.job.live")}
+              </span>
+            )}
+          </span>
+        }
         actions={
           <SelectField
             size="sm"

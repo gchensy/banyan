@@ -356,7 +356,10 @@ function useDescribe(lookup: Lookup) {
     if (meta.agent_direct === true) out.push(t("audit.meta.agentDirect"));
     if (meta.agent_modified === true) out.push(t("audit.meta.agentModified"));
     if (meta.outcome === "success" || meta.outcome === "failed") out.push(t(`audit.meta.outcome.${meta.outcome}`));
-    if (typeof meta.kind === "string") out.push(labelOr(t, `materials.kind.${meta.kind}`, meta.kind));
+    if (typeof meta.kind === "string") {
+      const prefix = entry.target_type === "channel" ? "channels.kind" : "materials.kind";
+      out.push(labelOr(t, `${prefix}.${meta.kind}`, meta.kind));
+    }
     if (Array.isArray(meta.fields)) {
       const names = meta.fields.map((field) => labelOr(t, `fields.${String(field)}`, String(field)));
       out.push(t("audit.meta.fields", { fields: names.join(t("common.listSeparator")) }));

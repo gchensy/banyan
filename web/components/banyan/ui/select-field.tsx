@@ -13,6 +13,7 @@ export interface Option {
 /** A labelled BoardUI select over plain string options (as in kivi-ui). */
 export function SelectField({
   label,
+  "aria-label": ariaLabel,
   value,
   onChange,
   options,
@@ -22,6 +23,7 @@ export function SelectField({
   size = "md",
 }: {
   label?: string;
+  "aria-label"?: string;
   value: string | null;
   onChange: (value: string) => void;
   options: Option[];
@@ -34,7 +36,7 @@ export function SelectField({
     <div className={cx("flex min-w-0 flex-col gap-1", className)}>
       {label && <span className="text-body-medium text-text-primary">{label}</span>}
       <Select
-        aria-label={label ?? options[0]?.label}
+        aria-label={ariaLabel ?? label ?? options[0]?.label}
         size={size}
         selectedKey={value as Key | null}
         onSelectionChange={(key) => key !== null && onChange(String(key))}

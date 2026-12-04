@@ -1,0 +1,27 @@
+{
+  "name": "banyan-desktop",
+  "productName": "Banyan",
+  "version": "0.1.0",
+  "description": "Banyan: self-hosted, agent-friendly social media manager",
+  "author": "Banyan contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/gchensy/banyan",
+  "desktopName": "banyan-desktop.desktop",
+  "private": true,
+  "main": "dist/main.js",
+  "packageManager": "pnpm@11.28.9",
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "node scripts/bundle.mjs && electron .",
+    "dist": "node scripts/bundle.mjs && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.1",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^5"
+  }
+}

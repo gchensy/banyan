@@ -5,15 +5,21 @@
  * changed filter is a different cache entry and a mutation can invalidate a whole family by prefix.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { api, ApiError, searchParams, type Schemas } from "./api";
-import { nextPoll } from "./publish";
+import { hasActiveJobs, hasActiveTargets, nextListPoll, nextPoll, POLL_MS } from "./publish";
 import type { Locale } from "./i18n/messages";
 
 export type Me = Schemas["MeOut"];
 export type Platform = Schemas["PlatformOut"];
 export type Account = Schemas["AccountOut"];
+export type Channel = Schemas["ChannelOut"];
+export type ChannelKind = Channel["kind"];
+export type ChannelHealth = Channel["health_status"];
+export type ChannelCreated = Schemas["ChannelCreatedOut"];
+export type Pairing = Schemas["PairingOut"];
+export type AccountChannel = Schemas["AccountChannelOut"];
 export type Material = Schemas["MaterialOut"];
 export type MaterialKind = Material["kind"];
 export type License = Material["license"];
@@ -96,6 +102,10 @@ export const keys = {
   setup: ["auth", "setup"] as const,
   platforms: ["platforms"] as const,
   accounts: ["accounts"] as const,
+  channels: ["channels"] as const,
+  channel: (id: string) => ["channels", "one", id] as const,
+  accountChannelsAll: ["account-channels"] as const,
+  accountChannels: (accountId: string) => ["account-channels", accountId] as const,
   materials: (filter: MaterialFilter) => ["materials", filter] as const,
   materialsAll: ["materials"] as const,
   contents: (filter: ContentFilter) => ["contents", "list", filter] as const,
@@ -186,6 +196,80 @@ export function useAccounts() {
   });
 }
 
+/** Channels visible to the caller: built-in manual, their own, and shared ones (docs/09 §2). */
+export function useChannels() {
+  return useQuery({
+    queryKey: keys.channels,
+    queryFn: ({ signal }) => api<Channel[]>("/channels", { signal }),
+  });
+}
+
+/**
+ * One channel, optionally polled while a pairing dialog is open and waiting for the browser
+ * extension to connect (stops immediately when `poll` flips false, on error, or on unmount).
+ */
+export function useChannel(
+  id: string | null,
+  { enabled = true, poll = false }: { enabled?: boolean; poll?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: keys.channel(id ?? ""),
+    enabled: Boolean(id) && enabled,
+    queryFn: ({ signal }) => api<Channel>(`/channels/${encodeURIComponent(id ?? "")}`, { signal }),
+    refetchInterval: (query) => (poll && !query.state.error ? POLL_MS : false),
+  });
+}
+
+/** Channel links for one account (default publish/collect flags + channel metadata). */
+export function useAccountChannels(accountId: string | null) {
+  return useQuery({
+    queryKey: keys.accountChannels(accountId ?? ""),
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) => api<AccountChannel[]>(`/accounts/${encodeURIComponent(accountId ?? "")}/channels`, { signal }),
+  });
+}
+
+/**
+ * Channel links across all of a person's accounts. The backend lists links per account
+ * (`GET /accounts/{id}/channels`), and accounts are few, so this reads them in parallel and
+ * indexes the result both by account id and by channel id.
+ */
+export function useAllAccountChannels(accounts: readonly Account[] | undefined) {
+  const list = accounts ?? [];
+  return useQueries({
+    queries: list.map((account) => ({
+      queryKey: keys.accountChannels(account.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api<AccountChannel[]>(`/accounts/${encodeURIComponent(account.id)}/channels`, { signal }),
+    })),
+    combine: (results) => {
+      const byAccount = new Map<string, AccountChannel[]>();
+      const byChannel = new Map<string, AccountChannel[]>();
+      const all: AccountChannel[] = [];
+      list.forEach((account, index) => {
+        const links = results[index]?.data ?? [];
+        byAccount.set(account.id, links);
+        for (const link of links) {
+          all.push(link);
+          const group = byChannel.get(link.channel.id);
+          if (group) group.push(link);
+          else byChannel.set(link.channel.id, [link]);
+        }
+      });
+      return {
+        data: all,
+        byAccount,
+        byChannel,
+        isPending: results.some((r) => r.isPending),
+        isFetching: results.some((r) => r.isFetching),
+        isError: results.some((r) => r.isError),
+        error: results.find((r) => r.isError)?.error ?? null,
+        refetch: () => Promise.all(results.map((r) => r.refetch())),
+      };
+    },
+  });
+}
+
 export interface MaterialFilter {
   kind: MaterialKind | null;
   tag: string;
@@ -243,12 +327,18 @@ export function useJobs(filter: JobFilter) {
     queryKey: keys.jobs(filter),
     queryFn: ({ signal }) => api<Schemas["Page_JobSummary_"]>(`/publish-jobs${searchParams({ ...filter })}`, { signal }),
     placeholderData: (previous) => previous,
+    refetchInterval: (query) => {
+      if (query.state.error || !query.state.data) return false;
+      return nextListPoll(query.state.data.items);
+    },
+    refetchOnWindowFocus: (query) => hasActiveJobs(query.state.data?.items),
   });
 }
 
 /**
- * Polled while the worker is moving a target, not while it waits for a person (`lib/publish.ts`).
- * Hidden tabs do not poll (TanStack's default `refetchIntervalInBackground: false`).
+ * Polled while the worker or extension is moving a target, not while it waits for a person
+ * (`lib/publish.ts`). Hidden tabs do not poll (TanStack's default `refetchIntervalInBackground: false`);
+ * returning to the tab refetches once while targets are non-terminal so extension-captured links appear.
  */
 export function useJob(id: string) {
   return useQuery({
@@ -259,6 +349,7 @@ export function useJob(id: string) {
       if (query.state.error || !job) return false;
       return nextPoll(job);
     },
+    refetchOnWindowFocus: (query) => hasActiveTargets(query.state.data),
   });
 }
 
