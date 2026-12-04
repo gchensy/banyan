@@ -20,7 +20,7 @@ hiddenimports = [
     "sqlalchemy.dialects.sqlite",
     "alembic.ddl.sqlite",
     # zoneinfo's fallback when the OS has no time zone database (Windows has none).
-    "tzdata",
+    *(["tzdata"] if sys.platform == "win32" else []),
 ]
 datas = [
     # Alembic reads env.py and the revisions from files, so they ship as source next to the archive.

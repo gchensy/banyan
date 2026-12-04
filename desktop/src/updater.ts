@@ -41,13 +41,17 @@ export function startUpdater(events: UpdateEvents, log: (line: string) => void):
   autoUpdater.autoDownload = install;
   autoUpdater.autoInstallOnAppQuit = install;
   autoUpdater.logger = { info: log, warn: log, error: log, debug: () => {} };
+  let notifiedVersion: string | undefined;
   autoUpdater.on("update-available", (info) => {
-    if (!install) events.available(info.version, `${RELEASES}/tag/v${info.version}`);
+    if (install || info.version === notifiedVersion) return;
+    notifiedVersion = info.version;
+    events.available(info.version, `${RELEASES}/tag/v${encodeURIComponent(info.version)}`);
   });
   autoUpdater.on("update-downloaded", (info) => events.downloaded(info.version));
   autoUpdater.on("error", (error) => log(`update check failed: ${String(error)}`));
   const check = (): void => {
-    autoUpdater.checkForUpdates().catch((error: unknown) => log(`update check failed: ${String(error)}`));
+    // Rejection is already logged by the `error` event listener above.
+    autoUpdater.checkForUpdates().catch(() => {});
   };
   setTimeout(check, FIRST_CHECK_MS);
   setInterval(check, CHECK_EVERY_MS);

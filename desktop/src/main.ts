@@ -16,7 +16,7 @@ import { t } from "./strings";
 import { TrayController } from "./tray";
 import { installNow, startUpdater } from "./updater";
 import { Watcher } from "./watch";
-import { attachSecret, createWindow, restrictPermissions } from "./window";
+import { attachSecret, createWindow, openExternal, restrictPermissions } from "./window";
 
 const APP_ID = "com.gchensy.banyan";
 // Docs/13 §4.2: a start that takes longer than this shows "starting" rather than nothing.
@@ -78,12 +78,13 @@ async function start(): Promise<void> {
     startUpdater(
       {
         available: (version, url) => {
-          tray?.setUpdate({ label: t().updateAvailable(version), click: () => void shell.openExternal(url) });
-          notify(t().updateAvailable(version), t().updateAvailableBody(version));
+          const open = (): void => openExternal(url);
+          tray?.setUpdate({ label: t().updateAvailable(version), click: open });
+          notify(t().updateAvailable(version), t().updateAvailableBody(version), open);
         },
         downloaded: (version) => {
-          tray?.setUpdate({ label: t().updateReady(version), click: installNow });
-          notify(t().updateReady(version), t().updateReadyBody(version));
+          tray?.setUpdate({ label: t().updateReady(version), click: restartToUpdate });
+          notify(t().updateReady(version), t().updateReadyBody(version), restartToUpdate);
         },
       },
       shellLog,
@@ -92,9 +93,19 @@ async function start(): Promise<void> {
   await launch();
 }
 
+function restartToUpdate(): void {
+  if (quitting) return;
+  // Stop the sidecar first and mark quitting so before-quit lets quitAndInstall() proceed.
+  quitting = true;
+  void stopAll().finally(() => installNow());
+}
+
 async function launch(): Promise<void> {
+  if (quitting) return;
   setState({ kind: "starting" });
+  if (win && !win.isDestroyed()) load(win);
   await sidecar?.stop(); // a retry: the old one must let go of the port and the database first
+  if (quitting) return;
   let keys: Keys;
   try {
     ensureWritable();
@@ -102,15 +113,19 @@ async function launch(): Promise<void> {
     return fail(t().reasons.notWritable(dataDir()));
   }
   try {
-    keys = await loadKeys(dataDir());
+    keys = await loadKeys(dataDir(), shellLog);
   } catch (error) {
     shellLog(`keys: ${String(error)}`);
     return fail(error instanceof KeychainError ? t().reasons.keychain : String(error));
   }
+  if (quitting) return;
+
+  const port = await choosePort();
+  if (quitting) return;
 
   const secret = randomBytes(32).toString("base64url");
   const current = new Sidecar({
-    port: await choosePort(),
+    port,
     dataDir: dataDir(),
     logFile: path.join(logsDir(), "sidecar.log"),
     secret,
@@ -119,7 +134,7 @@ async function launch(): Promise<void> {
   sidecar = current;
   attachSecret(session.defaultSession, current.origin, secret, (id) => win !== undefined && !win.isDestroyed() && win.webContents.id === id);
   current.onUnexpectedExit = (reason) => {
-    if (sidecar === current && state.kind === "running") fail(reason);
+    if (!quitting && sidecar === current && state.kind === "running") fail(reason);
   };
 
   const slow = setTimeout(() => showWindow(), SLOW_START_MS);
@@ -127,9 +142,14 @@ async function launch(): Promise<void> {
     current.start();
     await current.waitHealthy();
   } catch (error) {
+    if (quitting) return;
     return fail(error instanceof StartError ? error.message : String(error));
   } finally {
     clearTimeout(slow);
+  }
+  if (quitting) {
+    await current.stop();
+    return;
   }
 
   setState({ kind: "running" });
@@ -145,6 +165,7 @@ async function launch(): Promise<void> {
 }
 
 function fail(reason: string): void {
+  if (quitting) return;
   shellLog(`not running: ${reason}`);
   watcher?.stop();
   watcher = undefined;
@@ -201,10 +222,11 @@ function load(target: BrowserWindow, route = "/"): void {
   target.loadURL(url).catch(() => {});
 }
 
-function notify(title: string, body: string, route?: string): void {
+function notify(title: string, body: string, onClick?: string | (() => void)): void {
   if (!Notification.isSupported()) return;
   const notification = new Notification({ title, body });
-  if (route) notification.on("click", () => showWindow(route));
+  if (typeof onClick === "string") notification.on("click", () => showWindow(onClick));
+  else if (onClick) notification.on("click", onClick);
   notification.show();
 }
 

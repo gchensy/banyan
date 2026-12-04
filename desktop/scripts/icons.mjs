@@ -2,10 +2,11 @@
 // Chromium: `pnpm exec electron scripts/icons.mjs`. The PNGs are committed; rerun after changing the mark.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { BrowserWindow, app } from "electron";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const out = (name) => path.join(here, "..", name);
 
 const glyph = (color) => `

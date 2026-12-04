@@ -15,6 +15,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     # RFC 9562 UUID v7. Python 3.14 ships uuid.uuid7(); older interpreters use this package.
     "uuid6>=2024.7.10; python_version < '3.14'",
+    # zoneinfo's IANA database on Windows, which does not ship one with the OS.
+    "tzdata>=2024.1; sys_platform == 'win32'",
     "argon2-cffi>=23.1",
     "cryptography>=43",
     "email-validator>=2.1",

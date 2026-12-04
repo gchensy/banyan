@@ -55,7 +55,7 @@ async function seal(file: string, keys: Sealed, mode: "create" | "replace"): Pro
   fs.renameSync(temporary, file);
 }
 
-export async function loadKeys(dir: string): Promise<Keys> {
+export async function loadKeys(dir: string, log?: (line: string) => void): Promise<Keys> {
   const sealed = path.join(dir, SEALED);
   const plain = path.join(dir, PLAIN);
 
@@ -63,15 +63,23 @@ export async function loadKeys(dir: string): Promise<Keys> {
     // Never fall through to generating keys here: the database holds data encrypted with these.
     if (!(await keychainUsable())) throw new KeychainError("the system keychain is not available");
     let opened: Sealed;
+    let shouldReEncrypt = false;
     try {
-      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(fs.readFileSync(sealed));
-      opened = JSON.parse(result) as Sealed;
-      if (shouldReEncrypt) await seal(sealed, opened, "replace");
+      const decrypted = await safeStorage.decryptStringAsync(fs.readFileSync(sealed));
+      opened = JSON.parse(decrypted.result) as Sealed;
+      shouldReEncrypt = decrypted.shouldReEncrypt;
     } catch (error) {
       throw new KeychainError(`could not open ${SEALED}: ${String(error)}`);
     }
     if (!opened.BANYAN_SECRET_KEY || !opened.BANYAN_ENCRYPTION_KEY) {
       throw new KeychainError(`${SEALED} does not hold both keys`);
+    }
+    if (shouldReEncrypt) {
+      try {
+        await seal(sealed, opened, "replace");
+      } catch (error) {
+        log?.(`keys: could not re-encrypt ${SEALED}: ${String(error)}`);
+      }
     }
     return { store: "keychain", env: { ...opened } };
   }
@@ -81,7 +89,11 @@ export async function loadKeys(dir: string): Promise<Keys> {
 
   if (await keychainUsable()) {
     const keys = newKeys();
-    await seal(sealed, keys, "create");
+    try {
+      await seal(sealed, keys, "create");
+    } catch (error) {
+      throw new KeychainError(`could not save ${SEALED}: ${String(error)}`);
+    }
     return { store: "keychain", env: { ...keys } };
   }
   // The sidecar writes secrets.env itself on its first start (banyan/keys.py).

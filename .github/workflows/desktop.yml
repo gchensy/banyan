@@ -93,10 +93,13 @@ jobs:
           cache-dependency-path: desktop/pnpm-lock.yaml
 
       # setup-uv no longer publishes moving major tags, so pin the release.
+      # scripts/build-desktop.sh sets UV_NO_CACHE=1 on macos-x64 (static OpenSSL cryptography build),
+      # leaving no uv cache directory to save at post-run.
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           working-directory: backend
           python-version: "3.12"
+          ignore-nothing-to-cache: true
 
       - name: Type check the main process
         working-directory: desktop
@@ -108,8 +111,11 @@ jobs:
         run: scripts/build-desktop.sh
         env:
           # Signing is optional (docs/13 §4.4); without these secrets the build is unsigned (ad-hoc on macOS).
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # Scope each certificate to its runner OS so macOS/Windows secrets never leak across platforms or Linux.
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
 
       # Start the packaged app, check that its window is signed in, measure memory, quit.
       - name: Smoke run

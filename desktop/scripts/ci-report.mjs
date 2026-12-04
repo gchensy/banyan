@@ -2,10 +2,11 @@
 // docs/13 §1.1 (desktop total ≤ 400 MB): `node scripts/ci-report.mjs <report.json> <title>`.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const BUDGET_MB = 400;
 const [reportFile, title = process.platform] = process.argv.slice(2);
-const here = path.dirname(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")));
+const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const release = path.join(here, "release");
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 

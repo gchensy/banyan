@@ -23,7 +23,9 @@ export class StartError extends Error {}
  * otherwise any free port. `BANYAN_DESKTOP_PORT` changes the preferred one.
  */
 export async function choosePort(): Promise<number> {
-  const preferred = Number(process.env.BANYAN_DESKTOP_PORT) || PREFERRED_PORT;
+  const raw = process.env.BANYAN_DESKTOP_PORT;
+  const parsed = raw !== undefined ? Number(raw) : NaN;
+  const preferred = Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : PREFERRED_PORT;
   return (await listenOn(preferred)) ?? (await listenOn(0)) ?? preferred;
 }
 
@@ -66,7 +68,7 @@ function command(): Command {
 /** The system's IANA zone, so "today" in Banyan is the user's today; UTC if the OS has none. */
 function timeZone(): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return zone && zone.includes("/") ? zone : "UTC";
+  return zone && zone.includes("/") && zone !== "Etc/Unknown" ? zone : "UTC";
 }
 
 export interface SidecarOptions {
@@ -108,7 +110,8 @@ export class Sidecar {
     const env: Record<string, string> = {};
     // Nothing from the user's shell decides where data goes or how this process listens.
     for (const [name, value] of Object.entries(process.env)) {
-      if (value !== undefined && !name.startsWith("BANYAN_") && !name.startsWith("PYTHON")) env[name] = value;
+      const upper = name.toUpperCase();
+      if (value !== undefined && !upper.startsWith("BANYAN_") && !upper.startsWith("PYTHON")) env[name] = value;
     }
     Object.assign(env, extra, this.options.keyEnv, {
       BANYAN_DESKTOP: "1",
@@ -128,6 +131,7 @@ export class Sidecar {
     } finally {
       closeSync(log);
     }
+    this.child.stdin?.on("error", () => {});
     this.child.on("error", (error: NodeJS.ErrnoException) => {
       this.spawnError = error;
       this.finish(null);
@@ -177,7 +181,10 @@ export class Sidecar {
     this.stopping = true;
     if (!this.running || !this.child) return;
     this.child.stdin?.end();
-    const timer = setTimeout(() => this.child?.kill(), STOP_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      if (process.platform === "win32") this.child?.kill();
+      else this.child?.kill("SIGKILL");
+    }, STOP_TIMEOUT_MS);
     await this.exited;
     clearTimeout(timer);
   }

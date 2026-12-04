@@ -51,7 +51,7 @@ export function restrictPermissions(session: Session, origin: () => string | und
     callback(allowed.has(permission) && sameOrigin(details.requestingUrl, origin() ?? "null"));
   });
   session.setPermissionCheckHandler((_contents, permission, requestingOrigin) => {
-    return allowed.has(permission) && requestingOrigin === origin();
+    return allowed.has(permission) && sameOrigin(requestingOrigin, origin() ?? "null");
   });
 }
 

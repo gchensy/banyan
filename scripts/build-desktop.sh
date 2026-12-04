@@ -10,8 +10,9 @@
 #   scripts/build-desktop.sh --sidecar-only  # 1 and 2; then `cd desktop && pnpm start` runs it
 #
 # PyInstaller cannot cross-compile: each OS and architecture builds on its own machine (CI does).
-# Signing is optional: with CSC_LINK (macOS, Windows) or WIN_CSC_LINK set, electron-builder signs and
-# the build is marked as signed, which is what lets it install updates by itself (docs/13 §4.3).
+# Signing is optional: with CSC_LINK on macOS, or WIN_CSC_LINK / CSC_LINK on Windows,
+# electron-builder signs and the build is marked as signed, which is what lets it install updates by
+# itself (docs/13 §4.3). Linux builds are never marked signed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,7 +21,6 @@ if command -v cygpath >/dev/null 2>&1; then ROOT="$(cygpath -m "$ROOT")"; fi
 WORK="${BANYAN_BUILD_DIR:-$ROOT/desktop/.build}"
 PYTHON="${BANYAN_SIDECAR_PYTHON:-3.12}"  # the Docker image's Python
 PYINSTALLER="pyinstaller==6.22.3"
-TZDATA="tzdata==2026.6"                  # zoneinfo's data where the OS has none (Windows)
 
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -41,7 +41,7 @@ rm -rf "$WORK/pyinstaller"
 (
   cd "$ROOT/backend"
   UV_PROJECT_ENVIRONMENT="$WORK/venv" uv run --locked --no-dev --python "$PYTHON" \
-    --with "$PYINSTALLER" --with "$TZDATA" \
+    --with "$PYINSTALLER" \
     pyinstaller --noconfirm --clean --log-level WARN \
     --distpath "$WORK/pyinstaller/dist" --workpath "$WORK/pyinstaller/work" \
     "$ROOT/desktop/sidecar/banyan-sidecar.spec"
@@ -58,17 +58,26 @@ pnpm install --frozen-lockfile
 pnpm run build
 args=(--publish never)
 case "$(uname -s)" in
-  Darwin) args+=(--mac "--$(uname -m | sed 's/x86_64/x64/')") ;;
-  Linux) args+=(--linux --x64) ;;
-  MINGW* | MSYS* | CYGWIN*) args+=(--win --x64) ;;
+  Darwin)
+    args+=(--mac "--$(uname -m | sed 's/x86_64/x64/')")
+    if [ -n "${CSC_LINK:-}" ]; then
+      args+=(-c.extraMetadata.banyanSigned=true)
+    else
+      # Ad-hoc: Apple Silicon runs nothing unsigned, and the hardened runtime needs a real identity.
+      args+=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
+    fi
+    ;;
+  Linux)
+    args+=(--linux --x64)
+    ;;
+  MINGW* | MSYS* | CYGWIN*)
+    args+=(--win --x64)
+    if [ -n "${WIN_CSC_LINK:-}${CSC_LINK:-}" ]; then
+      args+=(-c.extraMetadata.banyanSigned=true)
+    fi
+    ;;
   *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
 esac
-if [ -n "${CSC_LINK:-}${WIN_CSC_LINK:-}" ]; then
-  args+=(-c.extraMetadata.banyanSigned=true)
-elif [ "$(uname -s)" = Darwin ]; then
-  # Ad-hoc: Apple Silicon runs nothing unsigned, and the hardened runtime needs a real identity.
-  args+=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
-fi
 pnpm exec electron-builder "${args[@]}"
 
 step "sizes"

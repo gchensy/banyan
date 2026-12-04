@@ -42,6 +42,8 @@ export class Watcher {
   private waitingByJob: Map<string, number> | undefined; // undefined until the first poll: no notifications for what was already there
   private expired: Set<string> | undefined;
   private running = false;
+  private inFlight = false;
+  private pendingRefresh = false;
 
   constructor(
     private readonly origin: string,
@@ -56,26 +58,42 @@ export class Watcher {
 
   stop(): void {
     this.running = false;
+    this.pendingRefresh = false;
     clearTimeout(this.timer);
+    this.timer = undefined;
   }
 
   /** Poll now (the window just closed, a notification was clicked), then on the usual schedule. */
   refresh(): void {
     if (!this.running) return;
+    if (this.inFlight) {
+      this.pendingRefresh = true;
+      return;
+    }
     clearTimeout(this.timer);
+    this.timer = undefined;
     void this.tick();
   }
 
   private async tick(): Promise<void> {
+    if (!this.running || this.inFlight) return;
+    this.inFlight = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
     try {
       await this.poll();
     } catch {
       // The sidecar is restarting or busy; the next tick tries again.
+    } finally {
+      this.inFlight = false;
     }
-    if (this.running) {
-      clearTimeout(this.timer);
-      this.timer = setTimeout(() => void this.tick(), POLL_INTERVAL_MS);
+    if (!this.running) return;
+    if (this.pendingRefresh) {
+      this.pendingRefresh = false;
+      void this.tick();
+      return;
     }
+    this.timer = setTimeout(() => void this.tick(), POLL_INTERVAL_MS);
   }
 
   private async get<T>(path: string): Promise<T> {
@@ -99,6 +117,7 @@ export class Watcher {
 
   async poll(): Promise<void> {
     const jobs = await this.all<JobSummary>("/publish-jobs?status=active");
+    if (!this.running) return;
     const waiting = new Map<string, number>();
     for (const job of jobs) {
       const count = WAITING_STATES.reduce((sum, state) => sum + (job.states[state] ?? 0), 0);
@@ -114,6 +133,7 @@ export class Watcher {
     this.events.pending([...waiting.values()].reduce((a, b) => a + b, 0));
 
     const accounts = await this.all<Account>("/accounts?status=expired");
+    if (!this.running) return;
     if (this.expired) {
       for (const account of accounts) {
         if (!this.expired.has(account.id)) this.events.accountExpired(account.display_name, account.platform_code);

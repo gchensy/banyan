@@ -106,7 +106,8 @@ export async function runSmoke(
       webContents: webContents.getAllWebContents().map((contents) => `${contents.getType()} ${contents.getURL().slice(0, 60)}`),
     };
     const me = result.me as { status: number };
-    result.ok = me.status === 200 && result.path !== "/login";
+    const left = result.leftAfterClose as { windows: number; webContents: string[] };
+    result.ok = me.status === 200 && result.path !== "/login" && left.windows === 0 && left.webContents.length === 0;
   } catch (error) {
     result.ok = false;
     result.error = String(error);
