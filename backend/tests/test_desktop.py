@@ -194,11 +194,18 @@ def test_revoked_tokens_stop_at_the_gate(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_extension_endpoints_check_their_own_credential(client: TestClient) -> None:
-    # Pairing credentials are not API tokens; the extension's routes judge them, not the gate.
-    response = client.get("/api/v1/extension/tasks", headers={"Authorization": "Bearer banyan_ext_x"})
-    assert "desktop mode" not in response.text
-    assert client.get("/api/v1/extension/tasks").status_code == 401
+def test_the_extension_api_is_left_to_its_own_routes(client: TestClient) -> None:
+    # Pairing sends only the one-time code in its body; the route judges it, not the gate.
+    paired = client.post("/api/v1/extension/pair", json={"code": "WRONG-CODE", "version": "1.0.0"})
+    assert paired.status_code == 400
+    assert paired.json()["error"]["code"] == "INVALID_PAIRING_CODE"
+    # The rest need the extension's credential, which is not an API token: still the route's call.
+    tasks = client.get("/api/v1/extension/tasks", headers={"Authorization": "Bearer banyan_ext_x"})
+    assert tasks.status_code == 401
+    assert "desktop mode" not in tasks.text
+    # Only that prefix: an unknown Bearer elsewhere stays at the gate.
+    other = client.get("/api/v1/extensions", headers={"Authorization": "Bearer banyan_ext_x"})
+    assert "desktop mode" in other.text
 
 
 def test_a_stale_cookie_is_replaced(

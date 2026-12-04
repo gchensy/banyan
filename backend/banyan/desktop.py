@@ -6,6 +6,8 @@ to its own window's requests as the ``X-Banyan-Desktop-Secret`` header, from the
 the page's scripts never see it. On the loopback port:
 
 * ``/api/v1/health`` stays public: the shell polls it while the sidecar starts;
+* ``/api/v1/extension/`` is left to its own routes: pairing takes a one-time code, everything else
+  the extension's credential, and none of them honours a cookie;
 * a request carrying the secret is the window. When it has no valid session, it is given one for
   the local user as the usual HttpOnly cookie, so everything behind the gate (the human actor, the
   CSRF double-submit) works exactly as it does in a browser;
@@ -53,8 +55,9 @@ from .services import identity
 SECRET_HEADER = "x-banyan-desktop-secret"
 MIN_SECRET_LENGTH = 32
 HEALTH_PATH = "/api/v1/health"
-# The browser extension's endpoints check its pairing credential (``Bearer banyan_ext_…``, docs/09
-# §2) themselves; it is not an API token, so the gate lets a Bearer header through to them unchecked.
+# The browser extension's API authenticates every request itself: ``POST …/pair`` with the one-time
+# pairing code in its body (no header at all), the rest with the ``Bearer banyan_ext_…`` credential,
+# which is not an API token (docs/09 §2). No route there accepts a cookie or the launch secret.
 EXTENSION_PREFIX = "/api/v1/extension/"
 LOCAL_USERNAME = "admin"
 LOCAL_EMAIL = "admin@localhost"
@@ -135,8 +138,9 @@ class DesktopGate:
         self._minting = asyncio.Lock()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path: str = scope.get("path", "")
         if scope["type"] not in ("http", "websocket") or (
-            scope["type"] == "http" and scope["path"] == HEALTH_PATH
+            scope["type"] == "http" and (path == HEALTH_PATH or path.startswith(EXTENSION_PREFIX))
         ):
             await self.app(scope, receive, send)
             return
@@ -176,8 +180,6 @@ class DesktopGate:
         authorization = headers.get("authorization", "")
         if authorization[:7].lower() != "bearer ":
             return False
-        if scope["path"].startswith(EXTENSION_PREFIX):
-            return True
         db: Database = scope["app"].state.db
         actor = await anyio.to_thread.run_sync(identity.actor_for_token, db, authorization[7:].strip())
         return actor is not None
