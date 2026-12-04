@@ -1,0 +1,146 @@
+/**
+ * Bilibili article (`member.bilibili.com/platform/upload/text/edit`) filler (docs/05 §5.2).
+ *
+ * Verified in P2 spike:
+ *   - The editor lives inside a same-origin `/york/read-editor` iframe (or may be passed
+ *     directly as the iframe's Document).
+ *   - `title`: `textarea.title-input__inner` (native value setter; page caps at 50 chars).
+ *   - `body`: TipTap / ProseMirror editor, filled via synthetic `paste` with `text/html`
+ *     (converted cleanly from Markdown) and `text/plain`.
+ *   - `tags` / `cover` are NOT filled (topics use a search picker; cover is optional).
+ */
+
+import {
+  dispatchSyntheticPaste,
+  findSameOriginIframeDocuments,
+  isEditableElement,
+  queryFirst,
+  setNativeValue,
+  sleep,
+} from "./dom.js";
+import { markdownToHtml } from "./markdown.js";
+import {
+  resolveOptions,
+  type ExtensionField,
+  type FillFileInput,
+  type FillOptions,
+  type FillResult,
+  type TaskPayload,
+} from "./types.js";
+
+const EDITOR_IFRAME_HINT = "/york/read-editor";
+
+const TITLE_SELECTORS = [
+  "textarea.title-input__inner",
+  'textarea[placeholder*="标题"]',
+  'input[placeholder*="标题"]',
+  ".title-input textarea",
+  ".title-input input",
+] as const;
+
+const BODY_SELECTORS = [
+  '.ProseMirror[contenteditable="true"]',
+  '.tiptap[contenteditable="true"]',
+  '[role="textbox"][contenteditable="true"]',
+  '[contenteditable="true"]',
+] as const;
+
+function candidateDocuments(rootDoc: Document): Document[] {
+  return [rootDoc, ...findSameOriginIframeDocuments(rootDoc, EDITOR_IFRAME_HINT)];
+}
+
+async function waitForInEditorDocs<T extends Element>(
+  rootDoc: Document,
+  selectors: readonly string[],
+  timeoutMs: number,
+  pollIntervalMs: number,
+  predicate?: (el: T) => boolean,
+): Promise<T | null> {
+  const searchOnce = (): T | null => {
+    for (const d of candidateDocuments(rootDoc)) {
+      const found = queryFirst<T>(d, selectors, predicate);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  const immediate = searchOnce();
+  if (immediate || timeoutMs <= 0) return immediate;
+
+  const deadline = Date.now() + timeoutMs;
+  const interval = Math.max(10, pollIntervalMs);
+  while (Date.now() < deadline) {
+    await sleep(Math.min(interval, Math.max(1, deadline - Date.now())));
+    const found = searchOnce();
+    if (found) return found;
+  }
+  return null;
+}
+
+export async function fillBilibiliArticle(
+  doc: Document,
+  payload: TaskPayload,
+  fields: readonly ExtensionField[],
+  _files: readonly FillFileInput[],
+  options?: FillOptions,
+): Promise<FillResult> {
+  const opts = resolveOptions(options);
+  const requested = new Set(fields);
+  const filled: ExtensionField[] = [];
+  const unfilled: ExtensionField[] = [];
+  const notes: string[] = [];
+
+  // 1. Title.
+  if (requested.has("title") && payload.title && payload.title.trim().length > 0) {
+    const titleEl = await waitForInEditorDocs<HTMLTextAreaElement | HTMLInputElement>(
+      doc,
+      TITLE_SELECTORS,
+      opts.waitTimeoutMs,
+      opts.pollIntervalMs,
+      (el) => el.tagName === "TEXTAREA" || el.tagName === "INPUT",
+    );
+    if (titleEl) {
+      setNativeValue(titleEl, payload.title);
+      if (titleEl.maxLength > 0 && payload.title.length > titleEl.maxLength) {
+        notes.push(
+          `Title length (${payload.title.length}) exceeds page limit (${titleEl.maxLength}).`,
+        );
+      }
+      filled.push("title");
+    } else {
+      unfilled.push("title");
+    }
+  }
+
+  // 2. Body (Markdown -> sanitized HTML -> synthetic paste into ProseMirror / TipTap).
+  if (requested.has("body") && payload.body.trim().length > 0) {
+    const editorEl = await waitForInEditorDocs<HTMLElement>(
+      doc,
+      BODY_SELECTORS,
+      opts.waitTimeoutMs,
+      opts.pollIntervalMs,
+      (el) => isEditableElement(el),
+    );
+    if (editorEl) {
+      const html = markdownToHtml(payload.body);
+      if (dispatchSyntheticPaste(editorEl, { text: payload.body, html })) {
+        filled.push("body");
+      } else {
+        unfilled.push("body");
+      }
+    } else {
+      unfilled.push("body");
+    }
+  }
+
+  // Unsupported fields if explicitly requested with content.
+  if (requested.has("tags") && payload.tags.length > 0) unfilled.push("tags");
+  if (requested.has("media") && payload.media.some((m) => m.role !== "cover")) {
+    unfilled.push("media");
+  }
+  if (requested.has("cover") && payload.media.some((m) => m.role === "cover")) {
+    unfilled.push("cover");
+  }
+
+  return notes.length > 0 ? { filled, unfilled, notes } : { filled, unfilled };
+}

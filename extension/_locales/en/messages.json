@@ -1,0 +1,265 @@
+{
+  "extName": {
+    "message": "Banyan Publish Helper",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Prefills social media publish pages from your Banyan server. Never clicks publish and never reads cookies.",
+    "description": "Extension description"
+  },
+  "pairTitle": {
+    "message": "Connect to Banyan",
+    "description": "Heading on the pairing view"
+  },
+  "pairIntro": {
+    "message": "Create an extension channel in Banyan (Settings → Channels) and enter the server address and one-time pairing code below.",
+    "description": "Short instructions for pairing"
+  },
+  "serverUrlLabel": {
+    "message": "Banyan server URL",
+    "description": "Label for server URL input"
+  },
+  "serverUrlPlaceholder": {
+    "message": "http://127.0.0.1:8010",
+    "description": "Placeholder for server URL input"
+  },
+  "pairingCodeLabel": {
+    "message": "Pairing code",
+    "description": "Label for pairing code input"
+  },
+  "pairingCodePlaceholder": {
+    "message": "K7QM-2XPA",
+    "description": "Placeholder for pairing code input"
+  },
+  "pairButton": {
+    "message": "Pair extension",
+    "description": "Submit button for pairing"
+  },
+  "pairingProgress": {
+    "message": "Pairing…",
+    "description": "Button label while pairing is in progress"
+  },
+  "statusConnected": {
+    "message": "Connected",
+    "description": "Connection badge when healthy"
+  },
+  "statusUnauthorized": {
+    "message": "Reconnect needed",
+    "description": "Connection badge on 401 unauthorized"
+  },
+  "statusError": {
+    "message": "Offline",
+    "description": "Connection badge when server unreachable or permission missing"
+  },
+  "statusUnpaired": {
+    "message": "Not paired",
+    "description": "Connection badge when unpaired"
+  },
+  "channelLabel": {
+    "message": "Channel",
+    "description": "Label for paired channel name"
+  },
+  "serverLabel": {
+    "message": "Server",
+    "description": "Label for paired server URL"
+  },
+  "lastCheckedLabel": {
+    "message": "Last checked",
+    "description": "Label for last poll timestamp"
+  },
+  "lastCheckedNever": {
+    "message": "Never",
+    "description": "Shown before the first poll completes"
+  },
+  "tabModeLabel": {
+    "message": "When a task arrives",
+    "description": "Label for tab-opening mode selector"
+  },
+  "tabModeSmart": {
+    "message": "Open immediately; notify for scheduled",
+    "description": "Smart tab-opening mode"
+  },
+  "tabModeAlwaysImmediate": {
+    "message": "Always open tab immediately",
+    "description": "Always open tab mode"
+  },
+  "tabModeAlwaysNotify": {
+    "message": "Always notify first",
+    "description": "Always notify mode"
+  },
+  "checkNowButton": {
+    "message": "Check now",
+    "description": "Manual poll trigger button"
+  },
+  "checkingProgress": {
+    "message": "Checking…",
+    "description": "Button label while polling"
+  },
+  "unpairButton": {
+    "message": "Unpair",
+    "description": "Disconnect extension button"
+  },
+  "recentTasksTitle": {
+    "message": "Recent tasks",
+    "description": "Heading for recent tasks list"
+  },
+  "clearRecentButton": {
+    "message": "Clear",
+    "description": "Clear completed recent tasks button"
+  },
+  "noRecentTasks": {
+    "message": "No tasks yet. Publish from Banyan using this extension channel and pages will appear here.",
+    "description": "Empty state for recent tasks"
+  },
+  "taskStatePendingOpen": {
+    "message": "Ready to open",
+    "description": "Task waiting for notification click"
+  },
+  "taskStateOpening": {
+    "message": "Opening…",
+    "description": "Task opening tab"
+  },
+  "taskStateFilling": {
+    "message": "Prefilling…",
+    "description": "Task filling form"
+  },
+  "taskStateWaitingFocus": {
+    "message": "Switch to tab to finish",
+    "description": "Task paused on throttled hidden tab"
+  },
+  "taskStateFilled": {
+    "message": "Prefilled — review & publish",
+    "description": "Task filled and awaiting human publish"
+  },
+  "taskStatePublished": {
+    "message": "Published (link captured)",
+    "description": "Task post URL harvested"
+  },
+  "taskStateFailed": {
+    "message": "Failed",
+    "description": "Task failed"
+  },
+  "openPageButton": {
+    "message": "Open page",
+    "description": "Button to open a pending_open task"
+  },
+  "switchToTabButton": {
+    "message": "Go to tab",
+    "description": "Button to focus the opened publish tab"
+  },
+  "viewPostLink": {
+    "message": "View post",
+    "description": "Link to captured published post"
+  },
+  "unfilledHint": {
+    "message": "Copy manually: $FIELDS$",
+    "description": "Lists fields that could not be prefilled",
+    "placeholders": {
+      "fields": {
+        "content": "$1"
+      }
+    }
+  },
+  "footerNote": {
+    "message": "Fill-only: Banyan never clicks publish and never reads platform cookies.",
+    "description": "Safety reminder in popup footer"
+  },
+  "notifReadyTitle": {
+    "message": "Banyan publish page ready",
+    "description": "Notification title for scheduled/background tasks"
+  },
+  "notifReadyBody": {
+    "message": "Click to open and prefill: $ITEM$",
+    "description": "Notification body for scheduled/background tasks",
+    "placeholders": {
+      "item": {
+        "content": "$1"
+      }
+    }
+  },
+  "errInvalidUrl": {
+    "message": "Enter a valid http:// or https:// Banyan server URL.",
+    "description": "Invalid server URL error"
+  },
+  "errCodeRequired": {
+    "message": "Enter the pairing code shown in Banyan.",
+    "description": "Missing pairing code error"
+  },
+  "errPermissionDenied": {
+    "message": "Host access to the Banyan server was denied. Approve the permission prompt to pair.",
+    "description": "Optional host permission denied"
+  },
+  "errPermissionMissing": {
+    "message": "Host permission for the Banyan server was revoked. Unpair and pair again.",
+    "description": "Host permission missing during poll"
+  },
+  "errInvalidCode": {
+    "message": "Pairing code is invalid or expired. Generate a new code in Banyan.",
+    "description": "400 INVALID_PAIRING_CODE"
+  },
+  "errTooManyAttempts": {
+    "message": "Too many wrong pairing codes. Try again in $SECONDS$ s.",
+    "description": "429 TOO_MANY_ATTEMPTS",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "errUnauthorized": {
+    "message": "Extension credential rejected (channel disabled or re-paired).",
+    "description": "401 unauthorized hint"
+  },
+  "errNetwork": {
+    "message": "Could not reach Banyan server. Check that it is running and the URL is right.",
+    "description": "Network error hint"
+  },
+  "platformX": {
+    "message": "X",
+    "description": "Platform display name"
+  },
+  "platformBilibili": {
+    "message": "Bilibili",
+    "description": "Platform display name"
+  },
+  "platformXiaohongshu": {
+    "message": "Xiaohongshu",
+    "description": "Platform display name"
+  },
+  "platformZhihu": {
+    "message": "Zhihu",
+    "description": "Platform display name"
+  },
+  "contentTypeDynamic": {
+    "message": "Post",
+    "description": "Content type dynamic"
+  },
+  "contentTypeArticle": {
+    "message": "Article",
+    "description": "Content type article"
+  },
+  "contentTypeVideo": {
+    "message": "Video",
+    "description": "Content type video"
+  },
+  "fieldTitle": {
+    "message": "title",
+    "description": "Field name title"
+  },
+  "fieldBody": {
+    "message": "body",
+    "description": "Field name body"
+  },
+  "fieldTags": {
+    "message": "tags",
+    "description": "Field name tags"
+  },
+  "fieldMedia": {
+    "message": "media",
+    "description": "Field name media"
+  },
+  "fieldCover": {
+    "message": "cover",
+    "description": "Field name cover"
+  }
+}

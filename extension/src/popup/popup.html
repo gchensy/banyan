@@ -1,0 +1,108 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="extName"></title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon-48.png" width="22" height="22" alt="" />
+        <h1 class="brand-title" data-i18n="extName"></h1>
+      </div>
+      <span id="status-badge" class="badge badge-neutral" data-i18n="statusUnpaired"></span>
+    </header>
+
+    <main class="content">
+      <!-- Unpaired: pairing form -->
+      <section id="pair-section" class="card" hidden>
+        <h2 class="section-title" data-i18n="pairTitle"></h2>
+        <p class="muted" data-i18n="pairIntro"></p>
+
+        <form id="pair-form" class="form" novalidate>
+          <label class="field">
+            <span class="field-label" data-i18n="serverUrlLabel"></span>
+            <input
+              id="server-url"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              required
+              data-i18n-placeholder="serverUrlPlaceholder"
+            />
+          </label>
+
+          <label class="field">
+            <span class="field-label" data-i18n="pairingCodeLabel"></span>
+            <input
+              id="pairing-code"
+              type="text"
+              autocomplete="one-time-code"
+              spellcheck="false"
+              required
+              maxlength="20"
+              data-i18n-placeholder="pairingCodePlaceholder"
+            />
+          </label>
+
+          <p id="pair-error" class="alert alert-error" role="alert" hidden></p>
+
+          <button id="pair-submit" type="submit" class="btn btn-primary" data-i18n="pairButton"></button>
+        </form>
+      </section>
+
+      <!-- Paired: connection info, controls, and recent tasks -->
+      <section id="paired-section" class="stack" hidden>
+        <div class="card">
+          <dl class="meta-list">
+            <div class="meta-row">
+              <dt data-i18n="channelLabel"></dt>
+              <dd id="channel-name"></dd>
+            </div>
+            <div class="meta-row">
+              <dt data-i18n="serverLabel"></dt>
+              <dd id="server-display" class="mono"></dd>
+            </div>
+            <div class="meta-row">
+              <dt data-i18n="lastCheckedLabel"></dt>
+              <dd id="last-checked"></dd>
+            </div>
+          </dl>
+
+          <p id="connection-error" class="alert alert-error" role="alert" hidden></p>
+
+          <label class="field field-compact">
+            <span class="field-label" data-i18n="tabModeLabel"></span>
+            <select id="tab-mode" class="select">
+              <option value="smart" data-i18n="tabModeSmart"></option>
+              <option value="always_immediate" data-i18n="tabModeAlwaysImmediate"></option>
+              <option value="always_notify" data-i18n="tabModeAlwaysNotify"></option>
+            </select>
+          </label>
+
+          <div class="actions">
+            <button id="check-now" type="button" class="btn btn-secondary" data-i18n="checkNowButton"></button>
+            <button id="unpair" type="button" class="btn btn-ghost-danger" data-i18n="unpairButton"></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="section-title" data-i18n="recentTasksTitle"></h2>
+            <button id="clear-recent" type="button" class="btn-link" data-i18n="clearRecentButton" hidden></button>
+          </div>
+          <p id="recent-empty" class="muted" data-i18n="noRecentTasks"></p>
+          <ul id="recent-list" class="task-list" hidden></ul>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p class="footer-note" data-i18n="footerNote"></p>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

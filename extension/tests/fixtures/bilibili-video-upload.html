@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head><title>创作中心 - 视频投稿</title></head>
+  <body>
+    <main id="video-up-app">
+      <!-- Unrelated image input (e.g. avatar/banner) to verify video input skips image-only inputs -->
+      <input type="file" accept="image/png,image/jpeg" class="unrelated-cover-input" />
+      <div class="bcc-upload upload-area">
+        <input
+          type="file"
+          accept=".mp4,.flv,.avi,.wmv,.mov,.webm,.mpeg4,.ts,.mpg,.rm,.rmvb,.mkv,.m4v"
+          style="display:none"
+        />
+        <div class="upload-btn">上传视频</div>
+      </div>
+      <section id="metadata-slot"></section>
+    </main>
+  </body>
+</html>
