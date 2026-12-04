@@ -264,6 +264,7 @@ def _target_ref(target: PublishTarget) -> dict[str, Any]:
         "platform_code": target.variant.platform_code,
         "account_name": target.account.display_name,
         "state": target.state,
+        "scheduled_at": _aware(target.scheduled_at) if target.scheduled_at is not None else None,
         "error": target.error,
         "error_code": target.error_code,
         "error_params": target.error_params,

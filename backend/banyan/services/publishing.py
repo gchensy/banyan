@@ -65,7 +65,7 @@ MAX_URL = 1000
 def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _log(target: PublishTarget, event: str, detail: Any = None) -> None:
@@ -106,7 +106,8 @@ def summarize(states: Sequence[str], scheduled_ahead: bool) -> str:
         return "cancelled"
     if all(s in TERMINAL for s in states):
         return "done" if any(s == "success" for s in states) else "failed"
-    if scheduled_ahead and all(s == "pending" for s in states):
+    non_cancelled = [s for s in states if s != "cancelled"]
+    if scheduled_ahead and all(s == "pending" for s in non_cancelled):
         return "scheduled"
     return "active"
 
@@ -118,7 +119,8 @@ def _ahead(target: PublishTarget, now: datetime) -> bool:
 
 def refresh_job(job: PublishJob) -> None:
     now = utcnow()
-    ahead = any(_ahead(t, now) for t in job.targets)
+    non_cancelled = [t for t in job.targets if t.state != "cancelled"]
+    ahead = bool(non_cancelled) and all(_ahead(t, now) for t in non_cancelled)
     status = summarize([t.state for t in job.targets], ahead)
     job.status = status
     if status in ("done", "failed", "cancelled"):
@@ -206,6 +208,7 @@ class TargetSpec:
     account_id: uuid.UUID | None = None
     channel_id: uuid.UUID | None = None
     auto_submit: bool = False
+    scheduled_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -215,11 +218,16 @@ class Created:
 
 
 def _request_hash(content_id: uuid.UUID, specs: Sequence[TargetSpec], scheduled_at: datetime | None) -> str:
+    def iso(value: datetime | None) -> str | None:
+        aware = _aware(value)
+        return aware.isoformat() if aware is not None else None
+
     body = {
         "content_id": str(content_id),
-        "scheduled_at": scheduled_at.isoformat() if scheduled_at else None,
+        "scheduled_at": iso(scheduled_at),
         "targets": [
-            [s.platform, str(s.account_id or ""), str(s.channel_id or ""), s.auto_submit] for s in specs
+            [s.platform, str(s.account_id or ""), str(s.channel_id or ""), s.auto_submit, iso(s.scheduled_at)]
+            for s in specs
         ],
     }
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
@@ -227,6 +235,21 @@ def _request_hash(content_id: uuid.UUID, specs: Sequence[TargetSpec], scheduled_
 
 def _refuse(code: str, message: str, platform: str, **details: Any) -> ApiError:
     return ApiError(422, code, message, {"platform": platform, **details})
+
+
+def _check_auto_submit(
+    actor: Actor, risk: str, channel_kind: str | None, scheduled_at: datetime | None, platform: str
+) -> None:
+    """A standing "submit it for me when the time comes": a person's decision, low risk only,
+    and only on a channel that can submit (docs/05 §6)."""
+    if not actor.is_human:
+        raise human_only()
+    if risk != "low" or channel_kind not in SUBMITTING_CHANNELS or scheduled_at is None:
+        raise _refuse(
+            "AUTO_SUBMIT_NOT_ALLOWED",
+            "Auto-submit needs a scheduled time, a low-risk platform and a channel that can submit",
+            platform,
+        )
 
 
 def _pick_account(session: Session, actor: Actor, spec: TargetSpec) -> Account:
@@ -365,21 +388,17 @@ def create_job(
             )
         account = _pick_account(session, actor, spec)
         channel = _pick_channel(session, actor, account, spec, capability.risk_level)
+        if spec.scheduled_at is not None:
+            target_when = _aware(spec.scheduled_at)
+            assert target_when is not None
+            if target_when < now - timedelta(minutes=1):
+                raise _refuse("SCHEDULE_IN_PAST", "The scheduled time has already passed", spec.platform)
+            if target_when <= now:
+                target_when = None
+        else:
+            target_when = scheduled_at
         if spec.auto_submit:
-            # A standing "submit it for me when the time comes": a person's decision, low risk only,
-            # and only on a channel that can submit (docs/05 §6).
-            if not actor.is_human:
-                raise human_only()
-            if (
-                capability.risk_level != "low"
-                or channel.kind not in SUBMITTING_CHANNELS
-                or scheduled_at is None
-            ):
-                raise _refuse(
-                    "AUTO_SUBMIT_NOT_ALLOWED",
-                    "Auto-submit needs a scheduled time, a low-risk platform and a channel that can submit",
-                    spec.platform,
-                )
+            _check_auto_submit(actor, capability.risk_level, channel.kind, target_when, spec.platform)
         pair = (variant.id, account.id)
         if pair in seen:
             raise _refuse("DUPLICATE_TARGET", "The same account is listed twice", spec.platform)
@@ -392,11 +411,14 @@ def create_job(
                 account_id=account.id,
                 channel=channel,
                 channel_id=channel.id,
-                scheduled_at=scheduled_at,
+                scheduled_at=target_when,
                 auto_submit=spec.auto_submit,
                 logs=[],
             )
         )
+    scheduled_times = [t.scheduled_at for t in planned if t.scheduled_at is not None]
+    if job.scheduled_at is None and len(scheduled_times) == len(planned):
+        job.scheduled_at = min(scheduled_times)
     session.add(job)
     try:
         session.flush()
@@ -418,7 +440,7 @@ def create_job(
         ip=ip,
         content_id=str(content.id),
         platforms=[s.platform for s in targets],
-        scheduled=scheduled_at is not None,
+        scheduled=any(t.scheduled_at is not None for t in planned),
     )
     return Created(job, created=True)
 
@@ -795,6 +817,7 @@ def _queue_extension_task(session: Session, target: PublishTarget, handle: str) 
     capability = get_platform(target.variant.platform_code)
     # Per content type: the same platform's 图文 and video pages fill differently (docs/02 §4).
     rules = capability.rules(target.payload["content_type"]) if capability else None
+    scheduled = _aware(target.scheduled_at)
     session.add(
         ExtensionTask(
             id=uuid.UUID(handle),
@@ -804,6 +827,7 @@ def _queue_extension_task(session: Session, target: PublishTarget, handle: str) 
             payload={
                 **target.payload,
                 "fields": sorted(rules.extension_fills) if rules else [],
+                "scheduled_at": scheduled.isoformat() if scheduled is not None else None,
             },
         )
     )
@@ -1090,8 +1114,28 @@ def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
             return
         scheduled = _aware(target.scheduled_at)
         late = scheduled is not None and utcnow() - scheduled > LATE_GRACE
-        if target.state == "ready" and target.auto_submit and not late and _still_current(session, target):
-            creator = target.job.created_by
+        creator = target.job.created_by
+        still_current = _still_current(session, target) if target.auto_submit else False
+        user = session.get(User, creator) if target.auto_submit else None
+        capability = get_platform(target.variant.platform_code) if target.auto_submit else None
+        can_auto_submit = (
+            target.state == "ready"
+            and target.auto_submit
+            and not late
+            and user is not None
+            and user.status == "active"
+            and capability is not None
+            and capability.risk_level == "low"
+            and target.channel is not None
+            and target.channel.enabled
+            and target.channel.kind in SUBMITTING_CHANNELS
+            and target.account.deleted_at is None
+            and target.account.status not in ("expired", "disabled")
+            and target.variant.content.deleted_at is None
+            and target.variant.agent_modified_at is None
+            and still_current
+        )
+        if can_auto_submit:
             _submit(session, target, creator, "ui")
             audit.record(
                 session,
@@ -1099,9 +1143,14 @@ def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
                 "publish.auto_submit",
                 target_type="publish_target",
                 target_id=target.id,
+                job_id=str(target.job_id),
             )
         else:
+            if target.auto_submit and (late or not still_current):
+                # Missed schedules and stale variants void standing auto-submit (docs/05 §6).
+                target.auto_submit = False
             _log(target, "missed" if late else "due")
+            refresh_job(target.job)
         session.commit()
 
 
@@ -1228,12 +1277,15 @@ def resolve_target(
     return target
 
 
-def _reschedule(session: Session, target: PublishTarget, when: datetime | None) -> None:
+def _reschedule(
+    session: Session, target: PublishTarget, when: datetime | None, *, clear_auto_submit: bool = False
+) -> None:
     if target.state != "pending":
         raise _invalid_state(target, "pending (not yet prefilled)")
     target.scheduled_at = when
-    if when is None:
-        target.auto_submit = False  # auto-submit belongs to a time; without one there is none
+    if when is None or clear_auto_submit:
+        # Auto-submit belongs to a human-chosen time; unscheduling or token rescheduling voids it.
+        target.auto_submit = False
     target.attempts += 1
     _log(target, "rescheduled", when.isoformat() if when else None)
     _enqueue_dispatch(session, target)
@@ -1241,24 +1293,69 @@ def _reschedule(session: Session, target: PublishTarget, when: datetime | None) 
 
 def _future(when: datetime | None) -> datetime | None:
     when = _aware(when)
-    if when is not None and when < utcnow() - timedelta(minutes=1):
+    now = utcnow()
+    if when is not None and when < now - timedelta(minutes=1):
         raise ApiError(422, "SCHEDULE_IN_PAST", "The scheduled time has already passed")
-    return when if when is not None and when > utcnow() else None
+    return when if when is not None and when > now else None
 
 
 def reschedule_target(
     session: Session,
     actor: Actor,
     target_id: uuid.UUID,
-    scheduled_at: datetime | None,
+    scheduled_at: datetime | None = None,
     *,
+    has_scheduled_at: bool = True,
+    auto_submit: bool | None = None,
+    has_auto_submit: bool = False,
     ip: str | None = None,
 ) -> PublishTarget:
+    if not has_scheduled_at and not has_auto_submit:
+        raise ApiError(422, "INVALID_REQUEST", "Provide scheduled_at or auto_submit")
+    if has_auto_submit and auto_submit is None:
+        raise ApiError(422, "INVALID_REQUEST", "auto_submit must be true or false")
+    if has_auto_submit and not actor.is_human:
+        raise human_only()
     target = get_target(session, actor, target_id, lock=True)
-    _reschedule(session, target, _future(scheduled_at))
+    if target.state != "pending":
+        raise _invalid_state(target, "pending (not yet prefilled)")
+    effective_when = _future(scheduled_at) if has_scheduled_at else _aware(target.scheduled_at)
+    if has_auto_submit and auto_submit is True:
+        if (
+            target.variant.status != "approved"
+            or target.variant.version != target.variant_version
+            or target.variant.agent_modified_at is not None
+        ):
+            raise _refuse(
+                "VALIDATION_FAILED",
+                "Approve the latest variant before turning on auto-submit",
+                target.variant.platform_code,
+            )
+        capability = get_platform(target.variant.platform_code)
+        risk = capability.risk_level if capability else "high"
+        channel_kind = target.channel.kind if target.channel is not None else None
+        future_when = effective_when if effective_when is not None and effective_when > utcnow() else None
+        _check_auto_submit(actor, risk, channel_kind, future_when, target.variant.platform_code)
+    if has_scheduled_at:
+        _reschedule(session, target, effective_when, clear_auto_submit=not actor.is_human)
+        if len(target.job.targets) == 1:
+            target.job.scheduled_at = effective_when
+    if has_auto_submit:
+        assert auto_submit is not None
+        if target.auto_submit != auto_submit:
+            target.auto_submit = auto_submit
+            _log(target, "auto_submit_updated", {"auto_submit": auto_submit})
     refresh_job(target.job)
     audit.record(
-        session, actor, "publish.reschedule", target_type="publish_target", target_id=target.id, ip=ip
+        session,
+        actor,
+        "publish.reschedule",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
+        scheduled_at=target.scheduled_at.isoformat() if target.scheduled_at else None,
+        auto_submit=target.auto_submit,
     )
     return target
 
@@ -1269,11 +1366,25 @@ def reschedule_job(
     """Moves every target that has not started prefilling; the others keep their time."""
     job = get_job(session, actor, job_id)
     _lock_targets(session, job)
+    pending = [t for t in job.targets if t.state == "pending"]
+    if not pending:
+        raise ApiError(
+            409, "INVALID_STATE", "No pending targets to reschedule; prefilling has already started"
+        )
     when = _future(scheduled_at)
     job.scheduled_at = when
-    for target in job.targets:
-        if target.state == "pending":
-            _reschedule(session, target, when)
+    for target in pending:
+        _reschedule(session, target, when, clear_auto_submit=not actor.is_human)
     refresh_job(job)
-    audit.record(session, actor, "publish.reschedule", target_type="publish_job", target_id=job.id, ip=ip)
+    audit.record(
+        session,
+        actor,
+        "publish.reschedule",
+        target_type="publish_job",
+        target_id=job.id,
+        ip=ip,
+        job_id=str(job.id),
+        scheduled_at=when.isoformat() if when else None,
+        moved_targets=len(pending),
+    )
     return job

@@ -122,6 +122,7 @@ class TargetTodo(Model):
     platform_code: str
     account_name: str
     state: str
+    scheduled_at: datetime | None = None
     error: str | None
     error_code: str | None
     error_params: dict[str, Any] | None

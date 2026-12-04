@@ -367,6 +367,7 @@ def task_out(task: ExtensionTask) -> dict[str, Any]:
         "target_id": task.target_id,
         "platform_code": task.platform_code,
         "state": task.state,
+        "scheduled": bool(task.payload.get("scheduled_at")),
         "payload": task.payload,
         "created_at": task.created_at,
     }

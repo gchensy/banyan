@@ -72,6 +72,14 @@ def enqueue(
 def claim(db: Database, worker_id: str, now: datetime | None = None) -> ClaimedJob | None:
     """Take the oldest due job, or None. Safe to call from many threads and processes at once."""
     now = now or utcnow()
+    # Read-only pre-check: an idle worker (or one with only future-scheduled jobs) avoids taking
+    # SQLite's BEGIN IMMEDIATE write lock when nothing is due yet (docs/13 §1.1).
+    with db.read_engine.connect() as connection:
+        has_due = connection.execute(
+            select(Job.id).where(Job.state == "queued", Job.run_after <= now).limit(1)
+        ).scalar_one_or_none()
+    if has_due is None:
+        return None
     table = Job.__table__
     with db.engine.connect() as connection:
         with connection.begin():
@@ -155,14 +163,17 @@ def recover_stale(db: Database, older_than: timedelta, now: datetime | None = No
     """
     now = now or utcnow()
     cutoff = now - older_than
+    stale_filter = (
+        Job.state == "running",
+        or_(Job.heartbeat_at < cutoff, and_(Job.heartbeat_at.is_(None), Job.started_at < cutoff)),
+    )
+    with db.read_session() as session:
+        # Most minutes nothing is stale; only take the write lock when recovery is actually needed.
+        if session.scalar(select(Job.id).where(*stale_filter).limit(1)) is None:
+            return []
     dead: list[ClaimedJob] = []
     with db.session() as session:
-        stale = session.scalars(
-            select(Job).where(
-                Job.state == "running",
-                or_(Job.heartbeat_at < cutoff, and_(Job.heartbeat_at.is_(None), Job.started_at < cutoff)),
-            )
-        ).all()
+        stale = session.scalars(select(Job).where(*stale_filter)).all()
         for job in stale:
             job.last_error = "worker stopped while the job was running"
             if job.attempts >= job.max_attempts:

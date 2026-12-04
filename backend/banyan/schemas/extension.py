@@ -36,6 +36,10 @@ class ExtensionTaskOut(Model):
     target_id: uuid.UUID
     platform_code: str
     state: Literal["queued", "claimed", "filled", "failed", "published", "cancelled"]
+    scheduled: bool = Field(
+        default=False,
+        description="True when the target was scheduled: notify first, open the publish tab on click",
+    )
     payload: dict[str, Any]
     created_at: datetime
 
