@@ -793,6 +793,8 @@ def _queue_extension_task(session: Session, target: PublishTarget, handle: str) 
     """The extension channel's fill(): a task the extension claims, with what it may fill."""
     assert target.channel is not None and target.payload is not None
     capability = get_platform(target.variant.platform_code)
+    # Per content type: the same platform's 图文 and video pages fill differently (docs/02 §4).
+    rules = capability.rules(target.payload["content_type"]) if capability else None
     session.add(
         ExtensionTask(
             id=uuid.UUID(handle),
@@ -801,7 +803,7 @@ def _queue_extension_task(session: Session, target: PublishTarget, handle: str) 
             platform_code=target.variant.platform_code,
             payload={
                 **target.payload,
-                "fields": sorted(capability.extension_fills) if capability else [],
+                "fields": sorted(rules.extension_fills) if rules else [],
             },
         )
     )

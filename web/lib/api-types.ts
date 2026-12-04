@@ -282,7 +282,11 @@ export interface paths {
         /** List Channels */
         get: operations["list_channels_api_v1_channels_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Channel
+         * @description A browser-extension channel and its one-time pairing code (people only: 403 HUMAN_ONLY).
+         */
+        post: operations["create_channel_api_v1_channels_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -300,6 +304,187 @@ export interface paths {
         get: operations["get_channel_api_v1_channels__channel_id__get"];
         put?: never;
         post?: never;
+        /** Delete Channel */
+        delete: operations["delete_channel_api_v1_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Channel */
+        patch: operations["update_channel_api_v1_channels__channel_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/channels/{channel_id}/pairing-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Pairing Code
+         * @description A fresh code, e.g. for a second browser or after the first one expired. The paired extension
+         *     keeps working until the new code is used.
+         */
+        post: operations["new_pairing_code_api_v1_channels__channel_id__pairing_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channel_id}/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link Accounts */
+        post: operations["link_accounts_api_v1_channels__channel_id__accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Channels */
+        get: operations["account_channels_api_v1_accounts__account_id__channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink Account Channel */
+        delete: operations["unlink_account_channel_api_v1_accounts__account_id__channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Account Channel */
+        patch: operations["update_account_channel_api_v1_accounts__account_id__channels__channel_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/extension/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair */
+        post: operations["pair_api_v1_extension_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extension/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Claim Tasks
+         * @description Claim this channel's waiting tasks (at most five), and those claimed before but not reported:
+         *     a restarted browser picks up where it was. Calling this is also the extension's heartbeat.
+         */
+        get: operations["claim_tasks_api_v1_extension_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extension/tasks/{task_id}/media/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Task Media */
+        get: operations["task_media_api_v1_extension_tasks__task_id__media__index__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extension/tasks/{task_id}/filled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Task Filled */
+        post: operations["task_filled_api_v1_extension_tasks__task_id__filled_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extension/tasks/{task_id}/failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Task Failed */
+        post: operations["task_failed_api_v1_extension_tasks__task_id__failed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extension/tasks/{task_id}/published": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Task Published */
+        post: operations["task_published_api_v1_extension_tasks__task_id__published_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -933,6 +1118,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountChannelOut */
+        AccountChannelOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            channel: components["schemas"]["ChannelOut"];
+            /** Is Default Publish */
+            is_default_publish: boolean;
+            /** Is Default Collect */
+            is_default_collect: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** AccountChannelUpdateIn */
+        AccountChannelUpdateIn: {
+            /** Is Default Publish */
+            is_default_publish?: boolean | null;
+            /** Is Default Collect */
+            is_default_collect?: boolean | null;
+        };
         /** AccountCreateIn */
         AccountCreateIn: {
             /** Platform Code */
@@ -960,6 +1170,11 @@ export interface components {
             cadence: string;
             /** Notes */
             notes?: string | null;
+        };
+        /** AccountLinkIn */
+        AccountLinkIn: {
+            /** Account Ids */
+            account_ids: string[];
         };
         /** AccountOut */
         AccountOut: {
@@ -1321,6 +1536,24 @@ export interface components {
             /** Metrics Missed */
             metrics_missed: number;
         };
+        /**
+         * ChannelCreateIn
+         * @description P2 creates browser-extension channels only; MCP and API channels arrive in P3.
+         */
+        ChannelCreateIn: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "extension";
+            /** Name */
+            name: string;
+        };
+        /** ChannelCreatedOut */
+        ChannelCreatedOut: {
+            channel: components["schemas"]["ChannelOut"];
+            pairing: components["schemas"]["PairingOut"];
+        };
         /** ChannelOut */
         ChannelOut: {
             /**
@@ -1346,8 +1579,19 @@ export interface components {
             health_status: "ok" | "degraded" | "down" | "unknown";
             /** Health Checked At */
             health_checked_at: string | null;
+            /** Health Error */
+            health_error?: string | null;
             /** Built In */
             built_in: boolean;
+            /**
+             * Manageable
+             * @default false
+             */
+            manageable: boolean;
+            /** Paired At */
+            paired_at?: string | null;
+            /** Extension Version */
+            extension_version?: string | null;
         };
         /** ChannelRef */
         ChannelRef: {
@@ -1360,6 +1604,18 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+            /**
+             * Health Status
+             * @default unknown
+             */
+            health_status: string;
+        };
+        /** ChannelUpdateIn */
+        ChannelUpdateIn: {
+            /** Name */
+            name?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
         };
         /**
          * CheckOut
@@ -1559,6 +1815,11 @@ export interface components {
             cover_ratio_hint: string[];
             /** Tag Max */
             tag_max: number | null;
+            /**
+             * Extension Fills
+             * @description What the browser extension fills on this content type's publish page
+             */
+            extension_fills: ("title" | "body" | "tags" | "media" | "cover")[];
         };
         /** ContentUpdateIn */
         ContentUpdateIn: {
@@ -1628,6 +1889,52 @@ export interface components {
              * Format: date-time
              */
             closes_at: string;
+        };
+        /**
+         * ExtensionTaskOut
+         * @description One page to fill. ``payload`` is the frozen post (``title``, ``body``, ``tags``, ``media``…), plus
+         *     ``publish_url`` (the page to open) and ``fields`` (what the extension may fill on it). Media files
+         *     are fetched one by one from ``/extension/tasks/{id}/media/{n}``, n being the index in ``media``.
+         */
+        ExtensionTaskOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "claimed" | "filled" | "failed" | "published" | "cancelled";
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** FailedIn */
+        FailedIn: {
+            /** Error */
+            error: string;
+        };
+        /** FilledIn */
+        FilledIn: {
+            /** Unfilled */
+            unfilled?: string[];
+            /** Tab Url */
+            tab_url?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2068,6 +2375,45 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** PairIn */
+        PairIn: {
+            /** Code */
+            code: string;
+            /** Version */
+            version?: string | null;
+        };
+        /** PairedChannel */
+        PairedChannel: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * PairedOut
+         * @description ``credential`` is shown once; Banyan keeps only its hash. Send it as ``Authorization: Bearer``.
+         */
+        PairedOut: {
+            /** Credential */
+            credential: string;
+            channel: components["schemas"]["PairedChannel"];
+        };
+        /**
+         * PairingOut
+         * @description Shown once: the person types it into the extension within 15 minutes.
+         */
+        PairingOut: {
+            /** Code */
+            code: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** PasswordChangeIn */
         PasswordChangeIn: {
             /** Current Password */
@@ -2157,8 +2503,6 @@ export interface components {
             content_types: {
                 [key: string]: components["schemas"]["ContentRulesOut"];
             };
-            /** Extension Fills */
-            extension_fills: string[];
             /** Notes */
             notes: string;
             /**
@@ -2217,6 +2561,11 @@ export interface components {
             targets: components["schemas"]["TargetSpecIn"][];
             /** Scheduled At */
             scheduled_at?: string | null;
+        };
+        /** PublishedIn */
+        PublishedIn: {
+            /** Post Url */
+            post_url: string;
         };
         /** ResolveIn */
         ResolveIn: {
@@ -3532,6 +3881,39 @@ export interface operations {
             };
         };
     };
+    create_channel_api_v1_channels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_channel_api_v1_channels__channel_id__get: {
         parameters: {
             query?: never;
@@ -3550,6 +3932,421 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_channel_api_v1_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_channel_api_v1_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_pairing_code_api_v1_channels__channel_id__pairing_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_accounts_api_v1_channels__channel_id__accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountLinkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountChannelOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_channels_api_v1_accounts__account_id__channels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountChannelOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_account_channel_api_v1_accounts__account_id__channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_account_channel_api_v1_accounts__account_id__channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountChannelUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountChannelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pair_api_v1_extension_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_tasks_api_v1_extension_tasks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionTaskOut"][];
+                };
+            };
+        };
+    };
+    task_media_api_v1_extension_tasks__task_id__media__index__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    task_filled_api_v1_extension_tasks__task_id__filled_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilledIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionTaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    task_failed_api_v1_extension_tasks__task_id__failed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionTaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    task_published_api_v1_extension_tasks__task_id__published_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionTaskOut"];
                 };
             };
             /** @description Validation Error */

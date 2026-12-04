@@ -96,7 +96,33 @@ def test_registry_is_consistent() -> None:
         for rules in platform.content_types.values():
             assert rules.publish_url.startswith("https://")
             assert rules.media_min <= (rules.media_max if rules.media_max is not None else rules.media_min)
+            # The extension fills only what the page has: a tag field only where tags are not in the body,
+            # a cover only where the content type takes one, a title only where it has one (docs/02 §4).
+            fills = rules.extension_fills
+            assert fills <= {"title", "body", "tags", "media", "cover"}
+            assert "tags" not in fills or rules.tag_syntax == "list"
+            assert "cover" not in fills or rules.cover is not None
+            assert "title" not in fills or rules.title_required or rules.title_max is not None
     assert [p.code for p in PLATFORMS.values() if p.risk_level == "high"] == ["xiaohongshu"]
+
+
+def test_extension_fills_are_what_the_spike_verified() -> None:
+    """docs/05 §5.2: only fields the P2 spike saw fill reliably; unverified pages only open."""
+    fills = {
+        (code, kind): sorted(rules.extension_fills)
+        for code, platform in PLATFORMS.items()
+        for kind, rules in platform.content_types.items()
+    }
+    assert fills == {
+        ("xiaohongshu", "dynamic"): [],
+        ("xiaohongshu", "video"): [],
+        ("x", "dynamic"): ["body", "media"],
+        ("x", "video"): ["body", "media"],
+        ("bilibili", "video"): ["body", "media", "tags", "title"],
+        ("bilibili", "dynamic"): ["body"],
+        ("bilibili", "article"): ["body", "title"],
+        ("zhihu", "article"): [],
+    }
 
 
 def test_ratio_tolerance_is_ten_percent() -> None:
@@ -254,6 +280,14 @@ def test_platforms_endpoint_needs_read_and_lists_rules(db: Database, tmp_path: P
     )
     assert by_code["x"]["content_types"]["dynamic"]["body_counter"] == "x_weighted"
     assert by_code["bilibili"]["content_types"]["article"]["title_max"] is None
+    # Per content type, not per platform (docs/02 §4).
+    assert "extension_fills" not in by_code["x"]
+    assert by_code["bilibili"]["content_types"]["video"]["extension_fills"] == [
+        "body",
+        "media",
+        "tags",
+        "title",
+    ]
 
 
 # --- review fixes --------------------------------------------------------------------------------
