@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
@@ -40,7 +40,10 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Shanghai"
     mcp_http_enabled: bool = True
     max_upload_mb: int = Field(default=200, ge=1)
+    # Desktop mode: the sidecar of the Electron shell (banyan/desktop.py, docs/13 §4.1). The secret is
+    # new on every launch and required; it is kept out of the repr so it cannot end up in a log.
     desktop: bool = False
+    desktop_secret: str | None = Field(default=None, repr=False)
 
     @field_validator("web_dir", mode="before")
     @classmethod
@@ -56,6 +59,13 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as error:
             raise ValueError(f"BANYAN_TIMEZONE is not a known IANA time zone: {value}") from error
         return value
+
+    @model_validator(mode="after")
+    def _desktop_is_single_user(self) -> "Settings":
+        # One person on their own computer (docs/03 §8): nobody else can sign up.
+        if self.desktop:
+            self.signup_mode = "closed"
+        return self
 
     @property
     def resolved_database_url(self) -> str:

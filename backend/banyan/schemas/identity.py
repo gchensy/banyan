@@ -36,6 +36,8 @@ class MeOut(Model):
 class SetupStateOut(Model):
     needed: bool
     signup_mode: Literal["approval", "open", "closed"]
+    # The desktop app's window: signed in by the shell, so the UI offers no sign-out (docs/13 §4.1).
+    desktop: bool
 
 
 class SetupIn(Model):
