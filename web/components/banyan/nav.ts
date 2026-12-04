@@ -7,6 +7,7 @@ import {
   RiKey2Line,
   RiLightbulbLine,
   RiListCheck3,
+  RiPlugLine,
   RiSendPlaneLine,
   RiTeamLine,
   RiUserSmileLine,
@@ -35,6 +36,7 @@ export const NAV: NavItem[] = [
 
 /** Your own settings, for everyone. */
 export const SETTINGS_NAV: NavItem[] = [
+  { href: "/settings/channels", label: "nav.channels", icon: RiPlugLine },
   { href: "/settings/tokens", label: "nav.tokens", icon: RiKey2Line },
   { href: "/settings/wordlist", label: "nav.wordlist", icon: RiListCheck3 },
 ];
