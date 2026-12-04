@@ -23,6 +23,9 @@ class ContentRulesOut(Model):
     cover: Literal["required", "optional"] | None
     cover_ratio_hint: list[str]
     tag_max: int | None
+    extension_fills: list[Literal["title", "body", "tags", "media", "cover"]] = Field(
+        description="What the browser extension fills on this content type's publish page"
+    )
 
     @classmethod
     def of(cls, rules: ContentRules) -> "ContentRulesOut":
@@ -43,6 +46,7 @@ class ContentRulesOut(Model):
             cover=rules.cover,
             cover_ratio_hint=[str(r) for r in rules.cover_ratio_hint],
             tag_max=rules.tag_max,
+            extension_fills=sorted(rules.extension_fills),
         )
 
 
@@ -58,7 +62,6 @@ class PlatformOut(Model):
     risk_level: Literal["low", "medium", "high"]
     profile_url_template: str
     content_types: dict[str, ContentRulesOut]
-    extension_fills: list[str]
     notes: str
     metric_labels: dict[str, MetricLabel] = Field(description="The platform's word for views, likes, …")
 
@@ -71,7 +74,6 @@ class PlatformOut(Model):
             risk_level=platform.risk_level,
             profile_url_template=platform.profile_url_template,
             content_types={kind: ContentRulesOut.of(r) for kind, r in platform.content_types.items()},
-            extension_fills=sorted(platform.extension_fills),
             notes=platform.notes,
             metric_labels={
                 name: MetricLabel(zh=zh, en=en) for name, (zh, en) in platform.metric_labels.items()

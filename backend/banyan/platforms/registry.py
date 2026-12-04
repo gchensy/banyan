@@ -18,6 +18,9 @@ BodyCounter = Literal["plain", "x_weighted"]
 BodyFormat = Literal["plain", "markdown"]
 MediaKind = Literal["image", "video"]
 CoverRule = Literal["required", "optional"]
+# What the browser extension can put on a publish page (docs/02 §4). The names are shared verbatim with the
+# extension's TypeScript and the task payload's `fields`.
+ExtensionField = Literal["title", "body", "tags", "media", "cover"]
 
 CONTENT_TYPES: tuple[ContentType, ...] = ("dynamic", "article", "video")
 
@@ -56,6 +59,10 @@ class ContentRules:
     cover: CoverRule | None = None
     cover_ratio_hint: tuple[Ratio, ...] = ()
     tag_max: int | None = None
+    # Fields the browser extension fills reliably on this content type's publish page (docs/05 §5.2),
+    # decided by the P2 spike. Per content type because the pages differ: 小红书's 图文 and 视频 tabs,
+    # B站's 动态, 投稿 and 专栏 editors. Empty means the extension only opens the publish page.
+    extension_fills: frozenset[ExtensionField] = frozenset()
 
 
 # eq=False: identity equality and hash. The registry holds one instance per platform, and the
@@ -68,9 +75,6 @@ class PlatformCapability:
     risk_level: RiskLevel
     profile_url_template: str
     content_types: Mapping[ContentType, ContentRules]
-    # Fields the browser extension fills reliably (docs/05 §5.2). Decided per platform by the P2
-    # spike; empty means the extension only opens the publish page.
-    extension_fills: frozenset[str] = field(default_factory=frozenset)
     # How the platform's own numbers map onto Banyan's metrics, for analytics (docs/06 §8).
     notes: str = ""
     # What each metric is called on the platform, (zh, en): the metrics form says "转帖" on X and
@@ -144,6 +148,8 @@ METRIC_LABELS: dict[str, dict[str, tuple[str, str]]] = {
 
 _XHS_PUBLISH = "https://creator.xiaohongshu.com/publish/publish"
 _X_PUBLISH = "https://x.com/compose/post"
+# The P2 spike (docs/05 §5.2): the composer takes the first post and the media; a thread does not fill.
+_X_FILLS: frozenset[ExtensionField] = frozenset({"body", "media"})
 
 PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
     {
@@ -198,6 +204,7 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         media_max=4,
                         media_ratio_hint=(R16_9, R1_1),
                         tag_max=2,
+                        extension_fills=_X_FILLS,
                     ),
                     "video": ContentRules(
                         publish_url=_X_PUBLISH,
@@ -209,6 +216,7 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         media_min=1,
                         media_max=1,
                         tag_max=2,
+                        extension_fills=_X_FILLS,
                     ),
                 },
                 "views = impressions; shares = reposts; saves = bookmarks",
@@ -232,6 +240,9 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         cover="required",
                         cover_ratio_hint=(R16_9,),
                         tag_max=10,
+                        # The cover is untested: B站 picks a frame itself, a custom one goes through a
+                        # crop dialog.
+                        extension_fills=frozenset({"media", "title", "body", "tags"}),
                     ),
                     # 1000 characters and 9 images, per Bilibili's own help post (2026-12).
                     "dynamic": ContentRules(
@@ -239,6 +250,9 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         tag_syntax="hash_wrapped",
                         body_max=1000,
                         media_max=9,
+                        # Images: paste and drop did not take them, and the upload box makes its file
+                        # input only when clicked; untested past that.
+                        extension_fills=frozenset({"body"}),
                     ),
                     # Title and body limits not verified: not checked.
                     "article": ContentRules(
@@ -248,6 +262,8 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         body_format="markdown",
                         cover="optional",
                         cover_ratio_hint=(R16_9,),
+                        # Topics are a search-and-pick dialog, not a tag field; the cover is optional.
+                        extension_fills=frozenset({"title", "body"}),
                     ),
                 },
                 "views = 播放 / 阅读; saves = 收藏 (投币 kept in raw)",
