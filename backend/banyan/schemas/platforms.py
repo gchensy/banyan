@@ -2,8 +2,34 @@ from typing import Literal
 
 from pydantic import Field
 
-from ..platforms.registry import ContentRules, PlatformCapability
+from ..platforms.registry import ContentRules, CropPreset, PlatformCapability
 from .common import Model
+
+
+class CropPresetOut(Model):
+    code: str
+    platform_code: str
+    ratio: str
+    ratio_width: int
+    ratio_height: int
+    label_zh: str
+    label_en: str
+    role: Literal["media", "cover"]
+    content_types: list[Literal["dynamic", "article", "video"]]
+
+    @classmethod
+    def of(cls, preset: CropPreset) -> "CropPresetOut":
+        return cls(
+            code=preset.code,
+            platform_code=preset.platform_code,
+            ratio=str(preset.ratio),
+            ratio_width=preset.ratio.width,
+            ratio_height=preset.ratio.height,
+            label_zh=preset.label_zh,
+            label_en=preset.label_en,
+            role=preset.role,
+            content_types=list(preset.content_types),
+        )
 
 
 class ContentRulesOut(Model):
@@ -64,6 +90,9 @@ class PlatformOut(Model):
     content_types: dict[str, ContentRulesOut]
     notes: str
     metric_labels: dict[str, MetricLabel] = Field(description="The platform's word for views, likes, …")
+    crop_presets: list[CropPresetOut] = Field(
+        default_factory=list, description="Recommended aspect-ratio crop presets for this platform"
+    )
 
     @classmethod
     def of(cls, platform: PlatformCapability) -> "PlatformOut":
@@ -78,4 +107,5 @@ class PlatformOut(Model):
             metric_labels={
                 name: MetricLabel(zh=zh, en=en) for name, (zh, en) in platform.metric_labels.items()
             },
+            crop_presets=[CropPresetOut.of(preset) for preset in platform.crop_presets],
         )

@@ -9,17 +9,21 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
-from ..deps import Reader, ReadSession, SettingsDep, Writer, WriteSession, client_ip
+from ..deps import DatabaseDep, Reader, ReadSession, SettingsDep, Writer, WriteSession, client_ip
 from ..models import FILE_KINDS, Material
 from ..schemas.common import Page
 from ..schemas.library import (
+    CropMetaOut,
     License,
+    MaterialCropIn,
+    MaterialCropOut,
     MaterialKind,
     MaterialOut,
     MaterialUpdateIn,
     MaterialUploadOut,
     TextMaterialIn,
 )
+from ..schemas.platforms import CropPresetOut
 from ..services import materials
 
 router = APIRouter(prefix="/materials", tags=["materials"])
@@ -27,6 +31,7 @@ router = APIRouter(prefix="/materials", tags=["materials"])
 
 def out(material: Material) -> MaterialOut:
     has_file = material.kind in FILE_KINDS and bool(material.file_path)
+    crop_meta = CropMetaOut.model_validate(material.crop_meta) if material.crop_meta is not None else None
     return MaterialOut(
         id=material.id,
         kind=material.kind,  # type: ignore[arg-type]
@@ -42,6 +47,8 @@ def out(material: Material) -> MaterialOut:
         license=material.license,  # type: ignore[arg-type]
         license_expires_on=material.license_expires_on,
         source_url=material.source_url,
+        source_material_id=material.source_material_id,
+        crop_meta=crop_meta,
         has_file=has_file,
         has_thumbnail=has_file and material.kind == "image",
         created_at=material.created_at,
@@ -60,6 +67,7 @@ def list_materials(
     min_height: int | None = Query(default=None, ge=1),
     max_duration_s: int | None = Query(default=None, ge=0),
     license: License | None = None,
+    source_material_id: uuid.UUID | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> Page[MaterialOut]:
@@ -72,6 +80,7 @@ def list_materials(
         min_height=min_height,
         max_duration_s=max_duration_s,
         license=license,
+        source_material_id=source_material_id,
         limit=limit,
         offset=offset,
     )
@@ -133,9 +142,65 @@ def create_text_material(
     return out(material)
 
 
+@router.get("/crop-presets", response_model=list[CropPresetOut])
+def list_crop_presets(actor: Reader, platform: str | None = None) -> list[CropPresetOut]:
+    """Platform aspect-ratio presets aligned with the platform capability registry."""
+    return [CropPresetOut.of(preset) for preset in materials.list_crop_presets(platform)]
+
+
 @router.get("/{material_id}", response_model=MaterialOut)
 def get_material(material_id: uuid.UUID, actor: Reader, session: ReadSession) -> MaterialOut:
     return out(materials.get_material(session, actor, material_id))
+
+
+@router.post("/{material_id}/crop", response_model=MaterialCropOut, status_code=status.HTTP_201_CREATED)
+def crop_material(
+    material_id: uuid.UUID,
+    body: MaterialCropIn,
+    actor: Writer,
+    request: Request,
+    response: Response,
+    db: DatabaseDep,
+    settings: SettingsDep,
+) -> MaterialCropOut:
+    """Create a derived cropped image material from a static raster image (JPEG, PNG, WebP).
+
+    Reads metadata in a read-only session, runs Pillow cropping outside any DB transaction, and
+    commits the derived row in a short write transaction (docs/07 §3.1).
+    """
+    spec = materials.CropSpec(
+        preset=body.preset,
+        platform=body.platform,
+        ratio=body.ratio,
+        box=(
+            materials.CropBoxSpec(
+                x=body.box.x,
+                y=body.box.y,
+                width=body.box.width,
+                height=body.box.height,
+                unit=body.box.unit,
+            )
+            if body.box is not None
+            else None
+        ),
+        focal_x=body.focal_x,
+        focal_y=body.focal_y,
+        output_format=body.output_format,
+        title=body.title,
+        tags=body.tags,
+    )
+    result = materials.crop(
+        db,
+        actor,
+        material_id,
+        spec,
+        data_dir=settings.data_dir,
+        max_bytes=settings.max_upload_mb * 1024 * 1024,
+        ip=client_ip(request),
+    )
+    if result.deduplicated:
+        response.status_code = status.HTTP_200_OK
+    return MaterialCropOut(material=out(result.material), deduplicated=result.deduplicated)
 
 
 @router.patch("/{material_id}", response_model=MaterialOut)

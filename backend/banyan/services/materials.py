@@ -4,20 +4,29 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO, Literal
 
-from sqlalchemy import Float, cast, func, or_, select
+from sqlalchemy import Float, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import audit, media
 from ..actors import Actor
 from ..clock import utcnow
+from ..db.base import Database
 from ..db.search import contains_text, json_array_contains
 from ..errors import ApiError, not_found
 from ..ids import new_id
 from ..models import FILE_KINDS, LICENSES, Material
-from ..platforms.registry import Ratio
+from ..platforms.registry import (
+    CropPreset,
+    Ratio,
+    get_crop_preset,
+    get_platform,
+)
+from ..platforms.registry import (
+    list_crop_presets as registry_crop_presets,
+)
 from ..platforms.rules import RATIO_TOLERANCE, clean_tags
 from .scope import get_owned, owned
 
@@ -41,8 +50,45 @@ class MaterialFilter:
     min_height: int | None = None
     max_duration_s: int | None = None
     license: str | None = None
+    source_material_id: uuid.UUID | None = None
     limit: int = 20
     offset: int = 0
+
+
+@dataclass(frozen=True)
+class CropBoxSpec:
+    x: float
+    y: float
+    width: float
+    height: float
+    unit: str = "px"
+
+
+@dataclass(frozen=True)
+class CropSpec:
+    preset: str | None = None
+    platform: str | None = None
+    ratio: str | None = None
+    box: CropBoxSpec | None = None
+    focal_x: float | None = None
+    focal_y: float | None = None
+    output_format: str | None = None
+    title: str | None = None
+    tags: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class _CropSource:
+    id: uuid.UUID
+    title: str
+    file_path: str
+    tags: tuple[str, ...]
+
+
+def list_crop_presets(platform_code: str | None = None) -> tuple[CropPreset, ...]:
+    if platform_code is not None and get_platform(platform_code) is None:
+        raise ApiError(422, "UNKNOWN_PLATFORM", f"Unknown platform {platform_code!r}")
+    return registry_crop_presets(platform_code)
 
 
 def parse_ratio(text: str) -> Ratio:
@@ -202,6 +248,8 @@ def list_materials(session: Session, actor: Actor, flt: MaterialFilter) -> tuple
         query = query.where(Material.kind == flt.kind)
     if flt.license is not None:
         query = query.where(Material.license == flt.license)
+    if flt.source_material_id is not None:
+        query = query.where(Material.source_material_id == flt.source_material_id)
     tag = clean_tags([flt.tag or ""])
     if tag:  # a blank or bare '#' tag filters nothing rather than matching nothing
         query = query.where(json_array_contains(session, Material.tags, tag[0]))
@@ -280,10 +328,194 @@ def update_material(
 
 
 def delete_material(session: Session, actor: Actor, material_id: uuid.UUID, *, ip: str | None = None) -> None:
-    """Soft delete. The file stays: published posts recorded which file they used (docs/03 §4.E)."""
+    """Soft delete. The file stays: published posts recorded which file they used (docs/03 §4.E).
+    Derived crops lose their source link and stay intact (docs/07 §3.1)."""
     material = get_material(session, actor, material_id)
+    session.execute(
+        update(Material).where(Material.source_material_id == material.id).values(source_material_id=None)
+    )
     material.deleted_at = utcnow()
     audit.record(session, actor, "material.deleted", target_type="material", target_id=material.id, ip=ip)
+
+
+def crop(
+    db: Database,
+    actor: Actor,
+    material_id: uuid.UUID,
+    spec: CropSpec,
+    *,
+    data_dir: Path,
+    max_bytes: int,
+    ip: str | None = None,
+) -> Upload:
+    """Crop a static raster image into a new derived material (docs/07 §3.1).
+
+    Transaction discipline (docs/交接 §6): never hold a SQLite write lock across image decoding or
+    file I/O. Reads source metadata in a read-only session, runs Pillow + disk writes outside any
+    session, then inserts the derived row + audit log in a short write transaction (cleaning up the
+    orphan directory on DB error or deduplication).
+    """
+    preset: CropPreset | None = None
+    if spec.preset is not None:
+        preset = get_crop_preset(spec.preset)
+        if preset is None:
+            raise ApiError(422, "UNKNOWN_PRESET", f"Unknown crop preset {spec.preset!r}")
+    if spec.platform is not None and get_platform(spec.platform) is None:
+        raise ApiError(422, "UNKNOWN_PLATFORM", f"Unknown platform {spec.platform!r}")
+    parsed_ratio: Ratio | None = parse_ratio(spec.ratio) if spec.ratio is not None else None
+
+    if preset is not None and spec.platform is not None and spec.platform != preset.platform_code:
+        raise ApiError(
+            422,
+            "INVALID_CROP_REQUEST",
+            f"Platform {spec.platform!r} does not match preset {preset.code!r} ({preset.platform_code})",
+        )
+    if (
+        preset is not None
+        and parsed_ratio is not None
+        and parsed_ratio.width * preset.ratio.height != parsed_ratio.height * preset.ratio.width
+    ):
+        raise ApiError(
+            422,
+            "INVALID_CROP_REQUEST",
+            f"Ratio {parsed_ratio} does not match preset {preset.code!r} ({preset.ratio})",
+        )
+    if spec.box is None and preset is None and parsed_ratio is None:
+        raise ApiError(422, "INVALID_CROP_REQUEST", "Provide preset, ratio, or box")
+    if spec.box is not None and (spec.focal_x is not None or spec.focal_y is not None):
+        raise ApiError(
+            422, "INVALID_CROP_REQUEST", "focal_x and focal_y cannot be combined with an explicit box"
+        )
+
+    cleaned_tags: list[str] | None = None
+    if spec.tags is not None:
+        cleaned_tags = clean_tags(spec.tags)
+        if len(cleaned_tags) > MAX_TAGS:
+            raise ApiError(422, "TOO_MANY_TAGS", f"At most {MAX_TAGS} tags")
+
+    effective_platform = preset.platform_code if preset is not None else spec.platform
+    effective_ratio = preset.ratio if preset is not None else parsed_ratio
+    mode: Literal["preset", "ratio", "box"] = (
+        "box" if spec.box is not None else ("preset" if preset is not None else "ratio")
+    )
+    focal_x = 0.5 if spec.focal_x is None else spec.focal_x
+    focal_y = 0.5 if spec.focal_y is None else spec.focal_y
+
+    # Phase 1: read-only session to verify ownership and snapshot source metadata (no SQLite write lock).
+    with db.read_session() as read:
+        source = get_material(read, actor, material_id)
+        if source.kind != "image" or not source.file_path:
+            raise ApiError(422, "NOT_AN_IMAGE", "Only image materials can be cropped")
+        source_info = _CropSource(
+            id=source.id,
+            title=source.title,
+            file_path=source.file_path,
+            tags=tuple(source.tags),
+        )
+
+    # Phase 2: Pillow decoding, cropping, encoding and thumbnailing outside any DB transaction.
+    source_path = media.resolve(data_dir, source_info.file_path)
+    derived_id = new_id()
+    cropped = media.crop_image(
+        source_path,
+        data_dir,
+        derived_id,
+        max_bytes=max_bytes,
+        ratio=(effective_ratio.width, effective_ratio.height) if effective_ratio is not None else None,
+        focal_x=focal_x,
+        focal_y=focal_y,
+        box=(spec.box.x, spec.box.y, spec.box.width, spec.box.height, spec.box.unit)
+        if spec.box is not None
+        else None,
+        output_format=spec.output_format,
+    )
+
+    crop_meta: dict[str, Any] = {
+        "mode": mode,
+        "preset": preset.code if preset is not None else None,
+        "platform": effective_platform,
+        "ratio": str(effective_ratio) if effective_ratio is not None else None,
+        "box": {
+            "x": cropped.box.x,
+            "y": cropped.box.y,
+            "width": cropped.box.width,
+            "height": cropped.box.height,
+        },
+        "source_width": cropped.source_width,
+        "source_height": cropped.source_height,
+        "focal": {"x": focal_x, "y": focal_y} if mode != "box" else None,
+    }
+    custom_title = (spec.title or "").strip()
+    if custom_title:
+        derived_title = custom_title[:200]
+    else:
+        label = str(effective_ratio) if effective_ratio is not None else f"{cropped.width}x{cropped.height}"
+        suffix = f" ({label})"
+        max_base = max(0, 200 - len(suffix))
+        base = (source_info.title.strip() or "image")[:max_base].rstrip()
+        derived_title = f"{base}{suffix}" if base else label[:200]
+    derived_tags = cleaned_tags if cleaned_tags is not None else list(source_info.tags)
+
+    # Phase 3: short write transaction to persist the derived row and audit entry; clean up on error.
+    try:
+        with db.session() as session:
+            current_source = get_material(session, actor, source_info.id)
+            existing = _existing(session, actor.user_id, cropped.sha256)
+            if existing is not None:
+                media.remove_dir(data_dir, cropped.material_id)
+                return Upload(existing, deduplicated=True)
+            material = Material(
+                id=cropped.material_id,
+                owner_id=actor.user_id,
+                kind="image",
+                title=derived_title,
+                file_path=str(cropped.relative_path),
+                mime=cropped.mime,
+                size_bytes=cropped.size_bytes,
+                width=cropped.width,
+                height=cropped.height,
+                sha256=cropped.sha256,
+                tags=derived_tags,
+                license=current_source.license,
+                license_expires_on=current_source.license_expires_on,
+                source_url=current_source.source_url,
+                source_material_id=current_source.id,
+                crop_meta=crop_meta,
+            )
+            session.add(material)
+            try:
+                session.flush()
+                audit_meta: dict[str, Any] = {
+                    "source_material_id": str(current_source.id),
+                    "mode": mode,
+                }
+                if crop_meta["preset"] is not None:
+                    audit_meta["preset"] = crop_meta["preset"]
+                if crop_meta["platform"] is not None:
+                    audit_meta["platform"] = crop_meta["platform"]
+                if crop_meta["ratio"] is not None:
+                    audit_meta["ratio"] = crop_meta["ratio"]
+                audit.record(
+                    session,
+                    actor,
+                    "material.cropped",
+                    target_type="material",
+                    target_id=material.id,
+                    ip=ip,
+                    **audit_meta,
+                )
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                media.remove_dir(data_dir, cropped.material_id)
+                winner = _existing(session, actor.user_id, cropped.sha256)
+                if winner is None:
+                    raise
+                return Upload(winner, deduplicated=True)
+            return Upload(material, deduplicated=False)
+    except BaseException:
+        media.remove_dir(data_dir, cropped.material_id)
+        raise
 
 
 def file_path(data_dir: Path, material: Material, variant: str | None) -> Path:
