@@ -56,6 +56,7 @@ function one(code: string, params: Record<string, unknown>, t: Translate): strin
     }
     case "CHANNEL_DISABLED":
     case "CHANNEL_DOWN":
+    case "EXTENSION_OFFLINE":
     case "CONTENT_DELETED":
     case "NOT_PUBLISHED":
       return t(`targetErrors.${code}`);

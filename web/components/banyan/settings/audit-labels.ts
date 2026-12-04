@@ -18,6 +18,14 @@ export const AUDIT_ACTIONS = [
   "account.created",
   "account.updated",
   "account.deleted",
+  "account.channel_linked",
+  "account.channel_updated",
+  "account.channel_unlinked",
+  "channel.created",
+  "channel.updated",
+  "channel.deleted",
+  "channel.pairing_code",
+  "channel.paired",
   "content.created",
   "content.updated",
   "content.deleted",
@@ -31,6 +39,7 @@ export const AUDIT_ACTIONS = [
   "publish.success",
   "publish.unknown",
   "publish.manual_done",
+  "publish.link_captured",
   "publish.resolve",
   "publish.cancel",
   "publish.retry",
@@ -55,6 +64,7 @@ export const TARGET_TYPES = [
   "user",
   "api_token",
   "account",
+  "channel",
   "content",
   "content_variant",
   "publish_job",
@@ -65,11 +75,12 @@ export const TARGET_TYPES = [
   "wordlist",
 ] as const;
 
-/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli` from `banyan create-admin`). */
+/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli` and `extension`). */
 export const VIA: Record<string, MessageKey> = {
   ui: "audit.via.ui",
   api: "audit.via.api",
   mcp: "audit.via.mcp",
+  extension: "audit.via.extension",
   system: "audit.via.system",
   cli: "audit.via.cli",
 };

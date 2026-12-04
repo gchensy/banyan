@@ -1,6 +1,12 @@
 "use client";
 
-import { RiCheckboxCircleLine, RiDownload2Line, RiExternalLinkLine, RiFilmLine } from "@remixicon/react";
+import {
+  RiCheckboxCircleLine,
+  RiDownload2Line,
+  RiExternalLinkLine,
+  RiFilmLine,
+  RiPuzzleLine,
+} from "@remixicon/react";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
@@ -8,14 +14,17 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { materialFileUrl } from "@/lib/api";
 import { fromLocalInput } from "@/lib/format";
+import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
-import type { Target } from "@/lib/queries";
+import { unfilledFieldsOf } from "@/lib/publish";
+import type { Platform, Target } from "@/lib/queries";
 
 import { FormError } from "../ui/form-error";
 import { CopyButton } from "./copy-button";
 
-/** The manual channel's publish package: the payload frozen at prefill (docs/05 §5.1, docs/09 §2). */
+/** The publish package: the payload frozen at prefill (docs/05 §5.1–§5.2, docs/09 §2). */
 export interface PublishPackage {
+  content_type: string;
   title: string;
   body: string;
   tags: string[];
@@ -24,12 +33,16 @@ export interface PublishPackage {
   publish_url: string;
 }
 
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+const KNOWN_FIELDS = new Set(["title", "body", "tags", "media", "cover", "thread"]);
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 
 export function packageOf(payload: Target["payload"]): PublishPackage | null {
   if (!payload) return null;
   const media = Array.isArray(payload.media) ? payload.media : [];
   return {
+    content_type: typeof payload.content_type === "string" ? payload.content_type : "",
     title: typeof payload.title === "string" ? payload.title : "",
     body: typeof payload.body === "string" ? payload.body : "",
     tags: strings(payload.tags),
@@ -87,19 +100,29 @@ function useCopiedSteps(targetId: string) {
   return { steps, mark };
 }
 
+interface MediaItem {
+  item: PublishPackage["media"][number];
+  index: number;
+}
+
 /**
- * The guided steps for a manual target: copy, open the publish page, paste, publish there, then
- * paste the post's link back here (docs/05 §5.1). Banyan never publishes it itself.
+ * Guided steps for an `awaiting_manual` target:
+ * - Manual channel: full copy package, open publish page, then paste post link back (docs/05 §5.1).
+ * - Browser extension channel: prominent "filled in browser, check that tab" prompt with `filled_url`,
+ *   copy guidance focused on unfilled fields (plus collapsible backup copy for already-filled fields),
+ *   and manual URL backfill in case automatic link capture doesn't trigger (docs/05 §5.2).
  */
 export function ManualPackage({
   target,
   pkg,
+  platform,
   busy,
   error,
   onDone,
 }: {
   target: Target;
   pkg: PublishPackage;
+  platform?: Platform;
   busy: boolean;
   error: string | null;
   onDone: (postUrl: string, publishedAt: string | null) => void;
@@ -109,24 +132,80 @@ export function ManualPackage({
   const [url, setUrl] = useState("");
   const [when, setWhen] = useState("");
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!url.trim()) return;
-    onDone(url.trim(), fromLocalInput(when));
-  }
+  const isExtension = target.channel?.kind === "extension";
+  const extensionFills = new Set<string>(
+    isExtension && platform && pkg.content_type ? (platform.content_types[pkg.content_type]?.extension_fills ?? []) : [],
+  );
+  const reportedUnfilled = new Set<string>(isExtension ? unfilledFieldsOf(target) : []);
 
-  return (
-    <div className="flex flex-col gap-4">
+  const mediaIndexed: MediaItem[] = pkg.media.map((item, index) => ({ item, index }));
+  const coverMedia = mediaIndexed.filter((m) => m.item.role === "cover");
+  const mainMedia = mediaIndexed.filter((m) => m.item.role !== "cover");
+
+  const titlePresent = Boolean(pkg.title);
+  const bodyPresent = Boolean(pkg.body);
+  const tagsPresent = pkg.tags.length > 0;
+  const threadPresent = pkg.thread.length > 0;
+  const mainMediaPresent = mainMedia.length > 0;
+  const coverMediaPresent = coverMedia.length > 0;
+
+  // For extension targets, split present fields into what still needs manual copying vs what was prefilled.
+  const titleUnfilled = !isExtension || !extensionFills.has("title") || reportedUnfilled.has("title");
+  const bodyUnfilled = !isExtension || !extensionFills.has("body") || reportedUnfilled.has("body");
+  const tagsUnfilled = !isExtension || !extensionFills.has("tags") || reportedUnfilled.has("tags");
+  const threadUnfilled = true; // The extension never fills X threads (docs/05 §5.2).
+  const mainMediaUnfilled = !isExtension || !extensionFills.has("media") || reportedUnfilled.has("media");
+  const coverMediaUnfilled = !isExtension || !extensionFills.has("cover") || reportedUnfilled.has("cover");
+
+  const renderedUnfilledKeys = new Set<string>();
+  if (titlePresent && titleUnfilled) renderedUnfilledKeys.add("title");
+  if (bodyPresent && bodyUnfilled) renderedUnfilledKeys.add("body");
+  if (tagsPresent && tagsUnfilled) renderedUnfilledKeys.add("tags");
+  if (threadPresent && threadUnfilled) renderedUnfilledKeys.add("thread");
+  if (mainMediaPresent && mainMediaUnfilled) renderedUnfilledKeys.add("media");
+  if (coverMediaPresent && coverMediaUnfilled) renderedUnfilledKeys.add("cover");
+  const extraUnfilled = [...reportedUnfilled].filter((field) => !renderedUnfilledKeys.has(field));
+
+  const hasPrefilledFields =
+    isExtension &&
+    ((titlePresent && !titleUnfilled) ||
+      (bodyPresent && !bodyUnfilled) ||
+      (tagsPresent && !tagsUnfilled) ||
+      (mainMediaPresent && !mainMediaUnfilled) ||
+      (coverMediaPresent && !coverMediaUnfilled));
+
+  const hasUnfilledFields =
+    (titlePresent && titleUnfilled) ||
+    (bodyPresent && bodyUnfilled) ||
+    (tagsPresent && tagsUnfilled) ||
+    (threadPresent && threadUnfilled) ||
+    (mainMediaPresent && mainMediaUnfilled) ||
+    (coverMediaPresent && coverMediaUnfilled) ||
+    extraUnfilled.length > 0;
+
+  function renderSteps(onlyUnfilled: boolean) {
+    const showTitle = titlePresent && (onlyUnfilled ? titleUnfilled : !titleUnfilled);
+    const showBody = bodyPresent && (onlyUnfilled ? bodyUnfilled : !bodyUnfilled);
+    const showTags = tagsPresent && (onlyUnfilled ? tagsUnfilled : !tagsUnfilled);
+    const showThread = threadPresent && (onlyUnfilled ? threadUnfilled : !threadUnfilled);
+    const shownMedia = [
+      ...(mainMediaPresent && (onlyUnfilled ? mainMediaUnfilled : !mainMediaUnfilled) ? mainMedia : []),
+      ...(coverMediaPresent && (onlyUnfilled ? coverMediaUnfilled : !coverMediaUnfilled) ? coverMedia : []),
+    ].sort((a, b) => a.index - b.index);
+
+    return (
       <ol className="flex flex-col gap-3">
-        {pkg.title && (
+        {showTitle && (
           <Step label={t("publish.manual.title")} text={pkg.title}>
             <CopyButton text={pkg.title} label={t("publish.copy.title")} done={steps.has("title")} onCopied={() => mark("title")} />
           </Step>
         )}
-        <Step label={t("publish.manual.body")} text={pkg.body} long>
-          <CopyButton text={pkg.body} label={t("publish.copy.body")} done={steps.has("body")} onCopied={() => mark("body")} />
-        </Step>
-        {pkg.tags.length > 0 && (
+        {showBody && (
+          <Step label={t("publish.manual.body")} text={pkg.body} long>
+            <CopyButton text={pkg.body} label={t("publish.copy.body")} done={steps.has("body")} onCopied={() => mark("body")} />
+          </Step>
+        )}
+        {showTags && (
           <Step label={t("publish.manual.tags")} text={pkg.tags.join(" ")}>
             <CopyButton
               text={pkg.tags.join(" ")}
@@ -136,21 +215,24 @@ export function ManualPackage({
             />
           </Step>
         )}
-        {pkg.thread.map((item, i) => (
-          <Step key={i} label={t("editor.thread.item", { n: i + 2 })} text={item} long>
-            <CopyButton
-              text={item}
-              label={t("publish.copy.post", { n: i + 2 })}
-              done={steps.has(`thread-${i}`)}
-              onCopied={() => mark(`thread-${i}`)}
-            />
-          </Step>
-        ))}
-        {pkg.media.length > 0 && (
+        {showThread &&
+          pkg.thread.map((item, i) => (
+            <Step key={i} label={t("editor.thread.item", { n: i + 2 })} text={item} long>
+              <CopyButton
+                text={item}
+                label={t("publish.copy.post", { n: i + 2 })}
+                done={steps.has(`thread-${i}`)}
+                onCopied={() => mark(`thread-${i}`)}
+              />
+            </Step>
+          ))}
+        {shownMedia.length > 0 && (
           <li className="flex flex-col gap-2">
-            <span className="text-caption-1-medium text-text-secondary">{t("publish.manual.media", { count: pkg.media.length })}</span>
+            <span className="text-caption-1-medium text-text-secondary">
+              {t("publish.manual.media", { count: shownMedia.length })}
+            </span>
             <ul className="flex flex-wrap gap-2">
-              {pkg.media.map((m, i) => (
+              {shownMedia.map(({ item: m, index: i }) => (
                 <li key={`${m.material_id}-${i}`}>
                   <a
                     href={materialFileUrl(m.material_id)}
@@ -185,26 +267,116 @@ export function ManualPackage({
           </li>
         )}
       </ol>
+    );
+  }
 
-      {pkg.publish_url && (
-        <a
-          href={pkg.publish_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 self-start rounded-lg bg-button-primary px-3 py-1.5 text-body-medium text-text-white shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-offset-2"
-        >
-          <RiExternalLinkLine className="size-4" aria-hidden />
-          {t("publish.manual.open")}
-        </a>
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!url.trim()) return;
+    onDone(url.trim(), fromLocalInput(when));
+  }
+
+  const tabLink = target.filled_url || pkg.publish_url;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {isExtension ? (
+        <>
+          <div
+            className={
+              hasPrefilledFields
+                ? "flex flex-col gap-2 rounded-xl bg-status-lime-background p-3.5 text-status-lime-text"
+                : "flex flex-col gap-2 rounded-xl bg-status-blue-background p-3.5 text-status-blue-text"
+            }
+          >
+            <p className="flex items-start gap-2 text-body-medium">
+              {hasPrefilledFields ? (
+                <RiCheckboxCircleLine className="mt-0.5 size-5 shrink-0" aria-hidden />
+              ) : (
+                <RiPuzzleLine className="mt-0.5 size-5 shrink-0" aria-hidden />
+              )}
+              <span>
+                {t(hasPrefilledFields ? "publish.extensionFilled.title" : "publish.extensionFilled.openOnlyTitle")}
+              </span>
+            </p>
+            <p className="text-body-2-regular">{t("publish.extensionFilled.tabHint")}</p>
+            {tabLink && (
+              <a
+                href={tabLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex max-w-full items-center gap-1.5 self-start rounded-lg bg-background-primary-default px-3 py-1.5 text-body-2-medium text-text-primary shadow-xs outline-none hover:bg-background-primary-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring dark:bg-background-secondary-default"
+              >
+                <RiExternalLinkLine className="size-4 shrink-0" aria-hidden />
+                <span className="shrink-0">{t("publish.extensionFilled.openTab")}</span>
+                <span className="truncate font-mono text-caption-1-regular text-text-tertiary" dir="ltr">
+                  {tabLink}
+                </span>
+              </a>
+            )}
+          </div>
+
+          {hasUnfilledFields && (
+            <div className="flex flex-col gap-3 rounded-xl border border-border-button-default bg-background-primary-default p-3.5 dark:bg-background-tertiary-default">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-body-medium text-text-primary">{t("publish.extensionFilled.unfilledTitle")}</span>
+                <span className="text-caption-1-regular text-text-secondary">
+                  {t("publish.extensionFilled.unfilledHint")}
+                </span>
+              </div>
+              {renderSteps(true)}
+              {extraUnfilled.length > 0 && (
+                <p className="text-caption-1-regular text-text-secondary">
+                  {t("publish.extensionFilled.unfilledOther", {
+                    fields: extraUnfilled
+                      .map((f) =>
+                        KNOWN_FIELDS.has(f) ? t(`publish.extensionFilled.field.${f}` as MessageKey) : f,
+                      )
+                      .join(t("common.listSeparator")),
+                  })}
+                </p>
+              )}
+            </div>
+          )}
+
+          {hasPrefilledFields && (
+            <details className="rounded-xl border border-border-button-default px-3.5 py-2.5">
+              <summary className="cursor-pointer text-caption-1-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+                {t("publish.extensionFilled.backupToggle")}
+              </summary>
+              <div className="mt-3">{renderSteps(false)}</div>
+            </details>
+          )}
+        </>
+      ) : (
+        <>
+          {renderSteps(true)}
+          {pkg.publish_url && (
+            <a
+              href={pkg.publish_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 self-start rounded-lg bg-button-primary px-3 py-1.5 text-body-medium text-text-white shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-offset-2"
+            >
+              <RiExternalLinkLine className="size-4" aria-hidden />
+              {t("publish.manual.open")}
+            </a>
+          )}
+        </>
       )}
 
       <form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border border-border-button-default p-3">
-        <span className="flex items-center gap-2 text-body-medium text-text-primary">
-          {t("publish.manual.doneTitle")}
-          <Chip variant="caption" color="soft">
-            {t("publish.manual.humanOnly")}
-          </Chip>
-        </span>
+        <div className="flex flex-col gap-1">
+          <span className="flex flex-wrap items-center gap-2 text-body-medium text-text-primary">
+            {t("publish.manual.doneTitle")}
+            <Chip variant="caption" color="soft">
+              {t("publish.manual.humanOnly")}
+            </Chip>
+          </span>
+          {isExtension && (
+            <p className="text-caption-1-regular text-text-secondary">{t("publish.extensionFilled.backfillHint")}</p>
+          )}
+        </div>
         <Input
           label={t("publish.manual.postUrl")}
           type="url"
