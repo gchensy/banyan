@@ -70,9 +70,15 @@ pnpm build       # esbuild bundle to dist/ + dist/THIRD_PARTY_LICENSES.txt
 - **Background tab throttling:** Hidden tabs are throttled after 5 minutes and modal editors may not
   render while hidden (`docs/05` §5.2). If a fill finishes with remaining `unfilled` fields while
   `document.visibilityState === "hidden"`, the service worker keeps the task in `waiting_for_focus`
-  and retries only the remaining fields once the user activates that tab (`chrome.tabs.onActivated`).
-- **Security boundaries:** `host_permissions` covers only the 5 publish domains; the paired Banyan
-  origin is granted via `chrome.permissions.request` at pairing time and revoked on unpair. All API
-  fetches use `credentials: "omit"`, cookies are never accessed (`document.cookie` and
-  `chrome.cookies` are forbidden by ESLint and invariant tests), popup control messages reject
-  senders from web tabs (`sender.tab != null`), and fillers never call `.click()`.
+  and retries only the remaining fields once the user activates that tab (`chrome.tabs.onActivated`)
+  or refocuses its browser window (`chrome.windows.onFocusChanged`).
+- **Published link capture & minimal permissions:** `host_permissions` covers only the 5 publish
+  domains and omits `"tabs"` (no browsing-history access). Automatic `published` URL capture
+  therefore observes post redirects within those 5 hosts (`x.com/<user>/status/<id>`,
+  `t.bilibili.com/<id>`, `zhuanlan.zhihu.com/p/<id>`), while off-host redirects
+  (`www.bilibili.com`, `www.xiaohongshu.com`) use manual backfill in Banyan's Publish Center
+  (`docs/05` §5.2). The paired Banyan origin is granted via `chrome.permissions.request` at pairing
+  time and revoked on unpair. All API fetches use `credentials: "omit"`, cookies are never accessed
+  (`document.cookie` and `chrome.cookies` are forbidden by ESLint and invariant tests), popup
+  control messages reject senders from web tabs (`sender.tab != null`), and fillers never call
+  `.click()`.

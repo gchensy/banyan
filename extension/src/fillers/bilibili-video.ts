@@ -89,6 +89,7 @@ export async function fillBilibiliVideo(
   const unfilled: ExtensionField[] = [];
 
   let uploadedMedia = false;
+  let mediaFailed = false;
 
   // 1. Media MUST go first: uploading the video reveals the title/body/tags form.
   if (requested.has("media")) {
@@ -102,6 +103,7 @@ export async function fillBilibiliVideo(
       const firstVideo = videoFiles[0];
       if (!firstVideo) {
         unfilled.push("media");
+        mediaFailed = true;
       } else {
         const input = await waitForAny<HTMLInputElement>(
           doc,
@@ -115,12 +117,16 @@ export async function fillBilibiliVideo(
           uploadedMedia = true;
         } else {
           unfilled.push("media");
+          mediaFailed = true;
         }
       }
     }
   }
 
-  const formTimeout = uploadedMedia ? opts.postUploadTimeoutMs : opts.waitTimeoutMs;
+  // If video upload failed, Bilibili will not mount the follow-up metadata form; still probe
+  // immediately (0ms wait) in case the form is already present, avoiding 3×waitTimeoutMs stalls.
+  const formTimeout = uploadedMedia ? opts.postUploadTimeoutMs : mediaFailed ? 0 : opts.waitTimeoutMs;
+  const followUpTimeout = mediaFailed ? 0 : opts.waitTimeoutMs;
 
   // 2. Title.
   if (requested.has("title") && payload.title && payload.title.trim().length > 0) {
@@ -145,7 +151,7 @@ export async function fillBilibiliVideo(
       doc,
       BODY_SELECTORS,
       // If title already waited for the form, reuse normal wait timeout.
-      filled.includes("title") ? opts.waitTimeoutMs : formTimeout,
+      filled.includes("title") ? followUpTimeout : formTimeout,
       opts.pollIntervalMs,
     );
     if (descEl) {
@@ -169,7 +175,7 @@ export async function fillBilibiliVideo(
       const tagInput = await waitForAny<HTMLInputElement>(
         doc,
         TAG_INPUT_SELECTORS,
-        filled.includes("title") || filled.includes("body") ? opts.waitTimeoutMs : formTimeout,
+        filled.includes("title") || filled.includes("body") ? followUpTimeout : formTimeout,
         opts.pollIntervalMs,
         (el) => el.tagName === "INPUT" && el.type !== "file",
       );

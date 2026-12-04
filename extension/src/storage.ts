@@ -19,6 +19,19 @@ const STORAGE_KEYS = {
 
 const MAX_RECENT_TASKS = 20;
 
+// Serializes read-modify-write operations on `banyan_recent_tasks` so concurrent
+// background tasks and tab listeners never clobber each other's updates.
+let taskWriteQueue: Promise<void> = Promise.resolve();
+
+function withTaskWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const result = taskWriteQueue.then(fn, fn);
+  taskWriteQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 export interface ExtensionConfig {
   serverUrl: string;
   originPattern: string;
@@ -90,9 +103,11 @@ export async function saveConfig(config: ExtensionConfig): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.config]: config });
 }
 
-export async function clearConfig(): Promise<void> {
-  await chrome.storage.local.remove([STORAGE_KEYS.config, STORAGE_KEYS.tasks]);
-  await chrome.storage.local.set({ [STORAGE_KEYS.status]: defaultConnectionStatus() });
+export function clearConfig(): Promise<void> {
+  return withTaskWriteLock(async () => {
+    await chrome.storage.local.remove([STORAGE_KEYS.config, STORAGE_KEYS.tasks]);
+    await chrome.storage.local.set({ [STORAGE_KEYS.status]: defaultConnectionStatus() });
+  });
 }
 
 export async function getConnectionStatus(): Promise<ConnectionStatus> {
@@ -111,27 +126,48 @@ export async function getRecentTasks(): Promise<LocalTaskRecord[]> {
   return Array.isArray(list) ? list : [];
 }
 
-export async function saveRecentTasks(tasks: LocalTaskRecord[]): Promise<void> {
-  const trimmed = tasks.slice(0, MAX_RECENT_TASKS);
-  await chrome.storage.local.set({ [STORAGE_KEYS.tasks]: trimmed });
+export function saveRecentTasks(tasks: LocalTaskRecord[]): Promise<void> {
+  return withTaskWriteLock(async () => {
+    const trimmed = tasks.slice(0, MAX_RECENT_TASKS);
+    await chrome.storage.local.set({ [STORAGE_KEYS.tasks]: trimmed });
+  });
 }
 
-export async function upsertTaskRecord(record: LocalTaskRecord): Promise<LocalTaskRecord[]> {
-  const tasks = await getRecentTasks();
-  const idx = tasks.findIndex((t) => t.taskId === record.taskId);
-  // Strip sensitive/large task payload once the task no longer needs deferred execution.
-  const sanitized: LocalTaskRecord =
-    record.state === "pending_open" || record.state === "waiting_for_focus"
-      ? record
-      : { ...record, pendingTask: null, retryFields: null };
+export function clearCompletedRecentTasks(): Promise<LocalTaskRecord[]> {
+  return withTaskWriteLock(async () => {
+    const current = await getRecentTasks();
+    const keep = current.filter(
+      (t) =>
+        t.state === "pending_open" ||
+        t.state === "opening" ||
+        t.state === "filling" ||
+        t.state === "waiting_for_focus",
+    );
+    const trimmed = keep.slice(0, MAX_RECENT_TASKS);
+    await chrome.storage.local.set({ [STORAGE_KEYS.tasks]: trimmed });
+    return trimmed;
+  });
+}
 
-  if (idx >= 0) {
-    tasks[idx] = sanitized;
-  } else {
-    tasks.unshift(sanitized);
-  }
-  await saveRecentTasks(tasks);
-  return tasks;
+export function upsertTaskRecord(record: LocalTaskRecord): Promise<LocalTaskRecord[]> {
+  return withTaskWriteLock(async () => {
+    const tasks = await getRecentTasks();
+    const idx = tasks.findIndex((t) => t.taskId === record.taskId);
+    // Strip sensitive/large task payload once the task no longer needs deferred execution.
+    const sanitized: LocalTaskRecord =
+      record.state === "pending_open" || record.state === "waiting_for_focus"
+        ? record
+        : { ...record, pendingTask: null, retryFields: null };
+
+    if (idx >= 0) {
+      tasks[idx] = sanitized;
+    } else {
+      tasks.unshift(sanitized);
+    }
+    const trimmed = tasks.slice(0, MAX_RECENT_TASKS);
+    await chrome.storage.local.set({ [STORAGE_KEYS.tasks]: trimmed });
+    return trimmed;
+  });
 }
 
 export async function findTaskById(taskId: string): Promise<LocalTaskRecord | null> {

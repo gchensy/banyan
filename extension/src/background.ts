@@ -39,6 +39,7 @@ import {
   type PopupStateSnapshot,
 } from "./protocol.js";
 import {
+  clearCompletedRecentTasks,
   clearConfig,
   defaultConnectionStatus,
   displayTitleForTask,
@@ -49,7 +50,6 @@ import {
   getRecentTasks,
   saveConfig,
   saveConnectionStatus,
-  saveRecentTasks,
   upsertTaskRecord,
   type ExtensionConfig,
   type LocalTaskRecord,
@@ -60,6 +60,7 @@ import { isAllowedPublishUrl, isLikelyLoginUrl, matchPublishedPostUrl, PUBLISH_H
 const POLL_ALARM_NAME = "banyan-poll-tasks";
 const POLL_PERIOD_MINUTES = 0.5; // 30 seconds (docs/05 §5.2)
 const TAB_LOAD_TIMEOUT_MS = 25_000;
+const MEDIA_ACK_TIMEOUT_MS = 30_000;
 const FILL_RESPONSE_TIMEOUT_MS = 60_000;
 const NOTIFICATION_PREFIX = "banyan-task:";
 
@@ -164,24 +165,37 @@ function sendChunkWithAck(
   base64: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      port.onMessage.removeListener(onMessage);
+      port.onDisconnect.removeListener(onDisconnect);
+    };
     const onMessage = (raw: unknown) => {
       const msg = raw as ContentToBackgroundMessage;
       if (msg.type === "media-ack" && msg.transferId === transferId && msg.seq === seq) {
+        settled = true;
         cleanup();
         resolve();
       } else if (msg.type === "fill-error") {
+        settled = true;
         cleanup();
         reject(new Error(msg.error));
       }
     };
     const onDisconnect = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(new Error("Content script disconnected during media transfer"));
     };
-    const cleanup = () => {
-      port.onMessage.removeListener(onMessage);
-      port.onDisconnect.removeListener(onDisconnect);
-    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Timed out waiting for media chunk acknowledgement"));
+    }, MEDIA_ACK_TIMEOUT_MS);
+
     port.onMessage.addListener(onMessage);
     port.onDisconnect.addListener(onDisconnect);
     const msg: BackgroundToContentMessage = { type: "media-chunk", transferId, seq, base64 };
@@ -191,24 +205,37 @@ function sendChunkWithAck(
 
 function finishTransferWithAck(port: chrome.runtime.Port, transferId: string): Promise<void> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      port.onMessage.removeListener(onMessage);
+      port.onDisconnect.removeListener(onDisconnect);
+    };
     const onMessage = (raw: unknown) => {
       const msg = raw as ContentToBackgroundMessage;
       if (msg.type === "media-done" && msg.transferId === transferId) {
+        settled = true;
         cleanup();
         resolve();
       } else if (msg.type === "fill-error") {
+        settled = true;
         cleanup();
         reject(new Error(msg.error));
       }
     };
     const onDisconnect = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(new Error("Content script disconnected finalizing media transfer"));
     };
-    const cleanup = () => {
-      port.onMessage.removeListener(onMessage);
-      port.onDisconnect.removeListener(onDisconnect);
-    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Timed out finalizing media transfer"));
+    }, MEDIA_ACK_TIMEOUT_MS);
+
     port.onMessage.addListener(onMessage);
     port.onDisconnect.addListener(onDisconnect);
     const msg: BackgroundToContentMessage = { type: "media-end", transferId };
@@ -413,9 +440,9 @@ async function openAndFillTask(
     }
 
     const loadedTab = await waitForTabComplete(tabId);
-    const currentUrl = loadedTab.url || publishUrl;
-
-    if (isLikelyLoginUrl(currentUrl)) {
+    // Without the broad "tabs" permission, Chromium clears `tab.url` whenever a tab redirects off
+    // our 5 permitted publish hosts (e.g. member.bilibili.com -> passport.bilibili.com).
+    if (!loadedTab.url || isLikelyLoginUrl(loadedTab.url)) {
       const loginErr = "Platform redirected to login page; sign in and retry";
       await reportTaskFailed(config.serverUrl, config.credential, task.id, loginErr);
       await upsertTaskRecord({
@@ -426,6 +453,7 @@ async function openAndFillTask(
       });
       return;
     }
+    const currentUrl = loadedTab.url;
 
     record = { ...record, state: "filling", updatedAt: nowIso() };
     await upsertTaskRecord(record);
@@ -531,7 +559,13 @@ async function handleClaimedTask(config: ExtensionConfig, task: ExtensionTaskOut
       return;
     }
     if (existing.tabId != null && (await tabExists(existing.tabId))) {
-      // Tab is still alive (opening, filling, or waiting_for_focus).
+      if (existing.state === "waiting_for_focus") {
+        // Tab is open and waiting for user activation/focus.
+        return;
+      }
+      // Service worker restarted mid-`opening`/`filling` while the tab stayed open:
+      // `activeTasksInMemory` is empty for this task, so resume filling on the existing tab.
+      void openAndFillTask(config, task, { existingTabId: existing.tabId });
       return;
     }
   }
@@ -541,7 +575,8 @@ async function handleClaimedTask(config: ExtensionConfig, task: ExtensionTaskOut
   if (decision.action === "notify") {
     await notifyPendingTask(task);
   } else {
-    await openAndFillTask(config, task);
+    // Launch fill asynchronously so `pollInFlight` finishes promptly and 30s heartbeats stay live.
+    void openAndFillTask(config, task);
   }
 }
 
@@ -739,16 +774,7 @@ async function handlePopupMessage(request: PopupRequest): Promise<PopupResponse>
     case "focus_tab":
       return handleFocusTab(request.tabId);
     case "clear_recent": {
-      const current = await getRecentTasks();
-      // Keep active/pending tasks; clear completed/failed history.
-      const keep = current.filter(
-        (t) =>
-          t.state === "pending_open" ||
-          t.state === "opening" ||
-          t.state === "filling" ||
-          t.state === "waiting_for_focus",
-      );
-      await saveRecentTasks(keep);
+      await clearCompletedRecentTasks();
       return { ok: true, state: await buildPopupState() };
     }
   }
@@ -792,19 +818,33 @@ chrome.notifications.onClicked.addListener((notificationId) => {
   })();
 });
 
-// Retry remaining unfilled fields when the user switches to a tab that was throttled while hidden.
+async function retryWaitingFocusForTab(tabId: number): Promise<void> {
+  const record = await findTaskByTabId(tabId);
+  if (!record || record.state !== "waiting_for_focus" || !record.pendingTask) return;
+  const config = await getConfig();
+  if (!config) return;
+  await openAndFillTask(config, record.pendingTask, {
+    existingTabId: tabId,
+    fieldsOverride: record.retryFields ?? record.unfilled,
+    isVisibilityRetry: true,
+  });
+}
+
+// Retry remaining unfilled fields when the user switches to a tab or refocuses a window
+// that was hidden/throttled while filling (docs/05 §5.2).
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  void (async () => {
-    const record = await findTaskByTabId(tabId);
-    if (!record || record.state !== "waiting_for_focus" || !record.pendingTask) return;
-    const config = await getConfig();
-    if (!config) return;
-    await openAndFillTask(config, record.pendingTask, {
-      existingTabId: tabId,
-      fieldsOverride: record.retryFields ?? record.unfilled,
-      isVisibilityRetry: true,
-    });
-  })();
+  void retryWaitingFocusForTab(tabId);
+});
+
+chrome.windows?.onFocusChanged?.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE || windowId < 0) return;
+  void chrome.tabs.query({ active: true, windowId }).then((activeTabs) => {
+    for (const tab of activeTabs) {
+      if (tab.id != null) {
+        void retryWaitingFocusForTab(tab.id);
+      }
+    }
+  });
 });
 
 // Harvest published post permalink if the platform navigates to it after the user clicks publish.

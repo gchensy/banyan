@@ -68,6 +68,26 @@ describe("markdownToHtml", () => {
     expect(links[0]?.getAttribute("href")).toBe("mailto:hello@example.com");
   });
 
+  it("strips protocol-relative URLs while preserving safe relative paths and fragments", () => {
+    const md = [
+      "[proto](//evil.example/phish)",
+      "[slash](/\\evil.example/phish)",
+      "[rel](/docs/guide)",
+      "[frag](#section-1)",
+    ].join("\n\n");
+
+    const html = markdownToHtml(md);
+    expect(html).not.toContain("//evil.example");
+    expect(html).not.toContain("/\\evil.example");
+    expect(html).toContain('<a href="/docs/guide">rel</a>');
+    expect(html).toContain('<a href="#section-1">frag</a>');
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["/docs/guide", "#section-1"]);
+  });
+
   it("returns empty string for empty input", () => {
     expect(markdownToHtml("")).toBe("");
   });

@@ -15,8 +15,13 @@ function sanitizeUrl(href: string | null | undefined): string | null {
   if (!href) return null;
   const trimmed = href.trim();
   if (!trimmed) return null;
-  // Allow relative URLs and fragments.
-  if (trimmed.startsWith("/") || trimmed.startsWith("#") || trimmed.startsWith("./") || trimmed.startsWith("../")) {
+  // Allow relative paths and fragments, rejecting protocol-relative URLs (//host or /\host).
+  if (
+    (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("./") ||
+    trimmed.startsWith("../")
+  ) {
     return trimmed;
   }
   try {

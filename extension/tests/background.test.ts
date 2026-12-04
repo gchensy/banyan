@@ -36,7 +36,10 @@ interface MockPort {
 function createChromeMock() {
   const storageData: Record<string, unknown> = {};
   const alarms = new Map<string, { name: string; periodInMinutes?: number }>();
-  const tabs = new Map<number, { id: number; url: string; status: string; windowId: number }>();
+  const tabs = new Map<
+    number,
+    { id: number; url?: string; status: string; windowId: number; active: boolean }
+  >();
   const notifications = new Map<string, unknown>();
   let nextTabId = 100;
 
@@ -48,6 +51,7 @@ function createChromeMock() {
   const onTabUpdated = makeEvent<[number, chrome.tabs.OnUpdatedInfo, chrome.tabs.Tab]>();
   const onTabActivated = makeEvent<[{ tabId: number; windowId: number }]>();
   const onTabRemoved = makeEvent<[number]>();
+  const onWindowFocusChanged = makeEvent<[number]>();
 
   const portHandlers: Array<(tabId: number, port: MockPort) => void> = [];
 
@@ -64,6 +68,8 @@ function createChromeMock() {
     onTabUpdated,
     onTabActivated,
     onTabRemoved,
+    onWindowFocusChanged,
+    nextTabUrlOverride: undefined as string | null | undefined,
     onConnectPort(handler: (tabId: number, port: MockPort) => void) {
       portHandlers.push(handler);
     },
@@ -137,7 +143,18 @@ function createChromeMock() {
       tabs: {
         async create(opts: { url: string; active?: boolean }) {
           const id = nextTabId++;
-          const tab = { id, url: opts.url, status: "complete", windowId: 1 };
+          const resolvedUrl =
+            mock.nextTabUrlOverride === null
+              ? undefined
+              : (mock.nextTabUrlOverride ?? opts.url);
+          mock.nextTabUrlOverride = undefined;
+          const tab = {
+            id,
+            url: resolvedUrl,
+            status: "complete",
+            windowId: 1,
+            active: opts.active ?? true,
+          };
           tabs.set(id, tab);
           return tab;
         },
@@ -145,6 +162,13 @@ function createChromeMock() {
           const tab = tabs.get(id);
           if (!tab) throw new Error(`No tab ${id}`);
           return tab;
+        },
+        async query(queryInfo: { active?: boolean; windowId?: number }) {
+          return [...tabs.values()].filter(
+            (t) =>
+              (queryInfo.active === undefined || t.active === queryInfo.active) &&
+              (queryInfo.windowId === undefined || t.windowId === queryInfo.windowId),
+          );
         },
         async update(id: number, props: { active?: boolean }) {
           const tab = tabs.get(id);
@@ -167,6 +191,8 @@ function createChromeMock() {
         onRemoved: onTabRemoved,
       },
       windows: {
+        WINDOW_ID_NONE: -1,
+        onFocusChanged: onWindowFocusChanged,
         async update(_id: number, _info: unknown) {
           return {};
         },
@@ -518,5 +544,313 @@ describe("background service worker", () => {
     );
     expect(returned).toEqual([false]);
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("does not block subsequent 30s heartbeat polls while a slow fill is in flight", async () => {
+    const mock = createChromeMock();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    mock.storageData["banyan_config"] = {
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      credential: "banyan_ext_hb",
+      channelId: "ch-hb",
+      channelName: "Chrome",
+      pairedAt: "2026-12-03T11:00:00Z",
+      tabOpenMode: "smart",
+    };
+
+    const task: ExtensionTaskOut = {
+      id: "task-slow-1",
+      target_id: "target-slow-1",
+      platform_code: "x",
+      state: "claimed",
+      scheduled: false,
+      created_at: "2026-12-03T12:00:00Z",
+      payload: {
+        platform: "x",
+        content_type: "dynamic",
+        title: null,
+        body: "Slow fill",
+        tags: [],
+        media: [],
+        publish_url: "https://x.com/compose/post",
+        fields: ["body"],
+      },
+    };
+
+    let claimCount = 0;
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/tasks")) {
+        claimCount += 1;
+        return new Response(JSON.stringify([task]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...task, state: "filled" }), { status: 200 });
+    });
+
+    // Hold the content script response open until manually released.
+    let releaseFill: (() => void) | null = null;
+    mock.onConnectPort((_tabId, port) => {
+      port.postMessage.mockImplementation((msg: BackgroundToContentMessage) => {
+        if (msg.type === "fill-run") {
+          releaseFill = () => {
+            port.onMessage.emit({
+              type: "fill-result",
+              filled: ["body"],
+              unfilled: [],
+              visibilityState: "visible",
+              tabUrl: "https://x.com/compose/post",
+            } satisfies ContentToBackgroundMessage);
+          };
+        }
+      });
+    });
+
+    const { pollTasks } = await import("../src/background.js");
+    await pollTasks();
+    await flushMicrotasks();
+
+    // First fill is still pending; a second poll must run immediately as a heartbeat without opening a duplicate tab.
+    expect(releaseFill).not.toBeNull();
+    await pollTasks();
+    expect(claimCount).toBe(2);
+    expect(mock.tabs.size).toBe(1);
+
+    releaseFill!();
+    await flushMicrotasks();
+  });
+
+  it("reports clear login failure when a cross-host redirect hides loadedTab.url", async () => {
+    const mock = createChromeMock();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+    // Simulate Chromium omitting tab.url when member.bilibili.com redirects to passport.bilibili.com.
+    mock.nextTabUrlOverride = null;
+
+    mock.storageData["banyan_config"] = {
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      credential: "banyan_ext_login",
+      channelId: "ch-login",
+      channelName: "Chrome",
+      pairedAt: "2026-12-03T11:00:00Z",
+      tabOpenMode: "smart",
+    };
+
+    const task: ExtensionTaskOut = {
+      id: "task-login-1",
+      target_id: "target-login-1",
+      platform_code: "bilibili",
+      state: "claimed",
+      scheduled: false,
+      created_at: "2026-12-03T12:00:00Z",
+      payload: {
+        platform: "bilibili",
+        content_type: "dynamic",
+        title: null,
+        body: "Needs login",
+        tags: [],
+        media: [],
+        publish_url: "https://t.bilibili.com/",
+        fields: ["body"],
+      },
+    };
+
+    const failedPayloads: unknown[] = [];
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/tasks")) {
+        return new Response(JSON.stringify([task]), { status: 200 });
+      }
+      if (url.endsWith("/failed")) {
+        failedPayloads.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ ...task, state: "failed" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { pollTasks } = await import("../src/background.js");
+    await pollTasks();
+    await flushMicrotasks();
+
+    expect(mock.executeScriptCalls).toHaveLength(0);
+    expect(failedPayloads).toEqual([
+      { error: "Platform redirected to login page; sign in and retry" },
+    ]);
+  });
+
+  it("retries waiting_for_focus when the browser window regains focus (windows.onFocusChanged)", async () => {
+    const mock = createChromeMock();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    mock.storageData["banyan_config"] = {
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      credential: "banyan_ext_win",
+      channelId: "ch-win",
+      channelName: "Chrome",
+      pairedAt: "2026-12-03T11:00:00Z",
+      tabOpenMode: "smart",
+    };
+
+    const task: ExtensionTaskOut = {
+      id: "task-win-1",
+      target_id: "target-win-1",
+      platform_code: "x",
+      state: "claimed",
+      scheduled: false,
+      created_at: "2026-12-03T12:00:00Z",
+      payload: {
+        platform: "x",
+        content_type: "dynamic",
+        title: null,
+        body: "Window refocus retry",
+        tags: [],
+        media: [],
+        publish_url: "https://x.com/compose/post",
+        fields: ["body"],
+      },
+    };
+
+    const filledBodies: unknown[] = [];
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/tasks")) {
+        return new Response(JSON.stringify([task]), { status: 200 });
+      }
+      if (url.endsWith("/filled")) {
+        filledBodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ ...task, state: "filled" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    let attempt = 0;
+    mock.onConnectPort((_tabId, port) => {
+      port.postMessage.mockImplementation((msg: BackgroundToContentMessage) => {
+        if (msg.type === "fill-run") {
+          attempt += 1;
+          queueMicrotask(() => {
+            port.onMessage.emit({
+              type: "fill-result",
+              filled: attempt === 1 ? [] : ["body"],
+              unfilled: attempt === 1 ? ["body"] : [],
+              visibilityState: attempt === 1 ? "hidden" : "visible",
+              tabUrl: "https://x.com/compose/post",
+            } satisfies ContentToBackgroundMessage);
+          });
+        }
+      });
+    });
+
+    const { pollTasks } = await import("../src/background.js");
+    await pollTasks();
+    await flushMicrotasks();
+    expect(attempt).toBe(1);
+    expect(filledBodies).toHaveLength(0);
+
+    // Refocusing window 1 retries active tab 100 without requiring tabs.onActivated.
+    mock.onWindowFocusChanged.emit(1);
+    await flushMicrotasks();
+    expect(attempt).toBe(2);
+    expect(filledBodies).toEqual([{ unfilled: [], tab_url: "https://x.com/compose/post" }]);
+  });
+
+  it("resumes an interrupted opening/filling task on its existing tab after a service worker restart", async () => {
+    const mock = createChromeMock();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    mock.storageData["banyan_config"] = {
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      credential: "banyan_ext_resume",
+      channelId: "ch-resume",
+      channelName: "Chrome",
+      pairedAt: "2026-12-03T11:00:00Z",
+      tabOpenMode: "smart",
+    };
+
+    // Simulate an open tab left behind when the previous service worker terminated mid-fill.
+    mock.tabs.set(77, {
+      id: 77,
+      url: "https://t.bilibili.com/",
+      status: "complete",
+      windowId: 1,
+      active: true,
+    });
+    mock.storageData["banyan_recent_tasks"] = [
+      {
+        taskId: "task-resume-1",
+        targetId: "target-resume-1",
+        platform: "bilibili",
+        contentType: "dynamic",
+        title: "",
+        publishUrl: "https://t.bilibili.com/",
+        state: "filling",
+        tabId: 77,
+        unfilled: [],
+        postUrl: null,
+        error: null,
+        createdAt: "2026-12-03T12:00:00Z",
+        updatedAt: "2026-12-03T12:00:10Z",
+      },
+    ];
+
+    const task: ExtensionTaskOut = {
+      id: "task-resume-1",
+      target_id: "target-resume-1",
+      platform_code: "bilibili",
+      state: "claimed",
+      scheduled: false,
+      created_at: "2026-12-03T12:00:00Z",
+      payload: {
+        platform: "bilibili",
+        content_type: "dynamic",
+        title: null,
+        body: "Recovered after SW restart",
+        tags: [],
+        media: [],
+        publish_url: "https://t.bilibili.com/",
+        fields: ["body"],
+      },
+    };
+
+    const filledBodies: unknown[] = [];
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/tasks")) {
+        return new Response(JSON.stringify([task]), { status: 200 });
+      }
+      if (url.endsWith("/filled")) {
+        filledBodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ ...task, state: "filled" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    mock.onConnectPort((_tabId, port) => {
+      port.postMessage.mockImplementation((msg: BackgroundToContentMessage) => {
+        if (msg.type === "fill-run") {
+          queueMicrotask(() => {
+            port.onMessage.emit({
+              type: "fill-result",
+              filled: ["body"],
+              unfilled: [],
+              visibilityState: "visible",
+              tabUrl: "https://t.bilibili.com/",
+            } satisfies ContentToBackgroundMessage);
+          });
+        }
+      });
+    });
+
+    const { pollTasks } = await import("../src/background.js");
+    await pollTasks();
+    await flushMicrotasks();
+
+    // Reused tab 77 without creating a duplicate tab, injected content.js, and reported filled.
+    expect(mock.tabs.size).toBe(1);
+    expect(mock.executeScriptCalls).toEqual([{ target: { tabId: 77 }, files: ["content.js"] }]);
+    expect(filledBodies).toEqual([{ unfilled: [], tab_url: "https://t.bilibili.com/" }]);
   });
 });

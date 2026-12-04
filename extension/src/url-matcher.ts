@@ -3,8 +3,15 @@
  *
  * Harvesting MUST have zero false positives: falsely reporting a feed, compose,
  * draft, or login page would mark an unpublished target as `success` in Banyan.
- * When a platform does not navigate to an unambiguous post permalink, return null
- * and let the user paste the link in Banyan's Publish Center.
+ *
+ * Note on host permission scope: because `manifest.json` intentionally omits the
+ * broad `"tabs"` permission and limits `host_permissions` to the 5 publish hosts,
+ * `chrome.tabs.onUpdated` only observes URLs on those 5 hosts (`x.com`,
+ * `t.bilibili.com`, `zhuanlan.zhihu.com`, `member.bilibili.com`,
+ * `creator.xiaohongshu.com`). Off-host post redirects (e.g. `www.bilibili.com`,
+ * `www.xiaohongshu.com`) therefore fall back to manual link backfill in Banyan's
+ * Publish Center as designed in docs/05 §5.2; their patterns stay here for
+ * completeness and direct unit testing.
  */
 
 export const PUBLISH_HOSTS = new Set([

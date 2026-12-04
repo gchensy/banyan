@@ -362,6 +362,38 @@ describe("Bilibili video filler (bilibili:video)", () => {
     expect(result.filled).toEqual(["media"]);
     expect(result.unfilled).toEqual(["title", "body", "tags"]);
   });
+
+  it("short-circuits metadata form waits when video file is missing instead of stalling 3x waitTimeoutMs", async () => {
+    const { doc } = loadFixture(
+      "bilibili-video-upload.html",
+      "https://member.bilibili.com/platform/upload/video/frame",
+    );
+    const payload = basePayload({
+      platform: "bilibili",
+      content_type: "video",
+      title: "Title",
+      body: "Description",
+      tags: ["tag1"],
+      media: [
+        { material_id: "v1", role: "video", position: 0, kind: "video", mime: "video/mp4", sha256: "v", width: 1920, height: 1080 },
+      ],
+      publish_url: "https://member.bilibili.com/platform/upload/video/frame",
+      fields: ["body", "media", "tags", "title"],
+    });
+
+    const started = Date.now();
+    const result = await fill(doc, payload, payload.fields, [], {
+      waitTimeoutMs: 500,
+      pollIntervalMs: 50,
+      stepDelayMs: 0,
+      postUploadTimeoutMs: 1000,
+    });
+    const elapsed = Date.now() - started;
+
+    expect(result.filled).toEqual([]);
+    expect(result.unfilled).toEqual(["media", "title", "body", "tags"]);
+    expect(elapsed).toBeLessThan(250);
+  });
 });
 
 describe("Bilibili article filler (bilibili:article)", () => {
