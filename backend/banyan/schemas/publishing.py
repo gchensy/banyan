@@ -29,6 +29,9 @@ class TargetSpecIn(Model):
     channel_id: uuid.UUID | None = Field(
         default=None, description="Default: the account's channel, else manual"
     )
+    scheduled_at: datetime | None = Field(
+        default=None, description="Override the job's scheduled_at for this target (docs/05 §6)"
+    )
     auto_submit: bool = Field(
         default=False,
         description="Submit at the scheduled time: people only, low-risk platforms, mcp/api channels",
@@ -146,3 +149,11 @@ class ResolveIn(Model):
 
 class ScheduleIn(Model):
     scheduled_at: datetime | None
+
+
+class TargetScheduleIn(Model):
+    scheduled_at: datetime | None = None
+    auto_submit: bool | None = Field(
+        default=None,
+        description="Toggle auto-submit on a pending scheduled target (people only, low-risk, mcp/api)",
+    )

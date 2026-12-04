@@ -489,6 +489,7 @@ class PublishTarget(Base):
         CheckConstraint(_in("confirmed_via", CONFIRM_VIAS), name="confirmed_via"),
         UniqueConstraint("job_id", "variant_id", "account_id"),
         Index("ix_publish_targets_state", "state"),
+        Index("ix_publish_targets_scheduled_at", "scheduled_at"),
         Index("ix_publish_targets_account_id_published_at", "account_id", "published_at"),
         Index("ix_publish_targets_account_id_payload_sha256", "account_id", "payload_sha256"),
     )
@@ -544,6 +545,7 @@ class Idea(Base):
         CheckConstraint(_in("status", IDEA_STATUSES), name="status"),
         CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100)", name="score"),
         Index("ix_ideas_owner_id_created_at", "owner_id", "created_at"),
+        Index("ix_ideas_owner_id_scheduled_for", "owner_id", "scheduled_for"),
     )
 
 

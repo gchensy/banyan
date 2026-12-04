@@ -26,6 +26,7 @@ from ..schemas.publishing import (
     ResolveIn,
     ScheduleIn,
     TargetOut,
+    TargetScheduleIn,
 )
 from ..services import publishing
 from ..services.publishing import TargetSpec
@@ -128,7 +129,10 @@ def create_job(
         session,
         actor,
         content_id=body.content_id,
-        targets=[TargetSpec(t.platform, t.account_id, t.channel_id, t.auto_submit) for t in body.targets],
+        targets=[
+            TargetSpec(t.platform, t.account_id, t.channel_id, t.auto_submit, t.scheduled_at)
+            for t in body.targets
+        ],
         scheduled_at=body.scheduled_at,
         idempotency_key=idempotency_key,
         ip=client_ip(request),
@@ -198,9 +202,19 @@ def get_target(target_id: uuid.UUID, actor: Reader, session: ReadSession) -> Tar
 
 @targets_router.patch("/{target_id}", response_model=TargetOut)
 def reschedule_target(
-    target_id: uuid.UUID, body: ScheduleIn, actor: Writer, request: Request, session: WriteSession
+    target_id: uuid.UUID, body: TargetScheduleIn, actor: Writer, request: Request, session: WriteSession
 ) -> TargetOut:
-    target = publishing.reschedule_target(session, actor, target_id, body.scheduled_at, ip=client_ip(request))
+    fields = body.model_dump(exclude_unset=True)
+    target = publishing.reschedule_target(
+        session,
+        actor,
+        target_id,
+        fields.get("scheduled_at"),
+        has_scheduled_at="scheduled_at" in fields,
+        auto_submit=fields.get("auto_submit"),
+        has_auto_submit="auto_submit" in fields,
+        ip=client_ip(request),
+    )
     session.commit()
     return target_out(target)
 

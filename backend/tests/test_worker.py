@@ -239,3 +239,37 @@ def test_a_failing_wake_up_never_breaks_a_commit(db: Database, registry: dict[st
     finally:
         jobs.WAKERS.discard(broken)
     assert _state(db, job_id) == "queued"
+
+
+def test_idle_checks_avoid_sqlite_write_locks(db: Database, registry: dict[str, jobs.JobType]) -> None:
+    """With only future-scheduled jobs and no stale running jobs, idle worker checks stay read-only
+    and never acquire SQLite's BEGIN IMMEDIATE write lock (docs/13 §1.1)."""
+    from sqlalchemy import event
+
+    @jobs.job_type("test.future")
+    async def handle(_db: Database, _job: ClaimedJob) -> None:
+        return None
+
+    future = utcnow() + timedelta(hours=2)
+    with db.session() as session:
+        jobs.enqueue(session, "test.future", run_after=future)
+        session.commit()
+
+    write_begins = 0
+
+    def count_begin(_conn: Any) -> None:
+        nonlocal write_begins
+        write_begins += 1
+
+    event.listen(db.engine, "begin", count_begin)
+    try:
+        assert queue.claim(db, "w") is None
+        assert queue.recover_stale(db, timedelta(minutes=10)) == []
+        due = queue.next_due(db)
+        assert due is not None and due >= future - timedelta(seconds=1)
+        asyncio.run(Worker(db).run_ticks())
+    finally:
+        event.remove(db.engine, "begin", count_begin)
+
+    if db.dialect == "sqlite":
+        assert write_begins == 0
