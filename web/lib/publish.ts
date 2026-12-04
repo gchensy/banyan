@@ -11,7 +11,27 @@
 import { TERMINAL_STATES, type Job, type JobSummary, type Target, type TargetState } from "./queries";
 
 export const POLL_MS = 3000;
+/** Channels that can submit on your behalf (`services/publishing.py:SUBMITTING_CHANNELS`, docs/05 §6). */
+export const SUBMITTING_CHANNELS: ReadonlySet<string> = new Set(["mcp", "api"]);
 const PREFILL_LEAD_MS = 10 * 60_000;
+
+/**
+ * Whether scheduled auto-submit may be turned on (docs/05 §6): low-risk platform, a channel that
+ * can submit (mcp / api), and a scheduled time in the future. The backend enforces the same rule
+ * plus human-session-only and approved variant checks.
+ */
+export function canAutoSubmit(
+  riskLevel: string | undefined,
+  channelKind: string | null | undefined,
+  hasFutureSchedule: boolean,
+): boolean {
+  return riskLevel === "low" && Boolean(channelKind && SUBMITTING_CHANNELS.has(channelKind)) && hasFutureSchedule;
+}
+
+/** True when a target has not started prefilling and may be rescheduled (docs/05 §4, §6). */
+export function isTargetReschedulable(target: Pick<Target, "state">): boolean {
+  return target.state === "pending";
+}
 // A browser timer longer than ~24.8 days overflows; an hour keeps a far-off schedule cheap and safe.
 const MAX_WAIT_MS = 60 * 60_000;
 // A newly created unscheduled job leaves `pending` within a second; stop polling if it lingers waiting for review.
