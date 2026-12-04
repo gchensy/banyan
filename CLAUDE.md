@@ -12,13 +12,11 @@ docs are the source of truth for names, states and boundaries.
 
 ## Status
 
-Roadmap P1 in progress (see `docs/12-路线图.md` §2). The backend skeleton exists: db layer,
-job queue and worker, migrations, health endpoint, CI on SQLite + PostgreSQL, and the P1 features through
-step 9 (accounts, materials, contents and review, manual publishing, metrics and overview, ideas and
-bookmarks, `seed-demo`). The `web/` skeleton
-exists: static export, catch-all client router, i18n and theme scaffolding (`web/README.md`). The
-backend serves the export (`banyan/webui.py`), and the `Dockerfile` builds the single-process image.
-`desktop/` is still a placeholder. Commands marked *(planned)* arrive with their features.
+Roadmap P1 is done and accepted; P2 is in progress (see `docs/12-路线图.md`). **Read `docs/交接.md` first**:
+it says what is merged, what is in flight, what is not started, and which decisions are still open.
+Merged so far beyond P1: the browser-extension channel's server side (pairing, tasks, channel
+management) and the backend's desktop mode. The desktop shell (`desktop/`) and the extension itself
+(`extension/`) are in their own pull requests. Commands marked *(planned)* arrive with their features.
 
 ## Commands
 
