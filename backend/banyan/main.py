@@ -29,6 +29,7 @@ from .routes import (
     publishing,
     tokens,
     users,
+    webhooks,
     wordlists,
 )
 from .services import identity
@@ -46,9 +47,9 @@ MULTIPART_OVERHEAD = 64 * 1024
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     """Build the app. Passing ``db`` lets the caller own the database (tests, the CLI)."""
     settings = settings or get_settings()
-    flows.configure(settings)
     # Fail at start-up, not on the first request, if the keys are unusable.
     keys = load_keys(settings)
+    flows.configure(settings, keys=keys)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -108,6 +109,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         analytics.router,
         ideas.ideas_router,
         ideas.bookmarks_router,
+        webhooks.router,
     ):
         # Limits are set per router, not on FastAPI(): the app-level limiter runs outside
         # RequestGuardMiddleware, whose rewrite gives its 413 the API's error shape.

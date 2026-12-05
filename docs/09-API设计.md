@@ -79,7 +79,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | 列表按 `status` `topic` `q` 过滤，分数高的在前（未评分在后），默认一页 100 条给看板用；状态可任意改；`to-content` 的 body 是 `{content_type, platforms[]}`，返回新内容（[07 §7](07-素材库与选题.md#7-选题池)） | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | 列表按 `status` `platform` `topic` `q` 过滤；同一链接重复收藏 `409 BOOKMARK_EXISTS`；摘录超过 2000 字 `422 EXCERPT_TOO_LONG`；填拆解自动转 `analyzed`；`to-idea` 幂等（[07 §8](07-素材库与选题.md#8-对标库)） | read / write |
 | 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`，去首尾空白、不分大小写去重，每个 ≤ 100 字、每表 ≤ 2000 个）；响应 `{name, terms}` | read / write |
-| Webhook | `GET /webhooks` · `POST /webhooks` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` | | admin |
+| Webhook | `GET /webhooks` · `POST /webhooks` · `GET /webhooks/{id}` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` · `POST /webhooks/{id}/rotate-secret` · `POST /webhooks/{id}/test` · `GET /webhooks/{id}/deliveries` | 实例级出站 Webhook 管理（仅管理员）。`POST` 未传 `secret` 时自动生成（`whsec_…`），明文仅在创建与 `rotate-secret` 时返回一次，列表与详情只返回 `has_secret: true`；`url` 在写入与每次发送前都过 SSRF 校验（`422 INVALID_WEBHOOK_URL` / `WEBHOOK_URL_BLOCKED`）；`test` 走 `flows/` 立即发送 `webhook.test`（不占库事务），写入投递记录并返回结果；`deliveries` 走只读会话分页查询（可按 `event`、`success` 过滤）；删除级联清理投递记录 | admin |
 | 审计 | `GET /audit-logs` | 按 actor、action、target 过滤 | admin |
 | MCP | `POST /mcp` · `GET /mcp` · `DELETE /mcp` | Streamable HTTP 入口（不在 `/api/v1` 前缀下）；校验 `Origin` | token |
 
@@ -195,16 +195,62 @@ v1 不引入 WebSocket：发布中心每 3 秒轮询 `GET /publish-jobs/{id}`，
 
 ## 6. Webhook
 
+Webhook 为实例级配置，仅管理员（`admin` 角色且 token 具备 `admin` scope）可读写；所有增删改、轮换密钥与测试操作均记入 `audit_logs`（不记录密钥明文）。
+
 | 事件 | 触发 |
 | --- | --- |
-| `publish.ready` | 任一目标进入 `ready` 或 `awaiting_manual` |
-| `publish.success` · `publish.failed` | 目标进入终态 |
-| `publish.unknown` | 目标进入 `unknown`（提交结果未知，需要人核实） |
-| `account.expired` | 健康检查失败 |
-| `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏） |
-| `report.generated` | 周报生成 |
+| `publish.ready` | 任一目标进入 `ready` 或 `awaiting_manual`（等待人确认或手动发布） |
+| `publish.success` | 目标进入 `success`（自动提交成功、手动回填、扩展回收链接或人工核实成功） |
+| `publish.failed` | 目标进入 `failed`（预检失败、通道拒绝/预填失败、扩展离线或人工核实未发布） |
+| `publish.unknown` | 目标进入 `unknown`（提交超时或中断，结果未知，需要人核实） |
+| `account.expired` | 账号健康检查失败进入 `expired`（P3 健康检查上线后触发） |
+| `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏；P3 采集上线后触发） |
+| `report.generated` | 周报生成（P3 周报上线后触发） |
 
-签名：`X-Banyan-Timestamp: <unix 秒>` 与 `X-Banyan-Signature: sha256=<HMAC-SHA256(secret, timestamp + "." + body)>`，另带 `X-Banyan-Event` 与 `X-Banyan-Delivery`。签名里带时间戳是为了防重放：接收端应拒绝与当前时间相差超过 5 分钟的请求，并按 `X-Banyan-Delivery` 去重。失败重试 5 次（指数退避），每次投递写一行 `webhook_deliveries`。Webhook 地址不能指向内网或回环地址（[11 §8](11-安全合规与风控.md#8-安全开发生命周期)）。飞书 / 邮件的适配放在接收端，Banyan 只发通用 JSON。
+另保留 `webhook.test` 专供 `POST /api/v1/webhooks/{id}/test` 使用（不在 `events` 订阅白名单里，且即使 Webhook 处于 `enabled = false` 也可发起测试）。
+
+**载荷格式**：通用 JSON（飞书 / 邮件等适配放在接收端），仅含标识、平台、账号元数据、状态、链接与错误码/摘要，**不包含帖子正文**（与 [11 §4](11-安全合规与风控.md#4-数据保护) 一致）：
+
+```json
+{
+  "id": "0198a1f0-…",
+  "event": "publish.success",
+  "occurred_at": "2026-12-04T10:00:00Z",
+  "data": {
+    "target_id": "0198a1d1-…",
+    "job_id": "0198a1d0-…",
+    "content_id": "0198a1c2-…",
+    "content_title": "开源周报",
+    "platform": "x",
+    "account_id": "0198a1c3-…",
+    "account_handle": "@banyan_demo",
+    "account_display_name": "Banyan Demo",
+    "channel_kind": "manual",
+    "state": "success",
+    "filled_url": null,
+    "post_url": "https://x.com/banyan_demo/status/42",
+    "published_at": "2026-12-04T10:00:00Z",
+    "error_code": null,
+    "error": null
+  }
+}
+```
+
+**请求头与签名**：
+
+- `Content-Type: application/json; charset=utf-8`
+- `X-Banyan-Event: <事件名>`
+- `X-Banyan-Delivery: <delivery_id>`（与载荷 `id` 相同；同一事件对该 Webhook 的多次重试保持不变，供接收端幂等去重）
+- `X-Banyan-Timestamp: <unix 秒>`（每次尝试重新生成，接收端应拒绝与当前时间相差超过 5 分钟的请求防重放）
+- `X-Banyan-Signature: sha256=<HMAC-SHA256(secret, f"{timestamp}." + raw_body_bytes)>`
+
+**投递与重试**：
+
+- 业务事件在原事务内入队 `webhook.deliver` 任务，由 worker 异步发送；**绝不在数据库事务中发起网络请求**。
+- 单次请求超时 10 秒，响应体最多读取 4 KiB（防恶意大响应耗尽内存）。
+- HTTP `2xx` 视为成功；HTTP `4xx` / `5xx`、连接错误与超时最多重试 5 次（`max_attempts = 6`，指数退避 30s / 60s / 120s / 240s / 480s）。
+- SSRF 拦截与 HTTP `3xx` 重定向（Webhook 投递**不跟随重定向**）直接判定失败且不再重试；任务执行前若 Webhook 已被删除或停用则跳过发送。每次尝试写一行 `webhook_deliveries`。
+- Webhook 地址的 SSRF 防护细则见 [11 §8](11-安全合规与风控.md#8-安全开发生命周期)。
 
 ## 7. 已定事项
 

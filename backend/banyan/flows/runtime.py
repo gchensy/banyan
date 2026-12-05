@@ -1,17 +1,37 @@
-"""Process-wide settings the flows need (where media files live). Set once at start-up by
-``create_app`` or ``banyan worker``; job handlers only receive the database."""
+"""Process-wide settings the flows need (media directory and encryption cipher). Set once at
+start-up by ``create_app`` or ``banyan worker``; job handlers only receive the database."""
 
 from pathlib import Path
 
 from ..config import Settings
+from ..keys import Keys
+from ..security import Cipher
 
 _data_dir = Path("data")
+_cipher: Cipher | None = None
 
 
-def configure(settings: Settings) -> None:
-    global _data_dir
+def configure(settings: Settings, *, keys: Keys | None = None) -> None:
+    global _data_dir, _cipher
     _data_dir = settings.data_dir
+    if keys is not None:
+        _cipher = Cipher(keys.encryption_key)
+    elif settings.encryption_key:
+        _cipher = Cipher(settings.encryption_key)
+    else:
+        _cipher = None
+
+
+def set_cipher(new_cipher: Cipher | None) -> None:
+    global _cipher
+    _cipher = new_cipher
 
 
 def data_dir() -> Path:
     return _data_dir
+
+
+def cipher() -> Cipher:
+    if _cipher is None:
+        raise RuntimeError("Encryption key is not configured for worker flows")
+    return _cipher
