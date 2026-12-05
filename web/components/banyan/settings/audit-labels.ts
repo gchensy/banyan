@@ -47,6 +47,7 @@ export const AUDIT_ACTIONS = [
   "metrics.recorded",
   "metrics.deleted",
   "material.created",
+  "material.cropped",
   "material.updated",
   "material.deleted",
   "idea.created",

@@ -1,6 +1,6 @@
 "use client";
 
-import { RiLogoutBoxRLine, RiMore2Line } from "@remixicon/react";
+import { RiLockPasswordLine, RiLogoutBoxRLine, RiMore2Line } from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -61,6 +61,17 @@ export function UserMenu() {
         {!desktop && (
           <>
             <DropdownDivider className="lg:hidden" />
+            <DropdownItem
+              selected={pathname === "/settings/account"}
+              className="hidden lg:flex"
+              onSelect={() => {
+                setOpen(false);
+                navigate("/settings/account");
+              }}
+            >
+              <RiLockPasswordLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+              {t("auth.changePassword")}
+            </DropdownItem>
             <DropdownItem
               onSelect={() => {
                 setOpen(false);

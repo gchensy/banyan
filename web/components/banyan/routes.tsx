@@ -7,6 +7,7 @@ import { matchRoute, type RouteParams } from "@/lib/router";
 
 import { AppShell } from "./app-shell";
 import { AuthGate, PUBLIC_PATHS } from "./auth";
+import { AccountScreen } from "./screens/account";
 import { AccountsScreen } from "./screens/accounts";
 import { CalendarScreen } from "./screens/calendar";
 import { ChannelsScreen } from "./screens/channels";
@@ -55,6 +56,7 @@ export const ROUTES: readonly Route[] = [
   { path: "/settings/channels", screen: ChannelsScreen },
   { path: "/settings/tokens", screen: TokensScreen },
   { path: "/settings/wordlist", screen: WordlistScreen },
+  { path: "/settings/account", screen: AccountScreen },
   { path: "/admin/users", screen: UsersScreen },
   { path: "/admin/audit", screen: AuditScreen },
 ];

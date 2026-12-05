@@ -10,6 +10,7 @@ import {
   RiListCheck3,
   RiPlugLine,
   RiSendPlaneLine,
+  RiShieldKeyholeLine,
   RiTeamLine,
   RiUserSmileLine,
 } from "@remixicon/react";
@@ -41,6 +42,7 @@ export const SETTINGS_NAV: NavItem[] = [
   { href: "/settings/channels", label: "nav.channels", icon: RiPlugLine },
   { href: "/settings/tokens", label: "nav.tokens", icon: RiKey2Line },
   { href: "/settings/wordlist", label: "nav.wordlist", icon: RiListCheck3 },
+  { href: "/settings/account", label: "nav.account", icon: RiShieldKeyholeLine },
 ];
 
 /** The instance, for administrators only; the API refuses members anyway (docs/10 §3). */

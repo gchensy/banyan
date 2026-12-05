@@ -23,6 +23,10 @@ export type AccountChannel = Schemas["AccountChannelOut"];
 export type Material = Schemas["MaterialOut"];
 export type MaterialKind = Material["kind"];
 export type License = Material["license"];
+export type CropPreset = Schemas["CropPresetOut"];
+export type CropMeta = Schemas["CropMetaOut"];
+export type MaterialCropIn = Schemas["MaterialCropIn"];
+export type MaterialCropOut = Schemas["MaterialCropOut"];
 
 export const MATERIAL_KINDS: readonly MaterialKind[] = [
   "image",
@@ -110,7 +114,10 @@ export const keys = {
   accountChannelsAll: ["account-channels"] as const,
   accountChannels: (accountId: string) => ["account-channels", accountId] as const,
   materials: (filter: MaterialFilter) => ["materials", filter] as const,
+  material: (id: string) => ["materials", "one", id] as const,
+  derivedMaterials: (sourceId: string) => ["materials", "derived", sourceId] as const,
   materialsAll: ["materials"] as const,
+  cropPresets: ["crop-presets"] as const,
   contents: (filter: ContentFilter) => ["contents", "list", filter] as const,
   contentsAll: ["contents"] as const,
   content: (id: string) => ["contents", "one", id] as const,
@@ -281,6 +288,7 @@ export interface MaterialFilter {
   q: string;
   ratio: string | null;
   license: License | null;
+  source_material_id?: string | null;
   limit: number;
   offset: number;
 }
@@ -291,6 +299,38 @@ export function useMaterials(filter: MaterialFilter) {
     queryFn: ({ signal }) =>
       api<Schemas["Page_MaterialOut_"]>(`/materials${searchParams({ ...filter })}`, { signal }),
     placeholderData: (previous) => previous,
+  });
+}
+
+/** One material by id, used to resolve source provenance links without re-scanning lists. */
+export function useMaterial(id: string | null) {
+  return useQuery({
+    queryKey: keys.material(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => api<Material>(`/materials/${encodeURIComponent(id ?? "")}`, { signal }),
+    retry: false,
+  });
+}
+
+/** Derived cropped materials created from a given source image (`GET /materials?source_material_id=`). */
+export function useDerivedMaterials(sourceId: string | null) {
+  return useQuery({
+    queryKey: keys.derivedMaterials(sourceId ?? ""),
+    enabled: Boolean(sourceId),
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_MaterialOut_"]>(
+        `/materials${searchParams({ source_material_id: sourceId, limit: MAX_LIMIT, offset: 0 })}`,
+        { signal },
+      ),
+  });
+}
+
+/** Recommended aspect-ratio crop presets aligned with the platform registry (docs/07 §3.1). */
+export function useCropPresets() {
+  return useQuery({
+    queryKey: keys.cropPresets,
+    queryFn: ({ signal }) => api<CropPreset[]>("/materials/crop-presets", { signal }),
+    staleTime: Infinity,
   });
 }
 
