@@ -1,18 +1,20 @@
 "use client";
 
-import { RiAddLine, RiFilterOffLine, RiGalleryLine, RiSearchLine, RiUploadCloud2Line } from "@remixicon/react";
+import { RiAddLine, RiCropLine, RiFilterOffLine, RiGalleryLine, RiSearchLine, RiUploadCloud2Line } from "@remixicon/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Pagination } from "@/components/base/pagination/pagination";
 import { PillTab, PillTabList } from "@/components/base/tabs/pill-tab";
+import { materialFileUrl } from "@/lib/api";
 import type { Locale } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   LICENSES,
   MATERIAL_KINDS,
   platformName,
+  useMaterial,
   useMaterials,
   usePlatforms,
   type License,
@@ -24,6 +26,8 @@ import {
 import { useDebounced } from "@/lib/use-debounced";
 import { cx } from "@/utils/cx";
 
+import { navigate } from "../link";
+import { CropModal } from "../materials/crop-modal";
 import { isTextKind, kindLabel, licenseLabel } from "../materials/kinds";
 import { MaterialCard } from "../materials/material-card";
 import { MaterialDrawer } from "../materials/material-drawer";
@@ -39,6 +43,21 @@ const ALL = "all";
 interface RatioPick {
   ratio: string;
   platforms: string[];
+}
+
+function readSourceParam(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("source_material_id")?.trim();
+  return raw || null;
+}
+
+function writeSourceParam(id: string | null) {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  if (id) params.set("source_material_id", id);
+  else params.delete("source_material_id");
+  const query = params.toString();
+  navigate(`${window.location.pathname}${query ? `?${query}` : ""}`, { replace: true });
 }
 
 /**
@@ -59,7 +78,7 @@ function ratioPicks(platforms: Platform[], locale: Locale): RatioPick[] {
   return [...byRatio.entries()].map(([ratio, names]) => ({ ratio, platforms: [...names] }));
 }
 
-/** `/materials`: the material library — filter, upload, browse, open one to edit (docs/07, docs/10 §4). */
+/** `/materials`: the material library — filter, upload, crop, browse, open one to edit (docs/07, docs/10 §4). */
 export function MaterialsScreen() {
   const { t, locale } = useI18n();
   const platforms = usePlatforms();
@@ -69,18 +88,21 @@ export function MaterialsScreen() {
   const [kind, setKind] = useState<MaterialKind | null>(null);
   const [license, setLicense] = useState<License | null>(null);
   const [ratio, setRatio] = useState<string | null>(null);
+  const [sourceMaterialId, setSourceMaterialId] = useState<string | null>(() => readSourceParam());
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
   const [open, setOpen] = useState<Material | null>(null);
+  const [cropping, setCropping] = useState<Material | null>(null);
   const [writing, setWriting] = useState(false);
 
+  const sourceMaterial = useMaterial(sourceMaterialId);
   const debouncedQ = useDebounced(q.trim());
   const debouncedTag = useDebounced(tag.trim().replace(/^#+/, ""));
   // Ratios only exist for pictures and videos; a text kind makes the ratio filter meaningless.
   const ratioApplies = !isTextKind(kind) && kind !== "audio" && kind !== "document";
   // The page belongs to the filter it was chosen under: a changed filter (the debounced search and tag
   // included) reads as page 1 in the same render, so no request goes out with the old offset.
-  const filterKey = JSON.stringify([kind, license, ratioApplies ? ratio : null, debouncedQ, debouncedTag]);
+  const filterKey = JSON.stringify([kind, license, ratioApplies ? ratio : null, sourceMaterialId, debouncedQ, debouncedTag]);
   const [paging, setPaging] = useState({ key: filterKey, page: 1 });
   const page = paging.key === filterKey ? paging.page : 1;
   const setPage = (next: number) => setPaging({ key: filterKey, page: next });
@@ -88,6 +110,7 @@ export function MaterialsScreen() {
     kind,
     license,
     ratio: ratioApplies ? ratio : null,
+    source_material_id: sourceMaterialId,
     q: debouncedQ,
     tag: debouncedTag,
     limit: PAGE_SIZE,
@@ -96,10 +119,21 @@ export function MaterialsScreen() {
   const materials = useMaterials(filter);
   const picks = useMemo(() => ratioPicks(platforms.data ?? [], locale), [platforms.data, locale]);
 
+  function applySourceFilter(id: string | null) {
+    setSourceMaterialId(id);
+    writeSourceParam(id);
+  }
+
+  useEffect(() => {
+    const syncFromLocation = () => setSourceMaterialId(readSourceParam());
+    window.addEventListener("popstate", syncFromLocation);
+    return () => window.removeEventListener("popstate", syncFromLocation);
+  }, []);
+
   // Pasting files anywhere on the screen uploads them (docs/07 §3: drag, choose or paste); not while
   // a dialog is open, where a paste belongs to the field being edited.
   const { add } = uploads;
-  const dialogOpen = Boolean(open) || writing;
+  const dialogOpen = Boolean(open) || writing || Boolean(cropping);
   useEffect(() => {
     if (dialogOpen) return;
     function onPaste(event: ClipboardEvent) {
@@ -112,7 +146,7 @@ export function MaterialsScreen() {
     return () => window.removeEventListener("paste", onPaste);
   }, [add, dialogOpen]);
 
-  const filtered = Boolean(kind || license || (ratioApplies && ratio) || debouncedQ || debouncedTag);
+  const filtered = Boolean(kind || license || (ratioApplies && ratio) || sourceMaterialId || debouncedQ || debouncedTag);
   const total = materials.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -120,6 +154,7 @@ export function MaterialsScreen() {
     setKind(null);
     setLicense(null);
     setRatio(null);
+    applySourceFilter(null);
     setQ("");
     setTag("");
   }
@@ -204,6 +239,38 @@ export function MaterialsScreen() {
             </PillTabList>
           </div>
         )}
+        {sourceMaterialId && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-secondary-default px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {sourceMaterial.data?.has_thumbnail ? (
+                <img
+                  src={materialFileUrl(sourceMaterial.data.id, "thumb")}
+                  alt=""
+                  className="size-8 shrink-0 rounded-lg object-cover"
+                />
+              ) : (
+                <RiCropLine className="size-4 shrink-0 text-status-blue-text" aria-hidden />
+              )}
+              <span className="truncate text-body-2-medium text-text-primary">
+                {sourceMaterial.data
+                  ? t("materials.provenance.filteringBanner", {
+                      title: sourceMaterial.data.title || t("materials.untitled"),
+                    })
+                  : t("materials.provenance.filteringBannerUnknown")}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {sourceMaterial.data && (
+                <Button variant="secondary" size="xs" onClick={() => sourceMaterial.data && setOpen(sourceMaterial.data)}>
+                  {t("materials.provenance.openSource")}
+                </Button>
+              )}
+              <Button variant="ghost" size="xs" onClick={() => applySourceFilter(null)}>
+                {t("materials.provenance.showAll")}
+              </Button>
+            </div>
+          </div>
+        )}
       </section>
 
       {materials.isPending ? (
@@ -252,7 +319,13 @@ export function MaterialsScreen() {
             )}
           >
             {materials.data.items.map((material) => (
-              <MaterialCard key={material.id} material={material} onOpen={() => setOpen(material)} />
+              <MaterialCard
+                key={material.id}
+                material={material}
+                platforms={platforms.data}
+                onOpen={() => setOpen(material)}
+                onCrop={() => setCropping(material)}
+              />
             ))}
           </div>
           {totalPages > 1 && (
@@ -272,8 +345,33 @@ export function MaterialsScreen() {
         </>
       )}
 
-      {open && (
-        <MaterialDrawer key={open.id} material={open} onClose={() => setOpen(null)} onChange={setOpen} />
+      {open && !cropping && (
+        <MaterialDrawer
+          key={open.id}
+          material={open}
+          onClose={() => setOpen(null)}
+          onChange={setOpen}
+          onCrop={(material) => setCropping(material)}
+          onSelectMaterial={setOpen}
+          onFilterBySource={(source) => {
+            applySourceFilter(source.id);
+            setOpen(null);
+          }}
+          onDeleted={(id) => {
+            if (sourceMaterialId === id) applySourceFilter(null);
+          }}
+        />
+      )}
+      {cropping && (
+        <CropModal
+          key={cropping.id}
+          material={cropping}
+          onClose={() => setCropping(null)}
+          onCropped={(created) => {
+            setCropping(null);
+            setOpen(created);
+          }}
+        />
       )}
       {writing && (
         <TextMaterialForm

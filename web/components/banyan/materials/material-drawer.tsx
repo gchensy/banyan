@@ -1,7 +1,7 @@
 "use client";
 
 import { parseDate, type CalendarDate } from "@internationalized/date";
-import { RiDeleteBinLine, RiDownloadLine } from "@remixicon/react";
+import { RiArrowRightSLine, RiCropLine, RiDeleteBinLine, RiDownloadLine, RiFilter3Line } from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
@@ -11,15 +11,27 @@ import { DatePicker } from "@/components/base/date-picker/date-picker";
 import { Input } from "@/components/base/input/input";
 import { Textarea } from "@/components/base/textarea/textarea";
 import { api, errorMessage, materialFileUrl } from "@/lib/api";
-import { formatDate, formatDay, parseTags } from "@/lib/format";
+import { aspectLabel, formatDate, formatDay, parseTags } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
-import { keys, LICENSES, type License, type Material } from "@/lib/queries";
+import {
+  keys,
+  LICENSES,
+  useCropPresets,
+  useDerivedMaterials,
+  useMaterial,
+  usePlatforms,
+  type License,
+  type Material,
+} from "@/lib/queries";
 
+import { PlatformMark } from "../platform-mark";
 import { ConfirmDelete } from "../ui/confirm";
 import { Drawer } from "../ui/drawer";
 import { FormError } from "../ui/form-error";
 import { useNotice } from "../ui/notice";
 import { SelectField } from "../ui/select-field";
+import { Skeleton } from "../ui/states";
+import { cropBadgeText, isCroppableImage, presetLabel } from "./crop-utils";
 import { isTextKind, KIND_ICON, kindLabel, licenseLabel, licenseWarning } from "./kinds";
 import { materialMeta } from "./material-card";
 
@@ -92,19 +104,32 @@ function Preview({ material }: { material: Material }) {
   );
 }
 
-/** Detail and edit for one material: preview, facts, title, tags, licence, source; delete. */
+/** Detail and edit for one material: preview, crop provenance, derived crops, edit metadata, delete. */
 export function MaterialDrawer({
   material,
   onClose,
   onChange,
+  onCrop,
+  onSelectMaterial,
+  onFilterBySource,
+  onDeleted,
 }: {
   material: Material;
   onClose: () => void;
   onChange: (material: Material) => void;
+  onCrop?: (material: Material) => void;
+  onSelectMaterial?: (material: Material) => void;
+  onFilterBySource?: (source: Material) => void;
+  onDeleted?: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const notify = useNotice();
+  const platformsQuery = usePlatforms();
+  const presetsQuery = useCropPresets();
+  const sourceQuery = useMaterial(material.source_material_id ?? null);
+  const derivedQuery = useDerivedMaterials(material.kind === "image" ? material.id : null);
+
   const [draft, setDraft] = useState<Draft>(() => draftOf(material));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +140,15 @@ export function MaterialDrawer({
   const dirty = Object.keys(pending).length > 0;
   const warning = licenseWarning(material);
   const meta = materialMeta(material);
+  const croppable = isCroppableImage(material);
+  const isGif = material.kind === "image" && material.mime === "image/gif";
   const formId = `material-${material.id}`;
+
+  const cropMeta = material.crop_meta ?? null;
+  const matchedPreset = cropMeta?.preset ? presetsQuery.data?.find((p) => p.code === cropMeta.preset) : undefined;
+  const matchedPlatform = cropMeta?.platform ? platformsQuery.data?.find((p) => p.code === cropMeta.platform) : undefined;
+  const derivedItems = derivedQuery.data?.items ?? [];
+  const derivedTotal = derivedQuery.data?.total ?? 0;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -167,6 +200,132 @@ export function MaterialDrawer({
       }
     >
       <Preview material={material} />
+
+      {croppable && onCrop && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="small" leadingIcon={RiCropLine} onClick={() => onCrop(material)}>
+            {t("materials.crop.action")}
+          </Button>
+          {derivedTotal > 0 && onFilterBySource && (
+            <Button variant="ghost" size="small" leadingIcon={RiFilter3Line} onClick={() => onFilterBySource(material)}>
+              {t("materials.provenance.derivedTitle", { count: derivedTotal })}
+            </Button>
+          )}
+        </div>
+      )}
+      {isGif && <p className="text-caption-1-regular text-text-tertiary">{t("materials.crop.gifUnsupported")}</p>}
+
+      {cropMeta && (
+        <section className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+          <div className="flex items-center gap-2">
+            <RiCropLine className="size-4 shrink-0 text-status-blue-text" aria-hidden />
+            <h3 className="text-body-2-semibold text-text-primary">{t("materials.provenance.title")}</h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {cropMeta.platform && <PlatformMark code={cropMeta.platform} platform={matchedPlatform} size="sm" />}
+            <Chip variant="caption" color="blue">
+              {matchedPreset
+                ? t("materials.provenance.presetMeta", { label: presetLabel(matchedPreset, locale) })
+                : cropMeta.ratio
+                  ? (cropBadgeText(cropMeta, platformsQuery.data, locale) ??
+                    t("materials.provenance.customRatioMeta", { ratio: cropMeta.ratio }))
+                  : t("materials.provenance.freeBoxMeta")}
+            </Chip>
+          </div>
+          <p className="text-caption-1-regular text-text-secondary tabular-nums">
+            {t("materials.provenance.region", {
+              width: cropMeta.box.width,
+              height: cropMeta.box.height,
+              sourceWidth: cropMeta.source_width,
+              sourceHeight: cropMeta.source_height,
+              x: cropMeta.box.x,
+              y: cropMeta.box.y,
+            })}
+          </p>
+          {material.source_material_id ? (
+            sourceQuery.isPending ? (
+              <Skeleton className="h-12" />
+            ) : sourceQuery.data ? (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => sourceQuery.data && onSelectMaterial?.(sourceQuery.data)}
+                  className="flex items-center gap-2.5 rounded-xl border border-border-button-default bg-background-primary-default p-2 text-start outline-none transition-colors hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring dark:bg-background-tertiary-default"
+                >
+                  {sourceQuery.data.has_thumbnail && (
+                    <img
+                      src={materialFileUrl(sourceQuery.data.id, "thumb")}
+                      alt=""
+                      className="size-9 shrink-0 rounded-lg object-cover"
+                    />
+                  )}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-caption-1-regular text-text-tertiary">{t("materials.provenance.sourceLabel")}</span>
+                    <span className="truncate text-body-2-medium text-text-primary">
+                      {sourceQuery.data.title || t("materials.untitled")}
+                    </span>
+                  </span>
+                  <RiArrowRightSLine className="size-4 shrink-0 text-foreground-icon-tertiary" aria-hidden />
+                </button>
+                {onFilterBySource && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    leadingIcon={RiFilter3Line}
+                    className="self-start"
+                    onClick={() => sourceQuery.data && onFilterBySource(sourceQuery.data)}
+                  >
+                    {t("materials.provenance.filterSiblings")}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <p className="text-caption-1-regular text-text-tertiary">{t("materials.provenance.sourceDeleted")}</p>
+            )
+          ) : (
+            <p className="text-caption-1-regular text-text-tertiary">{t("materials.provenance.sourceDeleted")}</p>
+          )}
+        </section>
+      )}
+
+      {derivedTotal > 0 && (
+        <section className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-body-2-semibold text-text-primary">
+              {t("materials.provenance.derivedTitle", { count: derivedTotal })}
+            </h3>
+            {onFilterBySource && (
+              <Button variant="ghost" size="xs" leadingIcon={RiFilter3Line} onClick={() => onFilterBySource(material)}>
+                {t("materials.provenance.filterDerived")}
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {derivedItems.slice(0, 6).map((child) => {
+              const badge =
+                cropBadgeText(child.crop_meta, platformsQuery.data, locale) ??
+                aspectLabel(child.width, child.height) ??
+                t("materials.provenance.badgeFallback");
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => onSelectMaterial?.(child)}
+                  className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border-button-default bg-background-primary-default text-start outline-none transition-colors hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring dark:bg-background-tertiary-default"
+                >
+                  <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-background-tertiary-default">
+                    {child.has_thumbnail && (
+                      <img src={materialFileUrl(child.id, "thumb")} alt="" loading="lazy" className="size-full object-cover" />
+                    )}
+                  </span>
+                  <span className="truncate px-2 py-1 text-caption-1-medium text-text-primary">{badge}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body-2-regular">
         <dt className="text-text-tertiary">{t("fields.kind")}</dt>
         <dd className="text-text-primary">{t(kindLabel(material.kind))}</dd>
@@ -211,7 +370,13 @@ export function MaterialDrawer({
         {isTextKind(material.kind) && (
           <Textarea
             label={t("fields.body")}
-            hint={material.kind === "tagset" ? t("materials.text.tagsetHint") : material.kind === "template" ? t("materials.text.templateHint") : undefined}
+            hint={
+              material.kind === "tagset"
+                ? t("materials.text.tagsetHint")
+                : material.kind === "template"
+                  ? t("materials.text.templateHint")
+                  : undefined
+            }
             value={draft.body}
             onChange={set("body")}
             rows={6}
@@ -271,6 +436,7 @@ export function MaterialDrawer({
           await api(`/materials/${material.id}`, { method: "DELETE" });
           await client.invalidateQueries({ queryKey: keys.materialsAll });
           notify(t("materials.deleted"));
+          onDeleted?.(material.id);
           onClose();
         }}
       />

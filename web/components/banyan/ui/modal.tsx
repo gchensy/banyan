@@ -15,6 +15,7 @@ export function Modal({
   description,
   children,
   wide = false,
+  size,
   dismissable = true,
 }: {
   isOpen: boolean;
@@ -24,10 +25,13 @@ export function Modal({
   children: ReactNode;
   /** A wider dialog for forms with several sections. */
   wide?: boolean;
+  /** Explicit dialog width preset; overrides `wide` when provided. */
+  size?: "default" | "wide" | "xl";
   /** False keeps it open on an outside click or Escape, for something that must not be lost by accident. */
   dismissable?: boolean;
 }) {
   const { t } = useI18n();
+  const resolvedSize = size ?? (wide ? "wide" : "default");
   return (
     <ModalOverlay
       isOpen={isOpen}
@@ -39,7 +43,7 @@ export function Modal({
       <AriaModal
         className={cx(
           "max-h-[90dvh] w-full overflow-y-auto rounded-3xl border border-border-button-default bg-background-primary-default p-6 shadow-2xl outline-none dark:bg-background-secondary-default",
-          wide ? "max-w-[640px]" : "max-w-[440px]",
+          resolvedSize === "xl" ? "max-w-[920px]" : resolvedSize === "wide" ? "max-w-[640px]" : "max-w-[440px]",
         )}
       >
         <Dialog className="flex flex-col gap-5 outline-none">
