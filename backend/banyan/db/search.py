@@ -31,3 +31,10 @@ def contains_text(column: ColumnElement[Any] | QueryableAttribute[Any], text: st
     replaces this in P3 (FTS5 / tsvector).
     """
     return func.lower(column).like(f"%{_escape_like(text.lower())}%", escape="\\")
+
+
+def starts_with_text(
+    column: ColumnElement[Any] | QueryableAttribute[Any], prefix: str
+) -> ColumnElement[bool]:
+    """Case-insensitive prefix match with LIKE (portable across SQLite and PostgreSQL)."""
+    return func.lower(column).like(f"{_escape_like(prefix.lower())}%", escape="\\")

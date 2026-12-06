@@ -174,6 +174,7 @@ def record(
         target_type="publish_target",
         target_id=target.id,
         ip=ip,
+        job_id=str(target.job_id),
         window_kind=snapshot.window_kind,
     )
     return snapshot
@@ -190,4 +191,12 @@ def delete(
     if snapshot.source != "manual":
         raise ApiError(409, "NOT_MANUAL", "Only hand-entered numbers can be deleted")
     session.delete(snapshot)
-    audit.record(session, actor, "metrics.deleted", target_type="publish_target", target_id=target.id, ip=ip)
+    audit.record(
+        session,
+        actor,
+        "metrics.deleted",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
+    )

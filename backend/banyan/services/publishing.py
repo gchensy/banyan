@@ -438,6 +438,7 @@ def create_job(
         target_type="publish_job",
         target_id=job.id,
         ip=ip,
+        job_id=str(job.id),
         content_id=str(content.id),
         platforms=[s.platform for s in targets],
         scheduled=any(t.scheduled_at is not None for t in planned),
@@ -724,7 +725,13 @@ def _set_error(target: PublishTarget, problem: Problem | None) -> None:
     target.error_params = dict(problem.params) if problem else None
 
 
-def _fail(target: PublishTarget, *problems: Problem) -> None:
+def _fail(
+    target: PublishTarget,
+    *problems: Problem,
+    record_audit: bool = True,
+    via: str | None = None,
+    ip: str | None = None,
+) -> None:
     """Failed, for the first reason; every reason is kept in ``error_params.problems``."""
     first = problems[0]
     if len(problems) > 1:
@@ -740,6 +747,19 @@ def _fail(target: PublishTarget, *problems: Problem) -> None:
     session = object_session(target)
     if session is not None:
         webhooks.emit_publish_event(session, "publish.failed", target)
+        if record_audit:
+            meta: dict[str, Any] = {"job_id": str(target.job_id), "error_code": first.code}
+            if via is not None:
+                meta["via"] = via
+            audit.record(
+                session,
+                None,
+                "publish.failed",
+                target_type="publish_target",
+                target_id=target.id,
+                ip=ip,
+                **meta,
+            )
 
 
 def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: Path) -> Ticket | None:
@@ -839,7 +859,12 @@ def _queue_extension_task(session: Session, target: PublishTarget, handle: str) 
 
 
 def extension_filled(
-    session: Session, target: PublishTarget, *, unfilled: list[str], tab_url: str | None
+    session: Session,
+    target: PublishTarget,
+    *,
+    unfilled: list[str],
+    tab_url: str | None,
+    ip: str | None = None,
 ) -> None:
     """The page is filled in the person's browser: they check it and publish there themselves."""
     if target.state != "filling":
@@ -849,9 +874,23 @@ def extension_filled(
     _log(target, "awaiting_manual", {"unfilled": unfilled} if unfilled else None)
     refresh_job(target.job)
     webhooks.emit_publish_event(session, "publish.ready", target)
+    meta: dict[str, Any] = {"job_id": str(target.job_id), "via": "extension"}
+    if unfilled:
+        meta["unfilled"] = list(unfilled)
+    audit.record(
+        session,
+        None,
+        "publish.filled",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        **meta,
+    )
 
 
-def extension_failed(session: Session, target: PublishTarget, *, error: str | None) -> None:
+def extension_failed(
+    session: Session, target: PublishTarget, *, error: str | None, ip: str | None = None
+) -> None:
     """The extension could not fill the page, or never came for the task (offline)."""
     if target.state != "filling":
         return
@@ -864,10 +903,14 @@ def extension_failed(session: Session, target: PublishTarget, *, error: str | No
             Problem(
                 "PREFILL_FAILED", f"The browser extension could not fill the page: {error}", {"error": error}
             ),
+            via="extension",
+            ip=ip,
         )
 
 
-def extension_published(session: Session, target: PublishTarget, *, post_url: str) -> None:
+def extension_published(
+    session: Session, target: PublishTarget, *, post_url: str, ip: str | None = None
+) -> None:
     """The person published on the platform and the extension saw the new post's URL (docs/05 §5.2)."""
     if target.state not in ("filling", "awaiting_manual"):
         return
@@ -878,6 +921,8 @@ def extension_published(session: Session, target: PublishTarget, *, post_url: st
         "publish.link_captured",
         target_type="publish_target",
         target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
         via="extension",
     )
 
@@ -981,6 +1026,7 @@ def confirm_target(
         target_type="publish_target",
         target_id=target.id,
         ip=ip,
+        job_id=str(target.job_id),
         platform=target.variant.platform_code,
         # Visible on the overview: an agent submitted to a medium-risk platform (docs/08 §4).
         agent_direct=not actor.is_human and risk == "medium",
@@ -1075,7 +1121,14 @@ def finish_submit(
                 external_id,
                 _aware(published_at) or utcnow(),
             )
-            audit.record(session, None, "publish.success", target_type="publish_target", target_id=target.id)
+            audit.record(
+                session,
+                None,
+                "publish.success",
+                target_type="publish_target",
+                target_id=target.id,
+                job_id=str(target.job_id),
+            )
         elif state == "failed":
             message = error or "The channel refused the post"
             params = error_params if error_params is not None else ({"error": error} if error else {})
@@ -1101,6 +1154,17 @@ def _to_unknown(session: Session, target: PublishTarget, problem: Problem) -> No
     _log(target, "unknown", {"code": problem.code, "message": problem.message})
     refresh_job(target.job)
     webhooks.emit_publish_event(session, "publish.unknown", target)
+    meta: dict[str, Any] = {"job_id": str(target.job_id)}
+    if cause := problem.params.get("cause"):
+        meta["cause"] = cause
+    audit.record(
+        session,
+        None,
+        "publish.unknown",
+        target_type="publish_target",
+        target_id=target.id,
+        **meta,
+    )
 
 
 def submit_unknown(
@@ -1113,7 +1177,6 @@ def submit_unknown(
         if target is None or target.attempts != attempts or target.state != "submitting":
             return
         _to_unknown(session, target, Problem("OUTCOME_UNKNOWN", message, {"cause": cause}))
-        audit.record(session, None, "publish.unknown", target_type="publish_target", target_id=target.id)
         session.commit()
 
 
@@ -1190,7 +1253,15 @@ def _cancel(session: Session, actor: Actor, target: PublishTarget, ip: str | Non
     target.state = "cancelled"
     _log(target, "cancelled")
     refresh_job(target.job)
-    audit.record(session, actor, "publish.cancel", target_type="publish_target", target_id=target.id, ip=ip)
+    audit.record(
+        session,
+        actor,
+        "publish.cancel",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
+    )
 
 
 def cancel_job(session: Session, actor: Actor, job_id: uuid.UUID, *, ip: str | None = None) -> PublishJob:
@@ -1214,7 +1285,15 @@ def retry_target(
         raise ApiError(409, "RETRY_LIMIT", f"Retried {MAX_RETRIES} times already; create a new publish job")
     _redispatch(session, target, "retry")
     refresh_job(target.job)
-    audit.record(session, actor, "publish.retry", target_type="publish_target", target_id=target.id, ip=ip)
+    audit.record(
+        session,
+        actor,
+        "publish.retry",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
+    )
     return target
 
 
@@ -1251,7 +1330,13 @@ def manual_done(
     _succeed(session, target, _check_url(post_url), None, _published_time(published_at))
     target.confirmed_by, target.confirmed_at, target.confirmed_via = actor.user_id, utcnow(), "ui"
     audit.record(
-        session, actor, "publish.manual_done", target_type="publish_target", target_id=target.id, ip=ip
+        session,
+        actor,
+        "publish.manual_done",
+        target_type="publish_target",
+        target_id=target.id,
+        ip=ip,
+        job_id=str(target.job_id),
     )
     return target
 
@@ -1278,7 +1363,7 @@ def resolve_target(
             raise ApiError(422, "INVALID_POST_URL", "Paste the post's link")
         _succeed(session, target, _check_url(post_url), None, _published_time(published_at))
     elif outcome == "failed":
-        _fail(target, Problem("NOT_PUBLISHED", "A person checked: it was not published"))
+        _fail(target, Problem("NOT_PUBLISHED", "A person checked: it was not published"), record_audit=False)
     else:
         raise ApiError(422, "INVALID_OUTCOME", "outcome is 'success' or 'failed'")
     audit.record(
@@ -1288,6 +1373,7 @@ def resolve_target(
         target_type="publish_target",
         target_id=target.id,
         ip=ip,
+        job_id=str(target.job_id),
         outcome=outcome,
     )
     return target

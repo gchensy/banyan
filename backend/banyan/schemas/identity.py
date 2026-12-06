@@ -9,6 +9,7 @@ from .common import Model
 Role = Literal["admin", "member"]
 UserStatus = Literal["pending", "active", "disabled"]
 Scope = Literal["read", "write", "publish", "admin"]
+ActorType = Literal["user", "agent", "system"]
 Password = Field(min_length=10, max_length=128)
 
 
@@ -115,7 +116,7 @@ class TokenUpdateIn(Model):
 
 class AuditLogOut(Model):
     id: uuid.UUID
-    actor_type: Literal["user", "agent", "system"]
+    actor_type: ActorType
     actor_id: uuid.UUID | None
     action: str
     target_type: str | None

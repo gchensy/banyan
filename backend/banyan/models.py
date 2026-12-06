@@ -184,6 +184,8 @@ class AuditLog(Base):
         Index("ix_audit_logs_created_at", "created_at"),
         Index("ix_audit_logs_actor_id", "actor_id"),
         Index("ix_audit_logs_target", "target_type", "target_id"),
+        Index("ix_audit_logs_action_created_at", "action", "created_at"),
+        Index("ix_audit_logs_actor_type_created_at", "actor_type", "created_at"),
     )
 
 
