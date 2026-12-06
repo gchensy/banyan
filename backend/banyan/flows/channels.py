@@ -95,6 +95,26 @@ def _validate_mcp_http_url(config_public: Mapping[str, Any]) -> str | None:
     return resolved.url
 
 
+def _validate_api_urls(config_public: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """Run SSRF URL validation on optional ``api_base_url`` / ``upload_base_url`` outside any DB tx."""
+    allow_private = bool(config_public.get("allow_private_network", False))
+    validated: list[str | None] = []
+    for field_name in ("api_base_url", "upload_base_url"):
+        raw_url = config_public.get(field_name)
+        if raw_url is None:
+            validated.append(None)
+            continue
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            raise ApiError(422, "INVALID_CHANNEL_CONFIG", f"{field_name} must be a URL string")
+        try:
+            resolved = mcp_client.validate_mcp_url(raw_url, allow_private_network=allow_private)
+        except McpUrlError as error:
+            code = "API_URL_BLOCKED" if "BLOCKED" in error.code else "INVALID_CHANNEL_CONFIG"
+            raise ApiError(422, code, error.message) from error
+        validated.append(resolved.url)
+    return validated[0], validated[1]
+
+
 async def create_channel(
     db: Database,
     actor: Actor,
@@ -126,6 +146,8 @@ async def create_channel(
 
     raw_public = dict(config_public or {})
     validated_url: str | None = None
+    validated_api_base: str | None = None
+    validated_upload_base: str | None = None
     stdio_ok = stdio_mcp_allowed()
     if kind == "mcp":
         transport = str(raw_public.get("transport") or "").strip().lower()
@@ -147,6 +169,8 @@ async def create_channel(
                 )
         elif transport == "http":
             validated_url = await asyncio.to_thread(_validate_mcp_http_url, raw_public)
+    elif kind == "api":
+        validated_api_base, validated_upload_base = await asyncio.to_thread(_validate_api_urls, raw_public)
 
     def _save() -> Channel:
         with db.session() as session:
@@ -163,6 +187,8 @@ async def create_channel(
                 acknowledge_stdio_risk=acknowledge_stdio_risk,
                 stdio_allowed=stdio_ok,
                 validated_http_url=validated_url,
+                validated_api_base_url=validated_api_base,
+                validated_upload_base_url=validated_upload_base,
                 ip=ip,
             )
             session.commit()
@@ -200,6 +226,8 @@ async def update_channel(
     existing_kind, old_transport = await asyncio.to_thread(_preflight_read)
     stdio_ok = stdio_mcp_allowed()
     validated_url: str | None = None
+    validated_api_base: str | None = None
+    validated_upload_base: str | None = None
 
     if existing_kind == "mcp":
         new_transport = (
@@ -224,6 +252,8 @@ async def update_channel(
                 )
         if has_config_public and config_public is not None and new_transport == "http":
             validated_url = await asyncio.to_thread(_validate_mcp_http_url, config_public)
+    elif existing_kind == "api" and has_config_public and config_public is not None:
+        validated_api_base, validated_upload_base = await asyncio.to_thread(_validate_api_urls, config_public)
 
     def _save() -> Channel:
         with db.session() as session:
@@ -242,6 +272,8 @@ async def update_channel(
                 acknowledge_stdio_risk=acknowledge_stdio_risk,
                 stdio_allowed=stdio_ok,
                 validated_http_url=validated_url,
+                validated_api_base_url=validated_api_base,
+                validated_upload_base_url=validated_upload_base,
                 ip=ip,
             )
             session.commit()
@@ -504,15 +536,20 @@ async def account_health_job(db: Database, job: ClaimedJob) -> None:
 
 @jobs.tick
 def schedule_account_health(db: Database) -> None:
-    """Every 6 hours (docs/04 §4): enqueue ``account.health`` when api/mcp accounts exist."""
-    if not account_service.has_health_check_candidates(db):
-        return
+    """Every 6 hours (docs/04 §4): enqueue ``account.health`` when api/mcp accounts exist.
+
+    Checks in a read-only session whether this 6h bucket already exists so idle SQLite instances
+    never take a ``BEGIN IMMEDIATE`` write lock every minute (docs/13 §1.1).
+    """
     bucket = int(utcnow().timestamp()) // HEALTH_CHECK_INTERVAL_SECONDS
+    key = f"account.health:{bucket}"
+    if not account_service.needs_health_check_enqueue(db, key):
+        return
     with db.session() as session:
         jobs.enqueue(
             session,
             "account.health",
             {},
-            idempotency_key=f"account.health:{bucket}",
+            idempotency_key=key,
         )
         session.commit()

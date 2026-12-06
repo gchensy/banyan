@@ -933,14 +933,15 @@ def finish_dispatch(
             _queue_extension_task(session, target, handle)
         _log(target, state)
         refresh_job(target.job)
-        if state in ("ready", "awaiting_manual"):
-            webhooks.emit_publish_event(session, "publish.ready", target)
         # If a scheduled auto_submit target finished filling at or after its due time, verify all
         # safety gates right now and advance to submitting (never bypassing LATE_GRACE or risk gates).
+        auto_submitted = False
         if state == "ready" and target.auto_submit and target.scheduled_at is not None:
             scheduled = _aware(target.scheduled_at)
             if scheduled is not None and scheduled <= utcnow():
-                _attempt_due_auto_submit(session, target)
+                auto_submitted = _attempt_due_auto_submit(session, target)
+        if state in ("ready", "awaiting_manual") and not auto_submitted:
+            webhooks.emit_publish_event(session, "publish.ready", target)
         session.commit()
         return True
 

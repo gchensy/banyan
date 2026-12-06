@@ -19,7 +19,7 @@ from ..crypto import Cipher
 from ..db.base import Database
 from ..errors import ApiError, not_found
 from ..ids import new_id
-from ..models import CREDENTIAL_KINDS, Account, AccountChannel, AccountCredential, Channel
+from ..models import CREDENTIAL_KINDS, Account, AccountChannel, AccountCredential, Channel, Job
 from ..platforms.registry import get_platform
 from . import webhooks
 from .scope import get_owned, owned
@@ -542,6 +542,35 @@ def _filter_capabilities_for_platform(platform: str, capabilities: list[str]) ->
     return out
 
 
+def needs_health_check_enqueue(db: Database, idempotency_key: str) -> bool:
+    """Read-only check: skip write lock if this 6h bucket already exists or no candidates exist."""
+    with db.read_session() as session:
+        existing = session.scalar(select(Job.id).where(Job.idempotency_key == idempotency_key).limit(1))
+        if existing is not None:
+            return False
+        linked = session.scalar(
+            select(Account.id)
+            .join(AccountChannel, AccountChannel.account_id == Account.id)
+            .join(Channel, Channel.id == AccountChannel.channel_id)
+            .where(
+                Account.deleted_at.is_(None),
+                Account.status != "disabled",
+                Channel.enabled.is_(True),
+                Channel.kind.in_(("api", "mcp")),
+            )
+            .limit(1)
+        )
+        if linked is not None:
+            return True
+        with_creds = session.scalar(
+            select(Account.id)
+            .join(AccountCredential, AccountCredential.account_id == Account.id)
+            .where(Account.deleted_at.is_(None), Account.status != "disabled")
+            .limit(1)
+        )
+        return with_creds is not None
+
+
 def has_health_check_candidates(db: Database) -> bool:
     """Fast read-only check so idle instances with only manual/extension accounts take no write lock."""
     with db.read_session() as session:
@@ -709,9 +738,13 @@ def record_health_result(
         updated_caps: list[str] = []
         channel: Channel | None = session.get(Channel, channel_id) if channel_id is not None else None
         if channel is not None and channel_health_status in ("ok", "degraded", "down", "unknown"):
-            channel.health_status = channel_health_status
-            channel.health_checked_at = now
-            channel.health_error = error[:500] if error else None
+            # On an ``api`` channel, 401/403 (``account_status == "expired"``) is a per-account token
+            # failure rather than a channel-wide outage: never mark a shared ``api`` channel ``down``
+            # because one user's token expired.
+            if not (channel.kind == "api" and account_status == "expired"):
+                channel.health_status = channel_health_status
+                channel.health_checked_at = now
+                channel.health_error = error[:500] if error else None
 
         if link_id is not None:
             link = session.get(AccountChannel, link_id)

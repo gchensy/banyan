@@ -251,7 +251,12 @@ def validate_mcp_config(raw: Mapping[str, Any], *, validated_http_url: str | Non
     return cleaned
 
 
-def validate_api_config(raw: Mapping[str, Any]) -> dict[str, Any]:
+def validate_api_config(
+    raw: Mapping[str, Any],
+    *,
+    validated_api_base_url: str | None = None,
+    validated_upload_base_url: str | None = None,
+) -> dict[str, Any]:
     """Validate and canonicalize ``config_public`` for an official API channel (X only, docs/05 §5.4)."""
     platform = str(raw.get("platform") or "x").strip() or "x"
     if platform != "x":
@@ -262,16 +267,20 @@ def validate_api_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             {"platform": platform},
         )
     cleaned: dict[str, Any] = {"platform": "x"}
-    if raw.get("api_base_url") is not None:
-        if not isinstance(raw["api_base_url"], str):
+    raw_api_url = validated_api_base_url if validated_api_base_url is not None else raw.get("api_base_url")
+    if raw_api_url is not None:
+        if not isinstance(raw_api_url, str):
             raise ApiError(422, "INVALID_CHANNEL_CONFIG", "api_base_url must be a URL string")
-        cleaned["api_base_url"] = _clean_http_url_syntax(raw["api_base_url"], field_name="api_base_url")
-    if raw.get("upload_base_url") is not None:
-        if not isinstance(raw["upload_base_url"], str):
+        cleaned["api_base_url"] = _clean_http_url_syntax(raw_api_url, field_name="api_base_url")
+    raw_upload_url = (
+        validated_upload_base_url if validated_upload_base_url is not None else raw.get("upload_base_url")
+    )
+    if raw_upload_url is not None:
+        if not isinstance(raw_upload_url, str):
             raise ApiError(422, "INVALID_CHANNEL_CONFIG", "upload_base_url must be a URL string")
-        cleaned["upload_base_url"] = _clean_http_url_syntax(
-            raw["upload_base_url"], field_name="upload_base_url"
-        )
+        cleaned["upload_base_url"] = _clean_http_url_syntax(raw_upload_url, field_name="upload_base_url")
+    if "allow_private_network" in raw:
+        cleaned["allow_private_network"] = bool(raw.get("allow_private_network", False))
     if raw.get("media_upload_path") is not None:
         path = raw["media_upload_path"]
         if not isinstance(path, str) or not path.strip().startswith("/") or len(path) > 200:
@@ -371,6 +380,8 @@ def create_channel(
     acknowledge_stdio_risk: bool = False,
     stdio_allowed: bool = True,
     validated_http_url: str | None = None,
+    validated_api_base_url: str | None = None,
+    validated_upload_base_url: str | None = None,
     ip: str | None = None,
 ) -> Channel:
     """Create an admin-managed ``mcp`` or ``api`` channel (docs/08 §4.1 & §5, docs/09 §2)."""
@@ -402,7 +413,11 @@ def create_channel(
                     "MCP stdio transport is disabled in this container runtime; use an HTTP MCP sidecar",
                 )
     else:
-        cleaned_public = validate_api_config(raw_public)
+        cleaned_public = validate_api_config(
+            raw_public,
+            validated_api_base_url=validated_api_base_url,
+            validated_upload_base_url=validated_upload_base_url,
+        )
 
     config_enc: str | None = None
     if config_secrets:
@@ -460,6 +475,8 @@ def update_channel(
     acknowledge_stdio_risk: bool = False,
     stdio_allowed: bool = True,
     validated_http_url: str | None = None,
+    validated_api_base_url: str | None = None,
+    validated_upload_base_url: str | None = None,
     ip: str | None = None,
 ) -> Channel:
     channel = managed_channel(session, actor, channel_id)
@@ -517,7 +534,11 @@ def update_channel(
         if channel.kind == "mcp":
             cleaned_public = validate_mcp_config(config_public, validated_http_url=validated_http_url)
         else:
-            cleaned_public = validate_api_config(config_public)
+            cleaned_public = validate_api_config(
+                config_public,
+                validated_api_base_url=validated_api_base_url,
+                validated_upload_base_url=validated_upload_base_url,
+            )
         if cleaned_public != channel.config_public:
             channel.config_public = cleaned_public
             changed.append("config_public")
@@ -852,16 +873,17 @@ def prepare_check_ticket(
         secrets = decrypt_channel_secrets(cipher, channel.config_enc)
         creds: dict[str, Any] = {}
         if channel.kind == "api":
-            # Prefer credentials from the actor's linked account, else any linked non-deleted account.
+            # Only use credentials owned by the calling admin; never borrow another user's credential.
             linked_account_id = session.scalar(
                 select(Account.id)
                 .join(AccountChannel, AccountChannel.account_id == Account.id)
                 .join(AccountCredential, AccountCredential.account_id == Account.id)
                 .where(
                     AccountChannel.channel_id == channel.id,
+                    Account.owner_id == actor.user_id,
                     Account.deleted_at.is_(None),
                 )
-                .order_by((Account.owner_id == actor.user_id).desc(), AccountChannel.created_at)
+                .order_by(AccountChannel.created_at)
                 .limit(1)
             )
             if linked_account_id is not None:

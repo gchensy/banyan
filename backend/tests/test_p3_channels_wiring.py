@@ -97,6 +97,7 @@ class _MockXServer:
         self.uploaded_media: list[dict[str, Any]] = []
         self.timeline_tweets: list[dict[str, Any]] = []
         self.auth_headers: list[str] = []
+        self.expired_tokens: set[str] = set()
         self._next_tweet_id = 5000
 
         state = self
@@ -119,6 +120,10 @@ class _MockXServer:
                 state.auth_headers.append(self.headers.get("Authorization", ""))
                 path = self.path.split("?", 1)[0]
                 if path == "/2/users/me":
+                    auth = self.headers.get("Authorization", "")
+                    if auth in state.expired_tokens:
+                        self._send_json(401, {"detail": "Expired user token"})
+                        return
                     if state.me_status == 200:
                         self._send_json(200, {"data": state.me_user})
                     else:
@@ -910,7 +915,11 @@ def test_account_check_manual_skip_periodic_worker_and_expired_webhook(
             json={
                 "kind": "api",
                 "name": "X Official API",
-                "config_public": {"platform": "x", "api_base_url": x_server.base_url},
+                "config_public": {
+                    "platform": "x",
+                    "api_base_url": x_server.base_url,
+                    "allow_private_network": True,
+                },
             },
             headers=h,
         ).json()["channel"]
@@ -1039,6 +1048,7 @@ def test_x_api_full_publish_lifecycle_with_media_thread_and_zero_db_session(
                     "platform": "x",
                     "api_base_url": x_server.base_url,
                     "upload_base_url": x_server.base_url,
+                    "allow_private_network": True,
                 },
             },
             headers=h,
@@ -1310,7 +1320,11 @@ def test_unknown_reconciliation_background_and_rest_never_auto_resubmits(
             json={
                 "kind": "api",
                 "name": "X Reconcile API",
-                "config_public": {"platform": "x", "api_base_url": x_server.base_url},
+                "config_public": {
+                    "platform": "x",
+                    "api_base_url": x_server.base_url,
+                    "allow_private_network": True,
+                },
             },
             headers=h,
         ).json()["channel"]
@@ -1449,7 +1463,11 @@ def test_due_time_auto_submit_clean_and_safety_gates(
             json={
                 "kind": "api",
                 "name": "X Auto API",
-                "config_public": {"platform": "x", "api_base_url": x_server.base_url},
+                "config_public": {
+                    "platform": "x",
+                    "api_base_url": x_server.base_url,
+                    "allow_private_network": True,
+                },
             },
             headers=h,
         ).json()["channel"]
@@ -1646,3 +1664,201 @@ def test_due_time_auto_submit_clean_and_safety_gates(
     finally:
         x_server.close()
         bili_server.close()
+
+
+# -------------------------------------------------------------------------------------------------
+# 9. Security & isolation regressions (API SSRF, cross-user check, shared API channel DoS, polish)
+# -------------------------------------------------------------------------------------------------
+
+
+def test_api_channel_ssrf_cross_user_isolation_shared_channel_dos_and_tick_read_only(
+    admin_client: TestClient, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = csrf(admin_client)
+    _, sent_webhooks = _create_webhook(admin_client, monkeypatch, ["account.expired", "publish.ready"])
+    tracker = _SessionTracker(db, monkeypatch)
+    x_server = _MockXServer(tracker=tracker)
+    try:
+        # 1) API channel SSRF validation blocks default loopback and ALWAYS blocks cloud metadata!
+        for bad_cfg in (
+            {"platform": "x", "api_base_url": x_server.base_url},
+            {"platform": "x", "upload_base_url": "http://127.0.0.1:9999"},
+            {
+                "platform": "x",
+                "api_base_url": "http://169.254.169.254/latest/meta-data",
+                "allow_private_network": True,
+            },
+            {
+                "platform": "x",
+                "api_base_url": "http://[fd00:ec2::254]/latest/meta-data",
+                "allow_private_network": True,
+            },
+        ):
+            r = admin_client.post(
+                "/api/v1/channels",
+                json={"kind": "api", "name": "Bad API", "config_public": bad_cfg},
+                headers=h,
+            )
+            assert r.status_code == 422, r.text
+            assert r.json()["error"]["code"] == "API_URL_BLOCKED"
+
+        # Create shared API channel with explicit allow_private_network=True for local mock server
+        shared_ch = admin_client.post(
+            "/api/v1/channels",
+            json={
+                "kind": "api",
+                "name": "Shared X API",
+                "is_shared": True,
+                "config_public": {
+                    "platform": "x",
+                    "api_base_url": x_server.base_url,
+                    "allow_private_network": True,
+                },
+            },
+            headers=h,
+        ).json()["channel"]
+        # Updating api_base_url to cloud metadata is also blocked
+        bad_patch = admin_client.patch(
+            f"/api/v1/channels/{shared_ch['id']}",
+            json={
+                "config_public": {
+                    "platform": "x",
+                    "api_base_url": "http://169.254.169.254/latest/meta-data",
+                    "allow_private_network": True,
+                }
+            },
+            headers=h,
+        )
+        assert bad_patch.status_code == 422
+        assert bad_patch.json()["error"]["code"] == "API_URL_BLOCKED"
+
+        # 2) Cross-user AccountCredential isolation on POST /channels/{id}/check:
+        # Bob links his X account + personal credential; Admin has NO account linked on shared_ch.
+        add_user(db, "bob_iso", role="member")
+        add_user(db, "alice_iso", role="member")
+        bob_token = "bob-private-secret-token-iso"
+        alice_token = "alice-valid-secret-token-iso"
+        x_server.expired_tokens.add(f"Bearer {bob_token}")
+
+        with _client(db, tmp_path) as bob:
+            login(bob, "bob_iso")
+            bh = csrf(bob)
+            bob_acct = account(bob, "x", "@bob_iso")
+            assert (
+                bob.post(
+                    f"/api/v1/accounts/{bob_acct}/credentials",
+                    json={"kind": "oauth", "secret": {"bearer_token": bob_token}},
+                    headers=bh,
+                ).status_code
+                == 200
+            )
+            assert (
+                bob.post(
+                    f"/api/v1/channels/{shared_ch['id']}/accounts",
+                    json={"account_ids": [bob_acct]},
+                    headers=bh,
+                ).status_code
+                == 200
+            )
+
+            # Admin checks shared_ch -> MUST NOT borrow Bob's credential or expose Bob's profile!
+            x_server.auth_headers.clear()
+            admin_chk = admin_client.post(f"/api/v1/channels/{shared_ch['id']}/check", headers=h)
+            assert admin_chk.status_code == 200, admin_chk.text
+            assert admin_chk.json()["remote_accounts"] == []
+            assert f"Bearer {bob_token}" not in x_server.auth_headers
+            assert bob_token not in admin_chk.text
+
+        # 3) Shared api channel DoS isolation: Bob's expired 401 token marks Bob expired WITHOUT
+        # taking shared_ch `down`, so Alice can still publish cleanly on shared_ch!
+        with _client(db, tmp_path) as alice, _client(db, tmp_path) as bob:
+            login(alice, "alice_iso")
+            login(bob, "bob_iso")
+            ah = csrf(alice)
+            bh = csrf(bob)
+            alice_acct = account(alice, "x", "@alice_iso")
+            assert (
+                alice.post(
+                    f"/api/v1/accounts/{alice_acct}/credentials",
+                    json={"kind": "oauth", "secret": {"bearer_token": alice_token}},
+                    headers=ah,
+                ).status_code
+                == 200
+            )
+            assert (
+                alice.post(
+                    f"/api/v1/channels/{shared_ch['id']}/accounts",
+                    json={"account_ids": [alice_acct]},
+                    headers=ah,
+                ).status_code
+                == 200
+            )
+            # Alice's health check succeeds -> shared_ch health_status == "ok"
+            alice_chk = alice.post(f"/api/v1/accounts/{alice_acct}/check", headers=ah)
+            assert alice_chk.status_code == 200 and alice_chk.json()["status"] == "active"
+            assert admin_client.get(f"/api/v1/channels/{shared_ch['id']}").json()["health_status"] == "ok"
+
+            # Bob's health check hits 401 -> Bob expires + account.expired emitted, shared_ch STAYS ok!
+            bob_chk = bob.post(f"/api/v1/accounts/{bob_acct}/check", headers=bh)
+            assert bob_chk.status_code == 200 and bob_chk.json()["status"] == "expired"
+            run_jobs(db)
+            assert any(s["payload"]["event"] == "account.expired" for s in sent_webhooks)
+            assert admin_client.get(f"/api/v1/channels/{shared_ch['id']}").json()["health_status"] == "ok"
+
+            # Alice publishes smoothly through shared_ch (not blocked by Bob's expired token!)
+            cid_alice = approved_content(alice, "x", body="Alice posts while Bob token expired")
+            job_alice = publish(
+                alice, {"content_id": cid_alice, "targets": [{"platform": "x"}]}, key="alice-shared-1"
+            ).json()
+            assert run_jobs(db) >= 1
+            t_alice = target_of(alice, job_alice["id"])
+            assert t_alice["state"] == "ready"
+            assert (
+                alice.post(f"/api/v1/publish-targets/{t_alice['id']}/confirm", headers=ah).status_code == 200
+            )
+            assert run_jobs(db) == 1
+            assert target_of(alice, job_alice["id"])["state"] == "success"
+
+            # 4) Polish: immediate due-time auto_submit in finish_dispatch emits NO spurious publish.ready!
+            sent_webhooks.clear()
+            cid_due = approved_content(alice, "x", body="Immediate due auto-submit no spurious ready")
+            later = (utcnow() + timedelta(hours=1)).isoformat()
+            job_due = publish(
+                alice,
+                {
+                    "content_id": cid_due,
+                    "targets": [{"platform": "x", "auto_submit": True}],
+                    "scheduled_at": later,
+                },
+                key="alice-due-no-ready",
+            ).json()
+            tid_due = job_due["targets"][0]["id"]
+            with db.session() as session:
+                session.execute(
+                    update(PublishTarget)
+                    .where(PublishTarget.id == uuid.UUID(tid_due))
+                    .values(scheduled_at=utcnow() - timedelta(seconds=2))
+                )
+                session.commit()
+            _force_jobs_due(db, "publish.dispatch")
+            assert run_jobs(db) == 2  # dispatch -> submit (no publish.ready webhook!)
+            assert target_of(alice, job_due["id"])["state"] == "success"
+            assert not any(s["payload"]["event"] == "publish.ready" for s in sent_webhooks)
+
+        # 5) Polish: schedule_account_health skips db.session() write lock when 6h bucket already exists!
+        channel_flows.schedule_account_health(db)
+        write_sessions_opened = 0
+        orig_session = db.session
+
+        @contextlib.contextmanager
+        def counting_write_session() -> Iterator[Any]:
+            nonlocal write_sessions_opened
+            write_sessions_opened += 1
+            with orig_session() as s:
+                yield s
+
+        monkeypatch.setattr(db, "session", counting_write_session)
+        channel_flows.schedule_account_health(db)
+        assert write_sessions_opened == 0
+    finally:
+        x_server.close()
