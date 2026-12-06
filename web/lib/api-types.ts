@@ -318,6 +318,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Account Snapshots */
+        get: operations["list_account_snapshots_api_v1_accounts__account_id__snapshots_get"];
+        put?: never;
+        /**
+         * Record Account Snapshot
+         * @description Upsert a manual daily snapshot on ``(account_id, captured_on, source='manual')`` (docs/04 §5).
+         */
+        post: operations["record_account_snapshot_api_v1_accounts__account_id__snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Account Snapshot
+         * @description Delete a hand-entered (``source == 'manual'``) account snapshot.
+         */
+        delete: operations["delete_account_snapshot_api_v1_accounts__account_id__snapshots__snapshot_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Account Analytics
+         * @description Single-account growth curve, 30d card, weekly cadence, and anomaly alerts (docs/04 §6).
+         */
+        get: operations["get_account_analytics_api_v1_accounts__account_id__analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/collect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Collect Account Now
+         * @description Trigger immediate account metrics collection via the account's default collecting channel.
+         *
+         *     Enforces the 1-hour minimum interval and 3-failure exponential backoff unless ``force=True``.
+         *     Runs external I/O with zero DB session held open.
+         */
+        post: operations["collect_account_now_api_v1_accounts__account_id__collect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels": {
         parameters: {
             query?: never;
@@ -1008,6 +1092,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Accounts Analytics
+         * @description Account growth curves, 30d comparison cards, weekly cadence, and anomaly alerts (docs/04 §6).
+         */
+        get: operations["accounts_analytics_api_v1_analytics_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/export.csv": {
         parameters: {
             query?: never;
@@ -1352,10 +1456,223 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Imports */
+        get: operations["list_imports_api_v1_imports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Import */
+        get: operations["get_import_api_v1_imports__import_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Csv
+         * @description Step 1: Upload CSV (≤ 10 MiB), detect encoding & delimiter, guess column mapping, stage file.
+         */
+        post: operations["upload_csv_api_v1_imports_csv_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Import
+         * @description Step 2: Validate all CSV rows against the mapping and flag create / overwrite / error rows.
+         */
+        post: operations["preview_import_api_v1_imports__import_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Import
+         * @description Step 3: Persist validated CSV rows (``source='import'``), remove staged file, write audit log.
+         */
+        post: operations["commit_import_api_v1_imports__import_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rollback Import
+         * @description Delete ONLY rows newly created by this import batch; overwritten pre-existing rows stay intact.
+         */
+        post: operations["rollback_import_api_v1_imports__import_id__rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountAlertOut */
+        AccountAlertOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "follower_decline_7d" | "inactive_publish" | "missing_snapshots";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "warning" | "critical";
+            /** Message */
+            message: string;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+        /** AccountAnalyticsItem */
+        AccountAnalyticsItem: {
+            card: components["schemas"]["AccountCardOut"];
+            /** Series */
+            series: components["schemas"]["AccountGrowthPoint"][];
+            /** Weekly Cadence */
+            weekly_cadence: components["schemas"]["AccountCadenceWeek"][];
+            /** Alerts */
+            alerts: components["schemas"]["AccountAlertOut"][];
+        };
+        /** AccountCadenceWeek */
+        AccountCadenceWeek: {
+            /**
+             * Week Start
+             * Format: date-time
+             */
+            week_start: string;
+            /**
+             * Week Start Date
+             * Format: date
+             * @description The Monday, in BANYAN_TIMEZONE
+             */
+            week_start_date: string;
+            /** Posts */
+            posts: number;
+        };
+        /** AccountCardOut */
+        AccountCardOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Handle */
+            handle: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Cadence
+             * @description Free-text target publishing cadence from the account profile
+             */
+            cadence: string;
+            /** Current Followers */
+            current_followers: number | null;
+            /** Followers 30D Ago */
+            followers_30d_ago: number | null;
+            /** Net Gain 30D */
+            net_gain_30d: number | null;
+            /** Growth Rate 30D */
+            growth_rate_30d: number | null;
+            /** Posts Last 30D */
+            posts_last_30d: number;
+            /**
+             * Median Er Last 30D
+             * @description Median ER of last-30d posts, excluding posts missing views
+             */
+            median_er_last_30d: number | null;
+            /** Latest Snapshot On */
+            latest_snapshot_on: string | null;
+            /** Latest Source */
+            latest_source: ("api" | "mcp" | "import" | "manual") | null;
+            /**
+             * Incomplete
+             * @description True when snapshot data is missing or partially populated
+             */
+            incomplete: boolean;
+        };
         /** AccountChannelOut */
         AccountChannelOut: {
             /**
@@ -1418,6 +1735,42 @@ export interface components {
              */
             checked_at: string;
         };
+        /** AccountCollectIn */
+        AccountCollectIn: {
+            /**
+             * Force
+             * @description Bypass the 1-hour minimum interval / failure backoff guard for an immediate run
+             * @default false
+             */
+            force: boolean;
+        };
+        /** AccountCollectOut */
+        AccountCollectOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Collected */
+            collected: boolean;
+            snapshot?: components["schemas"]["AccountSnapshotOut"] | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Channel Kind */
+            channel_kind?: ("api" | "mcp") | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Collected At
+             * Format: date-time
+             */
+            collected_at: string;
+        };
         /** AccountCreateIn */
         AccountCreateIn: {
             /** Platform Code */
@@ -1464,6 +1817,31 @@ export interface components {
             };
             /** Expires At */
             expires_at?: string | null;
+        };
+        /** AccountGrowthPoint */
+        AccountGrowthPoint: {
+            /**
+             * Captured On
+             * Format: date
+             */
+            captured_on: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "api" | "mcp" | "import" | "manual";
+            /** Followers */
+            followers: number | null;
+            /** Following */
+            following: number | null;
+            /** Posts Count */
+            posts_count: number | null;
+            /** Likes Total */
+            likes_total: number | null;
+            /** Reads Total */
+            reads_total: number | null;
+            /** Collects Total */
+            collects_total: number | null;
         };
         /** AccountLinkIn */
         AccountLinkIn: {
@@ -1550,6 +1928,81 @@ export interface components {
             /** Handle */
             handle: string | null;
         };
+        /**
+         * AccountSnapshotIn
+         * @description Leave unavailable numbers out (or null): missing metrics stay null, never 0.
+         */
+        AccountSnapshotIn: {
+            /**
+             * Captured On
+             * @description Date of the snapshot in BANYAN_TIMEZONE; defaults to today
+             */
+            captured_on?: string | null;
+            /** Followers */
+            followers?: number | null;
+            /** Following */
+            following?: number | null;
+            /** Posts Count */
+            posts_count?: number | null;
+            /** Likes Total */
+            likes_total?: number | null;
+            /** Reads Total */
+            reads_total?: number | null;
+            /** Collects Total */
+            collects_total?: number | null;
+            /** Raw */
+            raw?: {
+                [key: string]: unknown;
+            };
+        };
+        /** AccountSnapshotOut */
+        AccountSnapshotOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /**
+             * Captured On
+             * Format: date
+             */
+            captured_on: string;
+            /** Followers */
+            followers: number | null;
+            /** Following */
+            following: number | null;
+            /** Posts Count */
+            posts_count: number | null;
+            /** Likes Total */
+            likes_total: number | null;
+            /** Reads Total */
+            reads_total: number | null;
+            /** Collects Total */
+            collects_total: number | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "api" | "mcp" | "import" | "manual";
+            /** Raw */
+            raw: {
+                [key: string]: unknown;
+            };
+            /** Import Id */
+            import_id?: string | null;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** AccountTodo */
         AccountTodo: {
             /**
@@ -1584,6 +2037,30 @@ export interface components {
             status?: ("active" | "disabled") | null;
             /** Is Default */
             is_default?: boolean | null;
+        };
+        /** AccountsAnalyticsOut */
+        AccountsAnalyticsOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+            /** Accounts */
+            accounts: components["schemas"]["AccountAnalyticsItem"][];
+            /** Alerts */
+            alerts: components["schemas"]["AccountAlertOut"][];
         };
         /** ActorOut */
         ActorOut: {
@@ -1658,6 +2135,17 @@ export interface components {
             medians: {
                 [key: string]: number;
             };
+        };
+        /** Body_upload_csv_api_v1_imports_csv_post */
+        Body_upload_csv_api_v1_imports_csv_post: {
+            /** File */
+            file: string;
+            /** Kind */
+            kind?: ("account_snapshots" | "post_metrics") | null;
+            /** Account Id */
+            account_id?: string | null;
+            /** Platform Code */
+            platform_code?: string | null;
         };
         /** Body_upload_material_api_v1_materials_post */
         Body_upload_material_api_v1_materials_post: {
@@ -2447,6 +2935,42 @@ export interface components {
             /** Content Types */
             content_types: ("dynamic" | "article" | "video")[];
         };
+        /** CsvUploadOut */
+        CsvUploadOut: {
+            /**
+             * Import Id
+             * Format: uuid
+             */
+            import_id: string;
+            /** File Name */
+            file_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "previewed" | "committed" | "failed" | "rolled_back";
+            /** Encoding */
+            encoding: string;
+            /** Delimiter */
+            delimiter: string;
+            /** Headers */
+            headers: string[];
+            /**
+             * Guessed Kind
+             * @enum {string}
+             */
+            guessed_kind: "account_snapshots" | "post_metrics";
+            /** Guessed Mapping */
+            guessed_mapping: {
+                [key: string]: string;
+            };
+            /** Rows Total */
+            rows_total: number;
+            /** Sample Rows */
+            sample_rows: {
+                [key: string]: string;
+            }[];
+        };
         /** DiscoveredAccountOut */
         DiscoveredAccountOut: {
             /** Platform */
@@ -2671,6 +3195,189 @@ export interface components {
             scheduled_for?: string | null;
             /** Status */
             status?: ("inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped") | null;
+        };
+        /** ImportCommitIn */
+        ImportCommitIn: {
+            /**
+             * Skip Errors
+             * @description Skip invalid rows and commit valid rows; set false to abort when any row has an error
+             * @default true
+             */
+            skip_errors: boolean;
+        };
+        /** ImportCommitOut */
+        ImportCommitOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "account_snapshots" | "post_metrics";
+            /** File Name */
+            file_name: string;
+            /** Platform Code */
+            platform_code: string | null;
+            /** Account Id */
+            account_id: string | null;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Rows Total */
+            rows_total: number;
+            /** Rows Created */
+            rows_created: number;
+            /** Rows Updated */
+            rows_updated: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "previewed" | "committed" | "failed" | "rolled_back";
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Committed At */
+            committed_at: string | null;
+            /** Rolled Back At */
+            rolled_back_at: string | null;
+            /**
+             * Rows Skipped
+             * @default 0
+             */
+            rows_skipped: number;
+        };
+        /** ImportPreviewIn */
+        ImportPreviewIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "account_snapshots" | "post_metrics";
+            /**
+             * Mapping
+             * @description CSV header name -> target Banyan field name
+             */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Account Id */
+            account_id?: string | null;
+            /** Platform Code */
+            platform_code?: string | null;
+        };
+        /** ImportPreviewOut */
+        ImportPreviewOut: {
+            /**
+             * Import Id
+             * Format: uuid
+             */
+            import_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "account_snapshots" | "post_metrics";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "previewed" | "committed" | "failed" | "rolled_back";
+            /** Encoding */
+            encoding: string;
+            /** Delimiter */
+            delimiter: string;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Rows Total */
+            rows_total: number;
+            /** Valid Count */
+            valid_count: number;
+            /** Create Count */
+            create_count: number;
+            /** Overwrite Count */
+            overwrite_count: number;
+            /** Error Count */
+            error_count: number;
+            /** Preview Rows */
+            preview_rows: components["schemas"]["ImportPreviewRowOut"][];
+        };
+        /** ImportPreviewRowOut */
+        ImportPreviewRowOut: {
+            /** Row Number */
+            row_number: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "create" | "overwrite" | "error";
+            /** Values */
+            values: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error?: string | null;
+            /** Existing Id */
+            existing_id?: string | null;
+            /** Target Label */
+            target_label?: string | null;
+        };
+        /** ImportRollbackOut */
+        ImportRollbackOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "account_snapshots" | "post_metrics";
+            /** File Name */
+            file_name: string;
+            /** Platform Code */
+            platform_code: string | null;
+            /** Account Id */
+            account_id: string | null;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Rows Total */
+            rows_total: number;
+            /** Rows Created */
+            rows_created: number;
+            /** Rows Updated */
+            rows_updated: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "previewed" | "committed" | "failed" | "rolled_back";
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Committed At */
+            committed_at: string | null;
+            /** Rolled Back At */
+            rolled_back_at: string | null;
+            /** Rows Deleted */
+            rows_deleted: number;
         };
         /** IssueOut */
         IssueOut: {
@@ -2922,6 +3629,51 @@ export interface components {
              */
             role: "cover" | "inline" | "video";
         };
+        /** MetricImportOut */
+        MetricImportOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "account_snapshots" | "post_metrics";
+            /** File Name */
+            file_name: string;
+            /** Platform Code */
+            platform_code: string | null;
+            /** Account Id */
+            account_id: string | null;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Rows Total */
+            rows_total: number;
+            /** Rows Created */
+            rows_created: number;
+            /** Rows Updated */
+            rows_updated: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "previewed" | "committed" | "failed" | "rolled_back";
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Committed At */
+            committed_at: string | null;
+            /** Rolled Back At */
+            rolled_back_at: string | null;
+        };
         /** MetricLabel */
         MetricLabel: {
             /** Zh */
@@ -3004,6 +3756,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[AccountSnapshotOut] */
+        Page_AccountSnapshotOut_: {
+            /** Items */
+            items: components["schemas"]["AccountSnapshotOut"][];
+            /** Total */
+            total: number;
+        };
         /** Page[AuditLogOut] */
         Page_AuditLogOut_: {
             /** Items */
@@ -3043,6 +3802,13 @@ export interface components {
         Page_MaterialOut_: {
             /** Items */
             items: components["schemas"]["MaterialOut"][];
+            /** Total */
+            total: number;
+        };
+        /** Page[MetricImportOut] */
+        Page_MetricImportOut_: {
+            /** Items */
+            items: components["schemas"]["MetricImportOut"][];
             /** Total */
             total: number;
         };
@@ -3335,6 +4101,33 @@ export interface components {
             /** Requires Approval */
             requires_approval: boolean;
         };
+        /** SingleAccountAnalyticsOut */
+        SingleAccountAnalyticsOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+            card: components["schemas"]["AccountCardOut"];
+            /** Series */
+            series: components["schemas"]["AccountGrowthPoint"][];
+            /** Weekly Cadence */
+            weekly_cadence: components["schemas"]["AccountCadenceWeek"][];
+            /** Alerts */
+            alerts: components["schemas"]["AccountAlertOut"][];
+        };
         /**
          * SnapshotIn
          * @description Leave a number out (or null) when the platform does not show it: missing is not zero.
@@ -3404,6 +4197,8 @@ export interface components {
             raw: {
                 [key: string]: unknown;
             };
+            /** Import Id */
+            import_id?: string | null;
             /** Created By */
             created_by: string | null;
             /**
@@ -4788,6 +5583,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_account_snapshots_api_v1_accounts__account_id__snapshots_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                until?: string | null;
+                source?: ("api" | "mcp" | "import" | "manual") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AccountSnapshotOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_account_snapshot_api_v1_accounts__account_id__snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountSnapshotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSnapshotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_account_snapshot_api_v1_accounts__account_id__snapshots__snapshot_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_account_analytics_api_v1_accounts__account_id__analytics_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleAccountAnalyticsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_account_now_api_v1_accounts__account_id__collect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AccountCollectIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCollectOut"];
                 };
             };
             /** @description Validation Error */
@@ -6424,6 +7391,41 @@ export interface operations {
             };
         };
     };
+    accounts_analytics_api_v1_analytics_accounts_get: {
+        parameters: {
+            query?: {
+                account_ids?: string[] | null;
+                platform?: string | null;
+                days?: number;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsAnalyticsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_csv_api_v1_analytics_export_csv_get: {
         parameters: {
             query?: never;
@@ -7386,6 +8388,206 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_imports_api_v1_imports_get: {
+        parameters: {
+            query?: {
+                kind?: ("account_snapshots" | "post_metrics") | null;
+                status?: ("pending" | "previewed" | "committed" | "failed" | "rolled_back") | null;
+                account_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_MetricImportOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_import_api_v1_imports__import_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_csv_api_v1_imports_csv_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_csv_api_v1_imports_csv_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CsvUploadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_import_api_v1_imports__import_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_import_api_v1_imports__import_id__commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportCommitIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCommitOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_import_api_v1_imports__import_id__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportRollbackOut"];
+                };
             };
             /** @description Validation Error */
             422: {
