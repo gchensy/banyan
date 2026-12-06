@@ -5,7 +5,9 @@ person copies it, publishes on the platform and pastes the link back (``manual-d
 filled or submitted for them, so every target ends in ``awaiting_manual``.
 """
 
-from .base import ChannelHealth, FillResult, SubmitResult, TargetSnapshot
+from datetime import datetime
+
+from .base import ChannelHealth, FillResult, ReconcileResult, SubmitResult, TargetSnapshot
 
 
 class ManualPublisher:
@@ -21,6 +23,11 @@ class ManualPublisher:
     async def submit(self, target: TargetSnapshot, handle: str | None) -> SubmitResult:
         # Unreachable: manual targets never become ``ready``. Say so rather than pretend.
         return SubmitResult("failed", error="The manual channel never submits; publish on the platform")
+
+    async def reconcile(
+        self, target: TargetSnapshot, *, started_at: datetime | None = None
+    ) -> ReconcileResult:
+        return ReconcileResult("still_unknown", error="The manual channel does not support reconciliation")
 
     async def cancel(self, handle: str) -> None:
         return None
