@@ -403,9 +403,8 @@ def extract_remote_id(platform: str, external_id: str | None, post_url: str | No
     path = urlsplit(url).path
     if platform == "x":
         m = _X_STATUS_RE.search(path)
-        if m:
-            return m.group(1)
-    elif platform == "bilibili":
+        return m.group(1) if m else None
+    if platform == "bilibili":
         for pattern in (_BILI_VIDEO_RE, _BILI_ARTICLE_RE, _BILI_DYNAMIC_RE):
             m = pattern.search(path)
             if m:
@@ -630,19 +629,27 @@ def post_catchup_due_items(db: Database, *, timezone: str) -> list[tuple[uuid.UU
             published_at = _aware(target.published_at)
             snaps = snaps_by_target.get(target.id, ())
             chosen: tuple[str, str] | None = None
+            # Prioritize currently open uncovered windows so we deduplicate against the canonical
+            # ``:{kind}`` job key instead of enqueuing a duplicate ``:custom:{today}`` catch-up.
             for kind, (start, end) in metrics_service.WINDOWS.items():
                 opens = published_at + start
                 closes = published_at + end
-                if now < opens:
+                if not (opens <= now <= closes):
                     continue
                 covered = any(s.window_kind == kind or _aware(s.captured_at) >= opens for s in snaps)
-                if covered:
-                    continue
-                if now <= closes:
+                if not covered:
                     chosen = (kind, f"metrics.collect_post:{target.id}:{kind}")
-                else:
-                    chosen = ("custom", f"metrics.collect_post:{target.id}:custom:{today_str}")
-                break
+                    break
+            if chosen is None:
+                for kind, (start, end) in reversed(list(metrics_service.WINDOWS.items())):
+                    opens = published_at + start
+                    closes = published_at + end
+                    if now <= closes:
+                        continue
+                    covered = any(s.window_kind == kind or _aware(s.captured_at) >= opens for s in snaps)
+                    if not covered:
+                        chosen = ("custom", f"metrics.collect_post:{target.id}:custom:{today_str}")
+                        break
             if chosen is not None:
                 candidates.append((target.id, chosen[0], chosen[1]))
 

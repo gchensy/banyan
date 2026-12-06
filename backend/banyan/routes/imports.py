@@ -86,6 +86,7 @@ def preview_import(
     settings: SettingsDep,
 ) -> ImportPreviewOut:
     """Step 2: Validate all CSV rows against the mapping and flag create / overwrite / error rows."""
+    fields_set = body.model_fields_set
     result = import_service.preview_import(
         session,
         actor,
@@ -93,7 +94,9 @@ def preview_import(
         kind=body.kind,
         mapping=body.mapping,
         account_id=body.account_id,
+        has_account_id="account_id" in fields_set,
         platform_code=body.platform_code,
+        has_platform_code="platform_code" in fields_set,
         data_dir=settings.data_dir,
         timezone=settings.timezone,
     )

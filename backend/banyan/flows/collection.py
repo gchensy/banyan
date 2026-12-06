@@ -201,13 +201,26 @@ async def collect_account(
         await _close_if_owned(adapter, owned)
 
     if data is None:
+        empty_err = "Channel returned no account metrics"
+        failures = await asyncio.to_thread(
+            collection_service.record_account_collect_failure,
+            db,
+            ticket.account_id,
+            channel_id=ticket.channel_id,
+            channel_kind=ticket.channel_kind,
+            error=empty_err,
+            audit_actor=actor,
+            audit_ip=ip,
+        )
+        if actor is None:
+            raise jobs.JobFailed(empty_err)
         return AccountCollectOutcome(
             account_id=ticket.account_id,
             collected=False,
             channel_id=ticket.channel_id,
             channel_kind=ticket.channel_kind,
-            error="Channel returned no account metrics",
-            consecutive_failures=ticket.consecutive_failures,
+            error=empty_err,
+            consecutive_failures=failures,
             collected_at=utcnow(),
         )
 
@@ -220,6 +233,30 @@ async def collect_account(
         "reads_total": data.reads_total,
         "collects_total": data.collects_total,
     }
+    if all(v is None for v in values.values()):
+        no_num_err = "Channel returned no numeric metrics"
+        failures = await asyncio.to_thread(
+            collection_service.record_account_collect_failure,
+            db,
+            ticket.account_id,
+            channel_id=ticket.channel_id,
+            channel_kind=ticket.channel_kind,
+            error=no_num_err,
+            audit_actor=actor,
+            audit_ip=ip,
+        )
+        if actor is None:
+            raise jobs.JobFailed(no_num_err)
+        return AccountCollectOutcome(
+            account_id=ticket.account_id,
+            collected=False,
+            channel_id=ticket.channel_id,
+            channel_kind=ticket.channel_kind,
+            error=no_num_err,
+            consecutive_failures=failures,
+            collected_at=utcnow(),
+        )
+
     snapshot = await asyncio.to_thread(
         collection_service.record_account_collect_success,
         db,
@@ -234,14 +271,16 @@ async def collect_account(
         audit_actor=actor,
         audit_ip=ip,
     )
+    if snapshot is None:
+        return None
     return AccountCollectOutcome(
         account_id=ticket.account_id,
-        collected=snapshot is not None,
+        collected=True,
         snapshot=snapshot,
         channel_id=ticket.channel_id,
         channel_kind=ticket.channel_kind,
-        error=None if snapshot is not None else "Channel returned no numeric metrics",
-        consecutive_failures=0 if snapshot is not None else ticket.consecutive_failures,
+        error=None,
+        consecutive_failures=0,
         collected_at=utcnow(),
     )
 
@@ -326,6 +365,11 @@ async def collect_post(
         ValueError,
     ) as error:
         raise jobs.JobFailed(str(error)) from error
+    except McpClientError as error:
+        # Per docs/08 §5.3: MCP parse / tool errors are non-retryable and fail immediately.
+        if not error.retryable:
+            raise jobs.JobFailed(error.message) from error
+        raise
     except XApiError as error:
         if not error.retryable:
             raise jobs.JobFailed(error.message) from error

@@ -39,6 +39,7 @@ TRUST = metrics_service.TRUST
 FOLLOWER_DECLINE_DAYS = 7
 INACTIVE_PUBLISH_DAYS = 14
 MISSING_SNAPSHOT_DAYS = 7
+MAX_BIGINT = (1 << 63) - 1
 
 
 def _aware(value: datetime) -> datetime:
@@ -76,6 +77,8 @@ def record_manual_snapshot(
         raise ApiError(422, "NO_METRICS", "Fill in at least one number")
     if any(v is not None and v < 0 for v in numbers.values()):
         raise ApiError(422, "INVALID_METRICS", "Numbers cannot be negative")
+    if any(v is not None and v > MAX_BIGINT for v in numbers.values()):
+        raise ApiError(422, "INVALID_METRICS", f"Numbers cannot exceed {MAX_BIGINT}")
 
     now = utcnow()
     today = _local_today(timezone, now)

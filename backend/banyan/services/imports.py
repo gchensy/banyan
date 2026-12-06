@@ -56,6 +56,7 @@ from .scope import get_owned, owned
 
 MAX_CSV_BYTES = 10 * 1024 * 1024  # 10 MiB strict limit
 MAX_CSV_ROWS = 50_000
+MAX_BIGINT = (1 << 63) - 1
 UPSERT_BATCH_SIZE = 500
 PREVIEW_LIMIT = 10
 SAMPLE_LIMIT = 5
@@ -491,6 +492,8 @@ def parse_csv_bytes(raw: bytes) -> ParsedCsv:
         raw_headers = next(reader)
     except StopIteration as error:
         raise ApiError(422, "EMPTY_CSV", "The CSV file has no header row") from error
+    except csv.Error as error:
+        raise ApiError(422, "INVALID_CSV", f"Malformed CSV header: {error}") from error
 
     headers: list[str] = []
     seen: dict[str, int] = {}
@@ -506,18 +509,21 @@ def parse_csv_bytes(raw: bytes) -> ParsedCsv:
         raise ApiError(422, "INVALID_CSV", "The CSV file has no columns")
 
     rows: list[tuple[int, dict[str, str]]] = []
-    for line_no, raw_row in enumerate(reader, start=2):
-        if not any(cell.strip() for cell in raw_row):
-            continue
-        if len(rows) >= MAX_CSV_ROWS:
-            raise ApiError(
-                422,
-                "CSV_TOO_MANY_ROWS",
-                f"CSV exceeds the maximum supported limit of {MAX_CSV_ROWS} data rows",
-            )
-        padded = list(raw_row[: len(headers)]) + [""] * max(0, len(headers) - len(raw_row))
-        row_dict = {headers[i]: padded[i].strip() for i in range(len(headers))}
-        rows.append((line_no, row_dict))
+    try:
+        for line_no, raw_row in enumerate(reader, start=2):
+            if not any(cell.strip() for cell in raw_row):
+                continue
+            if len(rows) >= MAX_CSV_ROWS:
+                raise ApiError(
+                    422,
+                    "CSV_TOO_MANY_ROWS",
+                    f"CSV exceeds the maximum supported limit of {MAX_CSV_ROWS} data rows",
+                )
+            padded = list(raw_row[: len(headers)]) + [""] * max(0, len(headers) - len(raw_row))
+            row_dict = {headers[i]: padded[i].strip() for i in range(len(headers))}
+            rows.append((line_no, row_dict))
+    except csv.Error as error:
+        raise ApiError(422, "INVALID_CSV", f"Malformed CSV: {error}") from error
 
     return ParsedCsv(encoding=encoding, delimiter=delimiter, headers=headers, rows=rows)
 
@@ -604,6 +610,8 @@ def _parse_int_metric(raw: str | None, field_name: str) -> int | None:
         raise ValueError(f"Invalid integer for {field_name}: {raw!r}")
     if val < 0:
         raise ValueError(f"{field_name} cannot be negative ({val})")
+    if val > MAX_BIGINT:
+        raise ValueError(f"{field_name} exceeds maximum 64-bit integer ({MAX_BIGINT})")
     return val
 
 
@@ -764,7 +772,12 @@ def _evaluate_account_rows(
             # Resolve account
             row_account = default_account
             raw_handle = extracted.get("account_handle", "").strip()
-            raw_platform = extracted.get("platform_code", "").strip() or platform_code
+            row_platform = extracted.get("platform_code", "").strip()
+            if platform_code and row_platform and row_platform != platform_code:
+                raise ValueError(
+                    f"Row platform '{row_platform}' does not match batch platform '{platform_code}'"
+                )
+            raw_platform = row_platform or platform_code
             if raw_handle:
                 candidates = by_handle.get(raw_handle.lstrip("@").lower(), [])
                 if raw_platform:
@@ -777,10 +790,15 @@ def _evaluate_account_rows(
                     raise ValueError(
                         f"Ambiguous account handle '{raw_handle}'; specify platform_code or account_id"
                     )
-                elif row_account is None:
+                else:
                     raise ValueError(f"Account '{raw_handle}' not found")
             if row_account is None:
                 raise ValueError("No account specified; provide account_id or map an account_handle column")
+            if raw_platform and row_account.platform_code != raw_platform:
+                raise ValueError(
+                    f"Row platform '{raw_platform}' does not match account platform "
+                    f"'{row_account.platform_code}'"
+                )
 
             # Resolve captured_on
             if "captured_on" not in reverse_map:
@@ -1082,7 +1100,9 @@ def preview_import(
     kind: str,
     mapping: Mapping[str, str],
     account_id: uuid.UUID | None = None,
+    has_account_id: bool = False,
     platform_code: str | None = None,
+    has_platform_code: bool = False,
     data_dir: Path,
     timezone: str = "Asia/Shanghai",
 ) -> dict[str, Any]:
@@ -1097,13 +1117,20 @@ def preview_import(
         )
     if kind not in IMPORT_KINDS:
         raise ApiError(422, "INVALID_IMPORT_KIND", f"Unknown import kind '{kind}'")
-    if platform_code is not None and get_platform(platform_code) is None:
-        raise ApiError(422, "UNKNOWN_PLATFORM", f"Unknown platform '{platform_code}'")
+
+    # Inherit Step 1's account_id / platform_code when omitted in Step 2; explicit null clears them.
+    effective_account_id = account_id if (has_account_id or account_id is not None) else batch.account_id
+    effective_platform_code = (
+        platform_code if (has_platform_code or platform_code is not None) else batch.platform_code
+    )
+
+    if effective_platform_code is not None and get_platform(effective_platform_code) is None:
+        raise ApiError(422, "UNKNOWN_PLATFORM", f"Unknown platform '{effective_platform_code}'")
 
     default_account: Account | None = None
-    if account_id is not None:
-        default_account = account_service.get_account(session, actor, account_id)
-        if platform_code is not None and default_account.platform_code != platform_code:
+    if effective_account_id is not None:
+        default_account = account_service.get_account(session, actor, effective_account_id)
+        if effective_platform_code is not None and default_account.platform_code != effective_platform_code:
             raise ApiError(422, "ACCOUNT_PLATFORM_MISMATCH", "Account does not belong to that platform")
 
     staged = _staged_path(data_dir, batch.id)
@@ -1121,7 +1148,7 @@ def preview_import(
             parsed,
             clean_mapping,
             default_account=default_account,
-            platform_code=platform_code,
+            platform_code=effective_platform_code,
             timezone=timezone,
         )
     else:
@@ -1131,7 +1158,7 @@ def preview_import(
             parsed,
             clean_mapping,
             default_account=default_account,
-            platform_code=platform_code,
+            platform_code=effective_platform_code,
             timezone=timezone,
         )
 
@@ -1141,8 +1168,8 @@ def preview_import(
 
     batch.kind = kind
     batch.mapping = clean_mapping
-    batch.account_id = account_id
-    batch.platform_code = platform_code
+    batch.account_id = effective_account_id
+    batch.platform_code = effective_platform_code
     batch.rows_total = len(evaluated)
     batch.status = "previewed"
     batch.error = None

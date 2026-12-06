@@ -23,6 +23,8 @@ from test_analytics import published, record
 from test_identity import _client, actions, add_user, csrf, login
 from test_publishing import account, approved_content, make_due, publish, run_jobs, target_of
 
+from banyan import jobs
+from banyan.channels import McpParseError
 from banyan.clock import utcnow
 from banyan.db.base import Database
 from banyan.flows import collection as collection_flows
@@ -1261,3 +1263,233 @@ def test_csv_upload_rejects_oversized_and_binary_files(client: TestClient) -> No
         headers=h,
     )
     assert too_big.status_code == 413
+
+
+# -------------------------------------------------------------------------------------------------
+# 6. Verifier Regression Tests (Must-Fix #1-#4 + Minor)
+# -------------------------------------------------------------------------------------------------
+
+
+def test_csv_regressions_handle_platform_mismatch_csv_error_bigint_and_step1_carryover(
+    client: TestClient, db: Database
+) -> None:
+    x_acc = account(client, "x", "x_main")
+    h = csrf(client)
+    today = _local_today()
+    d1 = (today - timedelta(days=2)).isoformat()
+    d2 = (today - timedelta(days=1)).isoformat()
+
+    # 1. Unmatched account_handle & mismatched platform_code NEVER silently write to default_account
+    csv_mixed = (
+        "日期,账号,平台,粉丝数\n"
+        f"{d1},typo_unknown_handle,x,500\n"
+        f"{d2},,zhihu,600\n"
+        f"{d2},x_main,x,9223372036854775808\n"  # > signed 64-bit MAX_BIGINT
+    ).encode()
+    up = client.post(
+        "/api/v1/imports/csv",
+        files={"file": ("mixed.csv", csv_mixed, "text/csv")},
+        data={"account_id": x_acc},
+        headers=h,
+    )
+    assert up.status_code == 201, up.text
+    imp_id = up.json()["import_id"]
+
+    # Step 2 omits account_id & platform_code -> MUST inherit Step 1's account_id (not wipe to None!)
+    prev = client.post(
+        f"/api/v1/imports/{imp_id}/preview",
+        json={
+            "kind": "account_snapshots",
+            "mapping": {
+                "日期": "captured_on",
+                "账号": "account_handle",
+                "平台": "platform_code",
+                "粉丝数": "followers",
+            },
+        },
+        headers=h,
+    )
+    assert prev.status_code == 200, prev.text
+    p = prev.json()
+    assert p["error_count"] == 3 and p["valid_count"] == 0
+    assert "not found" in p["preview_rows"][0]["error"]
+    assert "does not match account platform" in p["preview_rows"][1]["error"]
+    assert "64-bit integer" in p["preview_rows"][2]["error"]
+    # Batch retained Step 1's account_id!
+    assert client.get(f"/api/v1/imports/{imp_id}").json()["account_id"] == x_acc
+
+    # Explicit null in Step 2 clears batch.account_id
+    prev_clear = client.post(
+        f"/api/v1/imports/{imp_id}/preview",
+        json={
+            "kind": "account_snapshots",
+            "mapping": {"日期": "captured_on", "粉丝数": "followers"},
+            "account_id": None,
+        },
+        headers=h,
+    )
+    assert prev_clear.status_code == 200
+    assert client.get(f"/api/v1/imports/{imp_id}").json()["account_id"] is None
+
+    # 2. Step 1 account_id carryover enables committing valid rows when Step 2 omits account_id
+    valid_csv = f"日期,粉丝数\n{d1},777\n".encode()
+    up_ok = client.post(
+        "/api/v1/imports/csv",
+        files={"file": ("carry.csv", valid_csv, "text/csv")},
+        data={"account_id": x_acc, "platform_code": "x"},
+        headers=h,
+    )
+    assert up_ok.status_code == 201
+    carry_id = up_ok.json()["import_id"]
+    prev_ok = client.post(
+        f"/api/v1/imports/{carry_id}/preview",
+        json={"kind": "account_snapshots", "mapping": {"日期": "captured_on", "粉丝数": "followers"}},
+        headers=h,
+    )
+    assert prev_ok.status_code == 200 and prev_ok.json()["create_count"] == 1
+    assert client.get(f"/api/v1/imports/{carry_id}").json()["account_id"] == x_acc
+    assert client.get(f"/api/v1/imports/{carry_id}").json()["platform_code"] == "x"
+
+    # 3. Malformed CSV triggering csv.Error (unclosed quote > 128 KiB field_size_limit) -> 422, not 500
+    huge_quoted = b'date,followers\n"' + (b"a" * 200_000) + b"\n"
+    bad_csv = client.post(
+        "/api/v1/imports/csv",
+        files={"file": ("broken.csv", huge_quoted, "text/csv")},
+        headers=h,
+    )
+    assert bad_csv.status_code == 422 and bad_csv.json()["error"]["code"] == "INVALID_CSV"
+
+    # 4. >64-bit integer rejected on manual POST /accounts/{id}/snapshots with 422
+    ovf = client.post(
+        f"/api/v1/accounts/{x_acc}/snapshots",
+        json={"followers": (1 << 63)},
+        headers=h,
+    )
+    assert ovf.status_code == 422
+
+
+def test_collection_regressions_catchup_dedup_mcp_parse_no_retry_empty_cooldown_and_x_url(
+    client: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_webhook_deliver(monkeypatch)
+    mock_x = _MockXCollectServer()
+    mock_mcp = _MockMcpCollectServer(platform="bilibili")
+    try:
+        x_acc_id, _x_ch_id = _create_x_api_setup(client, mock_x, is_default_publish=False)
+        h = csrf(client)
+
+        # 1. extract_remote_id returns None for X URL without /status/<digits> (never raw URL)
+        assert collection_service.extract_remote_id("x", None, "https://x.com/banyan_x") is None
+        assert (
+            collection_service.extract_remote_id("x", None, "https://x.com/banyan_x/status/12345") == "12345"
+        )
+        assert (
+            collection_service.extract_remote_id("bilibili", None, "https://example.com/custom")
+            == "https://example.com/custom"
+        )
+
+        # 2. Empty / all-null adapter response in collect_account records failure & enforces 1h cooldown
+        mock_x.me_metrics = {}
+        empty_res = client.post(f"/api/v1/accounts/{x_acc_id}/collect", headers=h)
+        assert empty_res.status_code == 200
+        assert empty_res.json()["collected"] is False
+        assert empty_res.json()["consecutive_failures"] == 1
+        # Immediate retry MUST be blocked by 1h cooldown (not bypassed!)
+        cooldown = client.post(f"/api/v1/accounts/{x_acc_id}/collect", headers=h)
+        assert cooldown.status_code == 429
+        assert cooldown.json()["error"]["code"] == "COLLECT_RATE_LIMITED"
+        assert cooldown.json()["error"]["details"]["consecutive_failures"] == 1
+
+        # 3. post_catchup_due_items: 7.2-day-old post with missed d1 + already-queued d7 job
+        # MUST NOT enqueue a duplicate :custom:{today} job!
+        cid = approved_content(client, body="Catchup dedup post")
+        tid = published(client, db, cid, "x", "dedup-d7", utcnow() - timedelta(days=7, hours=5))
+        with db.session() as session:
+            session.execute(
+                update(PublishTarget)
+                .where(PublishTarget.id == uuid.UUID(tid))
+                .values(external_id="555001", post_url="https://x.com/banyan_x/status/555001")
+            )
+            jobs.enqueue(
+                session,
+                "metrics.collect_post",
+                {"target_id": tid, "window_kind": "d7"},
+                idempotency_key=f"metrics.collect_post:{tid}:d7",
+                run_after=utcnow() + timedelta(hours=1),
+            )
+            session.commit()
+
+        due = collection_service.post_catchup_due_items(db, timezone="Asia/Shanghai")
+        assert all(item[0] != uuid.UUID(tid) for item in due)
+
+        # 4. Non-retryable McpParseError in metrics.collect_post fails immediately (attempts=1, failed)
+        bili_acc = client.post(
+            "/api/v1/accounts",
+            json={"platform_code": "bilibili", "display_name": "Bili Parse", "handle": "bili_parse"},
+            headers=h,
+        ).json()["id"]
+        mcp_ch = client.post(
+            "/api/v1/channels",
+            json={
+                "kind": "mcp",
+                "name": "Bili Parse MCP",
+                "config_public": {
+                    "transport": "http",
+                    "url": mock_mcp.url,
+                    "allow_private_network": True,
+                    "platform": "bilibili",
+                    "tool_map": {"post_metrics": "get_post_metrics"},
+                },
+            },
+            headers=h,
+        ).json()["channel"]["id"]
+        client.post(
+            f"/api/v1/channels/{mcp_ch}/accounts",
+            json={"account_ids": [bili_acc], "is_default_publish": False, "is_default_collect": True},
+            headers=h,
+        )
+        bili_cid = client.post(
+            "/api/v1/contents",
+            json={"content_type": "dynamic", "title": "Parse Err", "platforms": ["bilibili"]},
+            headers=h,
+        ).json()["id"]
+        client.put(
+            f"/api/v1/contents/{bili_cid}/variants/bilibili",
+            json={"body": "Bilibili body"},
+            headers={**h, "If-Match": "0"},
+        )
+        client.post(f"/api/v1/contents/{bili_cid}/variants/bilibili/approve", headers={**h, "If-Match": "1"})
+        bili_tid = published(client, db, bili_cid, "bilibili", "bili-parse", utcnow() - timedelta(days=2))
+
+        class _BrokenMcpCollector:
+            kind = "mcp"
+            timeout_s = 5.0
+
+            async def collect_account(self, request: Any = None) -> Any:
+                return None
+
+            async def collect_post(self, request: Any) -> Any:
+                raise McpParseError("Malformed JSON from MCP server")
+
+        monkeypatch.setattr(
+            collection_flows,
+            "_resolve_collector",
+            lambda **_kwargs: (_BrokenMcpCollector(), False),
+        )
+        with db.session() as session:
+            job_id = jobs.enqueue(
+                session,
+                "metrics.collect_post",
+                {"target_id": bili_tid, "window_kind": "custom"},
+                idempotency_key=f"metrics.collect_post:{bili_tid}:parse-test",
+            )
+            session.commit()
+        assert asyncio.run(Worker(db).run_once()) is True
+        with db.read_session() as session:
+            finished_job = session.get(Job, job_id)
+        assert finished_job is not None
+        assert finished_job.state == "failed"  # NOT re-queued for retry!
+        assert finished_job.attempts == 1
+    finally:
+        mock_x.close()
+        mock_mcp.close()

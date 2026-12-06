@@ -11,6 +11,7 @@ from .common import Model
 MetricSource = Literal["api", "mcp", "import", "manual"]
 AccountAlertCode = Literal["follower_decline_7d", "inactive_publish", "missing_snapshots"]
 AlertSeverity = Literal["warning", "critical"]
+MAX_BIGINT = (1 << 63) - 1
 
 
 class AccountSnapshotIn(Model):
@@ -19,12 +20,12 @@ class AccountSnapshotIn(Model):
     captured_on: date | None = Field(
         default=None, description="Date of the snapshot in BANYAN_TIMEZONE; defaults to today"
     )
-    followers: int | None = Field(default=None, ge=0)
-    following: int | None = Field(default=None, ge=0)
-    posts_count: int | None = Field(default=None, ge=0)
-    likes_total: int | None = Field(default=None, ge=0)
-    reads_total: int | None = Field(default=None, ge=0)
-    collects_total: int | None = Field(default=None, ge=0)
+    followers: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+    following: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+    posts_count: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+    likes_total: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+    reads_total: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+    collects_total: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
