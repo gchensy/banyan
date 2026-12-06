@@ -231,7 +231,7 @@ def export_database(db: Database, output_path: Path) -> ExportResult:
         fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(fd)
         with (
-            db.read_engine.connect() as connection,
+            db.module.snapshot_read(db.read_engine) as connection,
             zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive,
         ):
             table_manifest: list[dict[str, Any]] = []
@@ -273,7 +273,10 @@ def export_database(db: Database, output_path: Path) -> ExportResult:
 
 def _validate_archive(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[str, int]]:
     known_tables = set(Base.metadata.tables)
-    names = set(archive.namelist())
+    raw_names = archive.namelist()
+    names = set(raw_names)
+    if len(raw_names) != len(names):
+        raise TransferError("archive contains duplicate entries")
     if MANIFEST_NAME not in names:
         raise TransferError(f"archive is missing {MANIFEST_NAME}")
     for entry in names:
@@ -310,6 +313,8 @@ def _validate_archive(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[st
         rows = entry.get("rows")
         if not isinstance(name, str) or name not in known_tables:
             raise TransferError(f"unknown table in manifest: {name!r}")
+        if name in expected_counts:
+            raise TransferError(f"duplicate table in manifest: {name!r}")
         if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
             raise TransferError(f"invalid row count for table {name!r}: {rows!r}")
         if f"tables/{name}.jsonl" not in names:

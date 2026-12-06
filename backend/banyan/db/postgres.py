@@ -2,7 +2,8 @@
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -91,6 +92,15 @@ def pool_summary(engine: Engine, *, statement_timeout_ms: int | None = STATEMENT
     else:
         parts.append("statement_timeout=off")
     return " ".join(parts)
+
+
+@contextmanager
+def snapshot_read(engine: Engine) -> Iterator[Connection]:
+    """A read-only REPEATABLE READ transaction so multi-table exports see one consistent snapshot."""
+    with engine.connect() as connection:
+        conn = connection.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
+        with conn.begin():
+            yield conn
 
 
 def server_version(connection: Connection) -> str:

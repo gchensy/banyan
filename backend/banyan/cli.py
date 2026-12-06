@@ -217,6 +217,10 @@ def db_backup(args: argparse.Namespace) -> int:
 
 
 def db_restore(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from sqlalchemy.exc import SQLAlchemyError
+
     from .db import sqlite
 
     settings = _settings(args)
@@ -231,7 +235,7 @@ def db_restore(args: argparse.Namespace) -> int:
     safety_backup = (
         None
         if args.no_safety_backup
-        else (settings.data_dir / "backups" / f"banyan-{utcnow():%Y%m%d-%H%M%S}-before-restore.db")
+        else (settings.data_dir / "backups" / f"banyan-{utcnow():%Y%m%d-%H%M%S-%f}-before-restore.db")
     )
     try:
         target, revision, saved = sqlite.restore_from(
@@ -240,7 +244,7 @@ def db_restore(args: argparse.Namespace) -> int:
             force=args.force,
             safety_backup_path=safety_backup,
         )
-    except (FileNotFoundError, FileExistsError, ValueError, OSError) as error:
+    except (FileNotFoundError, FileExistsError, ValueError, OSError, SQLAlchemyError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 1
     if saved is not None:
@@ -254,7 +258,7 @@ def db_export(args: argparse.Namespace) -> int:
     from .db.base import Database
 
     settings = _settings(args)
-    db = Database.from_settings(settings)
+    db = Database.from_settings(settings, for_migrations=True)
     try:
         result = transfer.export_database(db, args.output)
     except (transfer.TransferError, OSError) as error:
@@ -274,7 +278,7 @@ def db_import(args: argparse.Namespace) -> int:
     from .db.base import Database
 
     settings = _settings(args)
-    db = Database.from_settings(settings)
+    db = Database.from_settings(settings, for_migrations=True)
     try:
         result = transfer.import_database(db, args.input, force=args.force)
     except (FileNotFoundError, transfer.TransferError, OSError) as error:
@@ -323,7 +327,7 @@ def key_rotate(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    db = Database.from_settings(settings)
+    db = Database.from_settings(settings, for_migrations=True)
     try:
         if current_revision(db) is None:
             print("database is not migrated; run `banyan db upgrade` first", file=sys.stderr)

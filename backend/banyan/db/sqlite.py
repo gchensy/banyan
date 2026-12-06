@@ -14,7 +14,8 @@ import os
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -41,6 +42,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import QueryableAttribute
 from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.sql.dml import Insert
@@ -299,12 +301,22 @@ def backup_to(engine: Engine, target: Path) -> Path:
     return target
 
 
+@contextmanager
+def snapshot_read(engine: Engine) -> Iterator[Connection]:
+    """One read-only WAL transaction so multi-table exports read a consistent point-in-time snapshot."""
+    with engine.connect() as connection, connection.begin():
+        yield connection
+
+
 def verify_sqlite_file(path: Path) -> str | None:
     """Verify ``path`` is a valid, intact SQLite Banyan database and return its Alembic revision."""
     if not path.is_file():
         raise FileNotFoundError(f"backup file not found: {path}")
+    # RFC 8089 file URI percent-encodes #, ?, % and handles Windows drive paths cleanly so SQLite
+    # never treats '#' as a URI fragment and silently creates an empty file.
+    uri = f"{path.resolve().as_uri()}?mode=ro"
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(uri, uri=True)
     except sqlite3.Error as error:
         raise ValueError(f"cannot open SQLite backup {path}: {error}") from error
     try:
@@ -357,6 +369,14 @@ def restore_from(
         existing_engine = make_engine(target_url)
         try:
             saved_backup = backup_to(existing_engine, safety_backup_path)
+        except (sqlite3.Error, SQLAlchemyError):
+            # Target may itself be corrupt (the primary reason to restore): preserve the raw bytes
+            # for forensics rather than failing recovery.
+            safety_backup_path.unlink(missing_ok=True)
+            shutil.copy2(target, safety_backup_path)
+            with safety_backup_path.open("rb") as handle:
+                os.fsync(handle.fileno())
+            saved_backup = safety_backup_path
         finally:
             existing_engine.dispose()
 

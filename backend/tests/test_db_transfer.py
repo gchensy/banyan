@@ -2,6 +2,7 @@
 
 import json
 import stat
+import warnings
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -642,6 +643,16 @@ def test_import_refuses_populated_db_schema_mismatch_and_corrupt_archives(tmp_pa
             zout.writestr("../evil.jsonl", "{}\n")
         with pytest.raises(transfer.TransferError, match="unexpected archive entry"):
             transfer.import_database(dst_db, traversal, force=True)
+
+        # Duplicate ZIP entry names refused
+        dup_zip = tmp_path / "dup.zip"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(dup_zip, "w") as zout:
+                zout.writestr(transfer.MANIFEST_NAME, "{}")
+                zout.writestr(transfer.MANIFEST_NAME, "{}")
+        with pytest.raises(transfer.TransferError, match="duplicate entries"):
+            transfer.import_database(dst_db, dup_zip, force=True)
     finally:
         dst_db.dispose()
 
@@ -703,10 +714,38 @@ def test_sqlite_backup_and_restore_cli(
     finally:
         db.dispose()
 
-    # Rejects corrupt file
+    # Rejects corrupt backup file
     bad = tmp_path / "not-sqlite.db"
     bad.write_text("definitely not sqlite")
     assert cli(["db", "restore", "--data-dir", str(data_dir), "--force", str(bad)]) == 1
+
+    # Backup path with URI-special characters (#, ?, %) restores cleanly without creating stray files
+    special_snap = tmp_path / "snap#1?v=100%.db"
+    special_snap.write_bytes(snap.read_bytes())
+    # Corrupt the live target database on disk to verify restore recovers over a corrupt SQLite file
+    live_db_path = (data_dir / "banyan.db").resolve()
+    corrupt_bytes = b"corrupt-sqlite-header-payload"
+    live_db_path.write_bytes(corrupt_bytes)
+    assert cli(["db", "restore", "--data-dir", str(data_dir), "--force", str(special_snap)]) == 0
+    restore_out = capsys.readouterr().out
+    assert "previous database backed up to" in restore_out and "restored" in restore_out
+    # No stray file truncated at '#' was created
+    assert not (tmp_path / "snap").exists()
+    # The safety backup preserved the corrupt bytes for forensics
+    backup_files = sorted((data_dir / "backups").glob("*-before-restore.db"))
+    assert backup_files and backup_files[-1].read_bytes() == corrupt_bytes
+    # Restored DB is intact and searchable
+    db = Database(db_url)
+    try:
+        with db.read_session() as session:
+            u = session.scalar(select(User))
+            assert u is not None and u.display_name == "Kept"
+            rows, _ = materials.list_materials(
+                session, Actor.human(u.id, "admin"), materials.MaterialFilter(q="restored")
+            )
+            assert len(rows) == 1
+    finally:
+        db.dispose()
 
     # Rejects PostgreSQL with exit code 2
     monkeypatch.setenv("BANYAN_DATABASE_URL", "postgresql+psycopg://banyan:banyan@127.0.0.1:5434/banyan")
