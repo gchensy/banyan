@@ -26,6 +26,7 @@ import { SetupScreen } from "./screens/setup";
 import { SignupScreen } from "./screens/signup";
 import { TokensScreen } from "./screens/tokens";
 import { UsersScreen } from "./screens/users";
+import { WebhooksScreen } from "./screens/webhooks";
 import { WordlistScreen } from "./screens/wordlist";
 
 export interface ScreenProps {
@@ -54,6 +55,7 @@ export const ROUTES: readonly Route[] = [
   { path: "/accounts", screen: AccountsScreen },
   { path: "/materials", screen: MaterialsScreen },
   { path: "/settings/channels", screen: ChannelsScreen },
+  { path: "/settings/webhooks", screen: WebhooksScreen },
   { path: "/settings/tokens", screen: TokensScreen },
   { path: "/settings/wordlist", screen: WordlistScreen },
   { path: "/settings/account", screen: AccountScreen },

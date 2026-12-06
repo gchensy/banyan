@@ -52,7 +52,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <NavLink key={item.href} item={item} pathname={pathname} />
           ))}
           {/* Below lg the bar has no room for these; the user menu carries them instead. */}
-          <NavSection title={t("nav.settings")} items={SETTINGS_NAV} pathname={pathname} />
+          <NavSection
+            title={t("nav.settings")}
+            items={SETTINGS_NAV.filter((item) => !item.adminOnly || isAdmin)}
+            pathname={pathname}
+          />
           {isAdmin && (
             <NavSection
               title={t("nav.admin")}

@@ -59,6 +59,11 @@ export const AUDIT_ACTIONS = [
   "bookmark.deleted",
   "bookmark.to_idea",
   "wordlist.replaced",
+  "webhook.created",
+  "webhook.updated",
+  "webhook.secret_rotated",
+  "webhook.deleted",
+  "webhook.tested",
 ] as const;
 
 export const TARGET_TYPES = [
@@ -74,6 +79,7 @@ export const TARGET_TYPES = [
   "idea",
   "bookmark",
   "wordlist",
+  "webhook",
 ] as const;
 
 /** `meta.via`: where the actor came in (actors.py `Via`, plus `cli` and `extension`). */
