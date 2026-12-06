@@ -22,6 +22,7 @@ from banyan.models import (
     MANUAL_CHANNEL_ID,
     AccountChannel,
     AccountCredential,
+    AccountSnapshot,
     ApiToken,
     Bookmark,
     Channel,
@@ -31,6 +32,7 @@ from banyan.models import (
     Idea,
     Job,
     Material,
+    MetricImport,
     PostMetricSnapshot,
     PublishJob,
     PublishTarget,
@@ -336,22 +338,59 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
                 updated_at=now,
             )
         )
-        session.add(
-            PostMetricSnapshot(
-                target_id=ptarget.id,
-                window_kind="d1",
-                captured_at=now + timedelta(days=1),
-                views=12345,
-                likes=678,
-                comments=45,
-                shares=23,
-                saves=89,
-                source="manual",
-                raw={"note": "day 1"},
-                created_by=admin.id,
-                created_at=now + timedelta(days=1),
-            )
+        metric_import = MetricImport(
+            id=new_id(),
+            owner_id=admin.id,
+            kind="account_snapshots",
+            file_name="x-growth-2026.csv",
+            platform_code="x",
+            account_id=x_acc.id,
+            mapping={"日期": "captured_on", "粉丝数": "followers"},
+            rows_total=2,
+            rows_created=1,
+            rows_updated=1,
+            status="committed",
+            created_at=now,
+            committed_at=now + timedelta(seconds=5),
         )
+        session.add(metric_import)
+        session.flush()
+
+        acc_snap = AccountSnapshot(
+            id=new_id(),
+            account_id=x_acc.id,
+            captured_on=date(2026, 12, 5),
+            followers=12345,
+            following=321,
+            posts_count=88,
+            likes_total=54321,
+            reads_total=None,
+            collects_total=None,
+            source="import",
+            raw={"csv_row": 2},
+            import_id=metric_import.id,
+            created_by=admin.id,
+            created_at=now + timedelta(seconds=5),
+        )
+        session.add(acc_snap)
+
+        post_snap = PostMetricSnapshot(
+            id=new_id(),
+            target_id=ptarget.id,
+            window_kind="d1",
+            captured_at=now + timedelta(days=1),
+            views=12345,
+            likes=678,
+            comments=45,
+            shares=23,
+            saves=89,
+            source="manual",
+            raw={"note": "day 1"},
+            import_id=metric_import.id,
+            created_by=admin.id,
+            created_at=now + timedelta(days=1),
+        )
+        session.add(post_snap)
 
         webhook = Webhook(
             id=new_id(),
@@ -412,6 +451,9 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             "note_mat_id": note_mat.id,
             "content_id": content.id,
             "bookmark_id": bm.id,
+            "metric_import_id": metric_import.id,
+            "acc_snap_id": acc_snap.id,
+            "post_snap_id": post_snap.id,
             "webhook_id": webhook.id,
             "account_secret": account_secret,
             "channel_secret": channel_secret,
@@ -453,6 +495,19 @@ def _assert_dataset_intact(db: Database, seeded: dict[str, Any], enc_key: str) -
         content = session.get_one(Content, seeded["content_id"])
         assert content.created_at == seeded["now"]
         assert content.created_at.tzinfo == UTC
+
+        # MetricImport, AccountSnapshot (preserving None reads_total), and PostMetricSnapshot.import_id
+        imp = session.get_one(MetricImport, seeded["metric_import_id"])
+        assert imp.status == "committed" and imp.rows_created == 1 and imp.rows_updated == 1
+        assert imp.mapping == {"日期": "captured_on", "粉丝数": "followers"}
+
+        acc_snap = session.get_one(AccountSnapshot, seeded["acc_snap_id"])
+        assert acc_snap.captured_on == date(2026, 12, 5)
+        assert acc_snap.followers == 12345 and acc_snap.reads_total is None
+        assert acc_snap.import_id == seeded["metric_import_id"]
+
+        post_snap = session.get_one(PostMetricSnapshot, seeded["post_snap_id"])
+        assert post_snap.import_id == seeded["metric_import_id"]
 
         # FTS queries (English, Chinese/CJK, mixed, literal %) work identically on target DB
         for q, expected in [
