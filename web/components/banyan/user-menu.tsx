@@ -44,7 +44,10 @@ export function UserMenu() {
         <RiMore2Line className="hidden size-4 shrink-0 text-foreground-icon-tertiary lg:block" aria-hidden />
       </DropdownTrigger>
       <DropdownPopover aria-label={t("auth.userMenu")} placement="top start">
-        {[...SETTINGS_NAV, ...(user.role === "admin" ? ADMIN_NAV : [])].map(({ href, label, icon: Icon }) => (
+        {[
+          ...SETTINGS_NAV.filter((item) => !item.adminOnly || user.role === "admin"),
+          ...(user.role === "admin" ? ADMIN_NAV : []),
+        ].map(({ href, label, icon: Icon }) => (
           <DropdownItem
             key={href}
             selected={pathname === href}

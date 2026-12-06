@@ -82,6 +82,22 @@ export type ApiToken = Schemas["TokenOut"];
 export type Scope = ApiToken["scopes"][number];
 export type AuditLog = Schemas["AuditLogOut"];
 export type WordlistName = Schemas["WordlistOut"]["name"];
+export type Webhook = Schemas["WebhookOut"];
+export type WebhookEvent = Webhook["events"][number];
+export type WebhookCreated = Schemas["WebhookCreatedOut"];
+export type WebhookDelivery = Schemas["WebhookDeliveryOut"];
+
+export const WEBHOOK_EVENTS: readonly WebhookEvent[] = [
+  "publish.ready",
+  "publish.success",
+  "publish.failed",
+  "publish.unknown",
+  "account.expired",
+  "metrics.collected",
+  "report.generated",
+];
+export const WEBHOOK_TEST_EVENT = "webhook.test" as const;
+export type WebhookDeliveryEvent = WebhookEvent | typeof WEBHOOK_TEST_EVENT;
 
 export const USER_STATUSES: readonly UserStatus[] = ["pending", "active", "disabled"];
 export const SCOPES: readonly Scope[] = ["read", "write", "publish", "admin"];
@@ -143,6 +159,11 @@ export const keys = {
   everyone: ["users", "everyone"] as const,
   pendingUsers: ["users", "pending"] as const,
   auditLogs: (filter: AuditFilter) => ["audit-logs", filter] as const,
+  webhooksAll: ["webhooks"] as const,
+  webhooks: (filter: WebhookFilter) => ["webhooks", "list", filter] as const,
+  webhookDeliveriesAll: (webhookId: string) => ["webhooks", "deliveries", webhookId] as const,
+  webhookDeliveries: (webhookId: string, filter: WebhookDeliveryFilter) =>
+    ["webhooks", "deliveries", webhookId, filter] as const,
 };
 
 /** The signed-in person, or null when there is no valid session. */
@@ -605,6 +626,42 @@ export function useAuditLogs(filter: AuditFilter) {
   return useQuery({
     queryKey: keys.auditLogs(filter),
     queryFn: ({ signal }) => api<Schemas["Page_AuditLogOut_"]>(`/audit-logs${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface WebhookFilter {
+  enabled: boolean | null;
+  limit: number;
+  offset: number;
+}
+
+/** Outbound webhooks configured for this instance (docs/09 §6, admins only). */
+export function useWebhooks(filter: WebhookFilter) {
+  return useQuery({
+    queryKey: keys.webhooks(filter),
+    queryFn: ({ signal }) => api<Schemas["Page_WebhookOut_"]>(`/webhooks${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface WebhookDeliveryFilter {
+  event: string | null;
+  success: boolean | null;
+  limit: number;
+  offset: number;
+}
+
+/** Paginated delivery attempts for one webhook, newest first (docs/09 §6). */
+export function useWebhookDeliveries(webhookId: string | null, filter: WebhookDeliveryFilter) {
+  return useQuery({
+    queryKey: keys.webhookDeliveries(webhookId ?? "", filter),
+    enabled: Boolean(webhookId),
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_WebhookDeliveryOut_"]>(
+        `/webhooks/${encodeURIComponent(webhookId ?? "")}/deliveries${searchParams({ ...filter })}`,
+        { signal },
+      ),
     placeholderData: (previous) => previous,
   });
 }

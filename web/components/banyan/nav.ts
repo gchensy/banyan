@@ -13,6 +13,7 @@ import {
   RiShieldKeyholeLine,
   RiTeamLine,
   RiUserSmileLine,
+  RiWebhookLine,
 } from "@remixicon/react";
 import type { ComponentType } from "react";
 
@@ -24,6 +25,8 @@ export interface NavItem {
   href: string;
   label: MessageKey;
   icon: IconComponent;
+  /** Shown only to administrators; the screen and API still enforce admin access. */
+  adminOnly?: boolean;
 }
 
 export const NAV: NavItem[] = [
@@ -37,9 +40,10 @@ export const NAV: NavItem[] = [
   { href: "/materials", label: "nav.materials", icon: RiGalleryLine },
 ];
 
-/** Your own settings, for everyone. */
+/** Settings entries; instance-wide items marked `adminOnly` are shown only to administrators. */
 export const SETTINGS_NAV: NavItem[] = [
   { href: "/settings/channels", label: "nav.channels", icon: RiPlugLine },
+  { href: "/settings/webhooks", label: "nav.webhooks", icon: RiWebhookLine, adminOnly: true },
   { href: "/settings/tokens", label: "nav.tokens", icon: RiKey2Line },
   { href: "/settings/wordlist", label: "nav.wordlist", icon: RiListCheck3 },
   { href: "/settings/account", label: "nav.account", icon: RiShieldKeyholeLine },

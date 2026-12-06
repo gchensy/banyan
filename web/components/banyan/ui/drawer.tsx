@@ -5,6 +5,7 @@ import { Dialog, Heading, Modal as AriaModal, ModalOverlay } from "react-aria-co
 
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { useI18n } from "@/lib/i18n/provider";
+import { cx } from "@/utils/cx";
 
 /**
  * A panel along the inline end of the screen for a detail view that keeps the list in sight
@@ -16,12 +17,15 @@ export function Drawer({
   title,
   children,
   footer,
+  wide = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** A wider drawer for structured logs or JSON payloads. */
+  wide?: boolean;
 }) {
   const { t } = useI18n();
   return (
@@ -31,7 +35,7 @@ export function Drawer({
       isDismissable
       className="fixed inset-0 z-50 flex justify-end bg-black/30"
     >
-      <AriaModal className="flex h-full w-full max-w-[480px] p-2 outline-none sm:p-3">
+      <AriaModal className={cx("flex h-full w-full p-2 outline-none sm:p-3", wide ? "max-w-[640px]" : "max-w-[480px]")}>
         <Dialog className="flex h-full w-full flex-col overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-2xl outline-none dark:bg-background-secondary-default">
           <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
             <Heading slot="title" className="min-w-0 break-words text-title-3-semibold text-text-primary">
