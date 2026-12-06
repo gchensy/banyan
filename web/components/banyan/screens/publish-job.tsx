@@ -6,6 +6,7 @@ import {
   RiCalendarLine,
   RiCheckDoubleLine,
   RiCloseCircleLine,
+  RiHistoryLine,
   RiPencilLine,
   RiPlugLine,
   RiRefreshLine,
@@ -16,14 +17,16 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
 import { StatusDot } from "@/components/base/badges/status-dot";
-import { Button, ButtonLink } from "@/components/base/buttons/button";
+import { Button, ButtonLink, buttonStyles } from "@/components/base/buttons/button";
 import { api, errorMessage, type Schemas } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import { hasActiveTargets, nextPoll, POLL_MS } from "@/lib/publish";
 import { keys, TERMINAL_STATES, useJob, usePlatforms, type Job, type Target } from "@/lib/queries";
+import { cx } from "@/utils/cx";
 
 import { ContentPerformance } from "../analytics/content-performance";
+import { useCurrentUser } from "../auth";
 import { AppLink, appLink } from "../link";
 import { PageHeader } from "../page";
 import { CANCELLABLE, JobStatusChip, STATE_ORDER, TARGET_STATE } from "../publish/labels";
@@ -41,6 +44,7 @@ import { ErrorState, Skeleton } from "../ui/states";
  */
 export function PublishJobScreen({ params }: ScreenProps) {
   const { t, locale } = useI18n();
+  const { user } = useCurrentUser();
   const client = useQueryClient();
   const notify = useNotice();
   const job = useJob(params.jobId);
@@ -202,6 +206,15 @@ export function PublishJobScreen({ params }: ScreenProps) {
             <ButtonLink variant="secondary" size="small" leadingIcon={RiPencilLine} {...appLink(`/contents/${data.content_id}`)}>
               {t("publish.job.openContent")}
             </ButtonLink>
+            {user.role === "admin" && (
+              <AppLink
+                href={`/admin/audit?job_id=${encodeURIComponent(data.id)}`}
+                className={cx(buttonStyles.base, buttonStyles.size.small, buttonStyles.variant.secondary)}
+              >
+                <RiHistoryLine className={buttonStyles.icon.small} aria-hidden />
+                <span className={buttonStyles.label.small}>{t("publish.job.viewAudit")}</span>
+              </AppLink>
+            )}
             {reschedulable && (
               <Button variant="secondary" size="small" leadingIcon={RiCalendarLine} onClick={() => setRescheduling(true)}>
                 {data.scheduled_at ? t("publish.job.reschedule") : t("publish.job.schedule")}

@@ -34,9 +34,11 @@ export const AUDIT_ACTIONS = [
   "variant.unapproved",
   "variant.deleted",
   "publish.created",
+  "publish.filled",
   "publish.confirm",
   "publish.auto_submit",
   "publish.success",
+  "publish.failed",
   "publish.unknown",
   "publish.manual_done",
   "publish.link_captured",
@@ -82,11 +84,32 @@ export const TARGET_TYPES = [
   "webhook",
 ] as const;
 
-/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli` and `extension`). */
+/** Action namespaces for `action_prefix` filtering, matching every group in `AUDIT_ACTIONS`. */
+export const ACTION_PREFIXES = [
+  "auth.",
+  "user.",
+  "token.",
+  "account.",
+  "channel.",
+  "content.",
+  "variant.",
+  "publish.",
+  "metrics.",
+  "material.",
+  "idea.",
+  "bookmark.",
+  "wordlist.",
+  "webhook.",
+] as const;
+
+export type ActionPrefix = (typeof ACTION_PREFIXES)[number];
+
+/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli`, `desktop` and `extension`). */
 export const VIA: Record<string, MessageKey> = {
   ui: "audit.via.ui",
   api: "audit.via.api",
   mcp: "audit.via.mcp",
+  desktop: "audit.via.desktop",
   extension: "audit.via.extension",
   system: "audit.via.system",
   cli: "audit.via.cli",

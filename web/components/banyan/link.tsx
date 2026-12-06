@@ -2,6 +2,9 @@
 
 import type { AnchorHTMLAttributes, MouseEvent } from "react";
 
+/** Fired on same-document navigation so screens synced with query params stay up to date. */
+export const NAVIGATE_EVENT = "banyan:navigate";
+
 /**
  * Navigate inside the app without a page load. Next syncs `usePathname()` with the native
  * `history.pushState`, so the route table re-renders and nothing is fetched.
@@ -12,6 +15,7 @@ import type { AnchorHTMLAttributes, MouseEvent } from "react";
 export function navigate(href: string, { replace = false }: { replace?: boolean } = {}) {
   if (replace) window.history.replaceState(null, "", href);
   else window.history.pushState(null, "", href);
+  window.dispatchEvent(new Event(NAVIGATE_EVENT));
 }
 
 /**

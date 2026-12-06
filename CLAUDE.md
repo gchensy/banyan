@@ -12,13 +12,18 @@ docs are the source of truth for names, states and boundaries.
 
 ## Status
 
-Roadmap P1 is done and accepted; P2 is in progress (see `docs/12-路线图.md`). **Read `docs/交接.md` first**:
-it says what is merged, what is in flight, what is not started, and which decisions are still open.
-Merged so far beyond P1: the browser-extension channel's server side (pairing, tasks, channel
-management), the backend's desktop mode (`BANYAN_DESKTOP=1` in `banyan/desktop.py`), and the desktop
-app itself (Electron shell and PyInstaller sidecar in `desktop/`, `desktop/README.md`, installers built
-and smoke-run on three OSes by `.github/workflows/desktop.yml`). The extension itself (`extension/`) is
-in its own pull request. Commands marked *(planned)* arrive with their features.
+Roadmap P1 is done and accepted; **P2 features are implemented and merged** (see `docs/12-路线图.md`).
+**Read `docs/交接.md` first**: it records every merged PR, current test/CI baselines, settled design
+decisions, and remaining acceptance steps. Merged across P2: the Electron desktop shell & PyInstaller
+sidecar (`desktop/`, 4-OS CI matrix green in `.github/workflows/desktop.yml`), the browser-extension
+channel and Chromium MV3 extension (`extension/`, pure DOM fillers + 51 tests + CI), channels &
+publish-center UX, calendar & scheduling, material aspect-ratio cropping, change password, outbound
+webhooks, and audit log filters with publish `meta.job_id` cross-linking (migrations through `0013`).
+Remaining for P2 sign-off: real-browser extension acceptance on X/Bilibili (plus logged-in Chrome
+probe for Xiaohongshu/Zhihu) and real-machine desktop installer/signing/notarization/release
+verification. Next milestone is **P3** (PostgreSQL production support & full-text search, X API &
+community MCP client channels, analytics & reports), followed by **P4** (MCP server & agent
+workflows). Commands marked *(planned)* arrive with their features.
 
 ## Commands
 
