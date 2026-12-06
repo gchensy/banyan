@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     # Empty means SQLite at $BANYAN_DATA_DIR/banyan.db; a PostgreSQL URL switches dialect.
     database_url: str = ""
+    # PostgreSQL connection pool tuning (ignored on SQLite; docs/03 §7, docs/13 §3.3).
+    db_pool_size: int = Field(default=5, ge=1, le=200)
+    db_max_overflow: int = Field(default=10, ge=0, le=200)
+    db_pool_recycle: int = Field(default=1800, ge=-1, le=86400)
+    db_pool_timeout: int = Field(default=30, ge=1, le=300)
+    db_statement_timeout_ms: int = Field(default=30_000, ge=0)
 
     host: str = "127.0.0.1"
     port: int = Field(default=8010, ge=1, le=65535)
@@ -30,8 +36,10 @@ class Settings(BaseSettings):
 
     # Both keys are optional: when unset they are generated on first start and kept in
     # $BANYAN_DATA_DIR/secrets.env (see banyan/keys.py and docs/02 §8).
-    secret_key: str | None = None
-    encryption_key: str | None = None
+    secret_key: str | None = Field(default=None, repr=False)
+    encryption_key: str | None = Field(default=None, repr=False)
+    # Optional comma-separated previous Fernet key(s) for MultiFernet decryption during rotation.
+    encryption_key_previous: str | None = Field(default=None, repr=False)
     cookie_secure: bool = False
     session_days: int = Field(default=30, ge=1, le=365)
 

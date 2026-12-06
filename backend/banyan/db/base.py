@@ -5,13 +5,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import MetaData, Uuid
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from . import postgres, sqlite
 from .types import JSONType, UTCDateTime
+
+if TYPE_CHECKING:
+    from ..config import Settings
 
 # Named constraints are required for Alembic's batch mode on SQLite to alter them later.
 NAMING_CONVENTION = {
@@ -45,15 +48,41 @@ def dialect_module(name: str) -> ModuleType:
 class Database:
     """One database: a read-write engine and, on SQLite, a separate read-only one."""
 
-    def __init__(self, url: str, *, poolclass: Any = None, for_migrations: bool = False) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        poolclass: Any = None,
+        for_migrations: bool = False,
+        pool_size: int | None = None,
+        max_overflow: int | None = None,
+        pool_recycle: int | None = None,
+        pool_timeout: int | None = None,
+        statement_timeout_ms: int | None = None,
+    ) -> None:
         """``for_migrations`` lifts PostgreSQL's per-statement timeout (long DDL is expected)."""
         self.url = url
+        self._statement_timeout_ms: int | None = None
         if url.startswith("sqlite"):
             self.engine = sqlite.make_engine(url, begin="IMMEDIATE", poolclass=poolclass)
             self.read_engine = sqlite.make_engine(url, begin="DEFERRED", poolclass=poolclass)
         elif url.startswith("postgresql"):
-            timeout = None if for_migrations else postgres.STATEMENT_TIMEOUT_MS
-            self.engine = postgres.make_engine(url, poolclass=poolclass, statement_timeout_ms=timeout)
+            if for_migrations:
+                timeout: int | None = None
+            elif statement_timeout_ms is None:
+                timeout = postgres.STATEMENT_TIMEOUT_MS
+            else:
+                timeout = statement_timeout_ms
+            self._statement_timeout_ms = timeout
+            self.engine = postgres.make_engine(
+                url,
+                poolclass=poolclass,
+                pool_size=pool_size,
+                max_overflow=max_overflow,
+                pool_recycle=pool_recycle,
+                pool_timeout=pool_timeout,
+                statement_timeout_ms=timeout,
+            )
             self.read_engine = self.engine
         else:
             raise ValueError("BANYAN_DATABASE_URL must be a sqlite:// or postgresql+psycopg:// URL")
@@ -61,9 +90,35 @@ class Database:
         self._sessions = sessionmaker(self.engine, expire_on_commit=False)
         self._read_sessions = sessionmaker(self.read_engine, expire_on_commit=False)
 
+    @classmethod
+    def from_settings(
+        cls,
+        settings: "Settings",
+        *,
+        poolclass: Any = None,
+        for_migrations: bool = False,
+    ) -> "Database":
+        return cls(
+            settings.resolved_database_url,
+            poolclass=poolclass,
+            for_migrations=for_migrations,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_recycle=settings.db_pool_recycle,
+            pool_timeout=settings.db_pool_timeout,
+            statement_timeout_ms=settings.db_statement_timeout_ms,
+        )
+
     @property
     def module(self) -> ModuleType:
         return dialect_module(self.dialect)
+
+    def pool_summary(self) -> str:
+        """Human-readable connection pool and dialect runtime summary (for ``banyan db check``)."""
+        if self.dialect == "postgresql":
+            return postgres.pool_summary(self.engine, statement_timeout_ms=self._statement_timeout_ms)
+        with self.read_engine.connect() as connection:
+            return sqlite.pool_summary(self.engine, connection)
 
     @contextmanager
     def session(self) -> Iterator[Session]:

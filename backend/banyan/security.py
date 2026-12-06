@@ -7,7 +7,8 @@ import uuid
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from cryptography.fernet import Fernet
+
+from .crypto import Cipher as Cipher
 
 _hasher = PasswordHasher()  # Argon2id with the library's current recommended parameters
 # Verified against when the user is unknown, so both paths cost one hash and timing tells nothing.
@@ -57,16 +58,3 @@ def csrf_matches(secret_key: str, session_id: uuid.UUID, presented: str | None) 
 
 def constant_time_equal(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
-
-
-class Cipher:
-    """Encrypts secrets before they reach the database (``*_enc`` columns)."""
-
-    def __init__(self, encryption_key: str) -> None:
-        self._fernet = Fernet(encryption_key.encode())
-
-    def encrypt(self, plaintext: str) -> str:
-        return self._fernet.encrypt(plaintext.encode()).decode()
-
-    def decrypt(self, ciphertext: str) -> str:
-        return self._fernet.decrypt(ciphertext.encode()).decode()

@@ -67,6 +67,9 @@ class DatabaseStatus:
     server_version: str
     current: str | None
     head: str | None
+    fts: str = ""
+    pool: str = ""
+    json_ok: bool = True
 
     @property
     def up_to_date(self) -> bool:
@@ -76,4 +79,14 @@ class DatabaseStatus:
 def status(db: Database) -> DatabaseStatus:
     with db.read_engine.connect() as connection:
         version = db.module.server_version(connection)
-    return DatabaseStatus(db.dialect, version, current_revision(db), head_revision())
+        fts = db.module.fts_status(connection)
+        json_ok = sqlite.json_supported(connection) if db.dialect == "sqlite" else True
+    return DatabaseStatus(
+        db.dialect,
+        version,
+        current_revision(db),
+        head_revision(),
+        fts=fts,
+        pool=db.pool_summary(),
+        json_ok=json_ok,
+    )

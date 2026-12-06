@@ -46,7 +46,7 @@ async def create_webhook(
     # Validate URL (including DNS SSRF checks) outside any database transaction.
     resolved = await asyncio.to_thread(webhook_service.validate_webhook_url, body.url)
     ip = client_ip(request)
-    cipher = Cipher(keys.encryption_key)
+    cipher = Cipher.from_keys(keys)
 
     def _save() -> webhook_service.CreatedWebhook:
         with db.session() as session:
@@ -123,7 +123,7 @@ def rotate_secret(
     rotated = webhook_service.rotate_secret(
         session,
         actor,
-        Cipher(keys.encryption_key),
+        Cipher.from_keys(keys),
         webhook_id,
         secret=body.secret if body is not None else None,
         ip=client_ip(request),
@@ -154,7 +154,7 @@ async def test_webhook(
     return await webhook_flows.send_test(
         db,
         actor,
-        Cipher(keys.encryption_key),
+        Cipher.from_keys(keys),
         webhook_id,
         ip=client_ip(request),
     )

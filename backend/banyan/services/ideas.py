@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..actors import Actor
-from ..db.search import contains_text, json_array_contains
+from ..db.search import contains_text, full_text_search, json_array_contains
 from ..errors import ApiError
 from ..models import BOOKMARK_STATUSES, IDEA_STATUSES, Bookmark, Content, Idea
 from ..platforms.registry import get_platform
@@ -277,14 +277,22 @@ def list_bookmarks(session: Session, actor: Actor, flt: BookmarkFilter) -> tuple
     if topic:
         query = query.where(json_array_contains(session, Bookmark.topics, topic[0]))
     if flt.q:
-        query = query.where(
-            or_(
-                *(
-                    contains_text(column, flt.q)
-                    for column in (Bookmark.title, Bookmark.excerpt, Bookmark.author, Bookmark.takeaway)
-                )
-            )
+        match = full_text_search(
+            session,
+            Bookmark.id,
+            (
+                Bookmark.title,
+                Bookmark.excerpt,
+                Bookmark.author,
+                Bookmark.hook,
+                Bookmark.structure,
+                Bookmark.takeaway,
+            ),
+            flt.q,
+            fts_table="bookmarks_fts",
         )
+        if match is not None:
+            query = query.where(match)
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.scalars(
         query.order_by(Bookmark.created_at.desc(), Bookmark.id.desc()).limit(flt.limit).offset(flt.offset)
