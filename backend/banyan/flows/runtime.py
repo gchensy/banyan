@@ -9,11 +9,13 @@ from ..keys import Keys, parse_previous_keys
 
 _data_dir = Path("data")
 _cipher: Cipher | None = None
+_allow_stdio_mcp_in_container = False
 
 
 def configure(settings: Settings, *, keys: Keys | None = None) -> None:
-    global _data_dir, _cipher
+    global _data_dir, _cipher, _allow_stdio_mcp_in_container
     _data_dir = settings.data_dir
+    _allow_stdio_mcp_in_container = settings.allow_stdio_mcp_in_container
     if keys is not None:
         _cipher = Cipher.from_keys(keys)
     elif settings.encryption_key:
@@ -32,6 +34,14 @@ def set_cipher(new_cipher: Cipher | None) -> None:
 
 def data_dir() -> Path:
     return _data_dir
+
+
+def allow_stdio_mcp_in_container() -> bool:
+    return _allow_stdio_mcp_in_container
+
+
+def cipher_optional() -> Cipher | None:
+    return _cipher
 
 
 def cipher() -> Cipher:

@@ -21,7 +21,15 @@ from ..clock import utcnow
 from ..db.base import Database
 from ..errors import ApiError, forbidden, not_found
 from ..ids import new_id
-from ..models import WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, PublishTarget, Webhook, WebhookDelivery
+from ..models import (
+    WEBHOOK_EVENTS,
+    WEBHOOK_TEST_EVENT,
+    Account,
+    Channel,
+    PublishTarget,
+    Webhook,
+    WebhookDelivery,
+)
 from ..security import Cipher
 from ..webhooks_net import DeliveryResult, ResolvedUrl, WebhookUrlError, validate_url
 
@@ -363,6 +371,32 @@ def emit_publish_event(session: Session, event: str, target: PublishTarget) -> l
         "published_at": target.published_at.isoformat() if target.published_at else None,
         "error_code": target.error_code,
         "error": target.error,
+    }
+    return emit_event(session, event, data)
+
+
+def emit_account_event(
+    session: Session,
+    event: str,
+    account: Account,
+    *,
+    previous_status: str | None = None,
+    channel: Channel | None = None,
+    error: str | None = None,
+) -> list[uuid.UUID]:
+    """Emit an account lifecycle webhook event (e.g. ``account.expired``) without any secrets."""
+    if not _matching_webhook_ids(session, event):
+        return []
+    data: dict[str, Any] = {
+        "account_id": str(account.id),
+        "platform": account.platform_code,
+        "handle": account.handle,
+        "display_name": account.display_name,
+        "status": account.status,
+        "previous_status": previous_status,
+        "channel_id": str(channel.id) if channel is not None else None,
+        "channel_kind": channel.kind if channel is not None else None,
+        "error": error,
     }
     return emit_event(session, event, data)
 

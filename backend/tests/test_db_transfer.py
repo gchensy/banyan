@@ -21,6 +21,7 @@ from banyan.ids import new_id
 from banyan.models import (
     MANUAL_CHANNEL_ID,
     AccountChannel,
+    AccountCredential,
     ApiToken,
     Bookmark,
     Channel,
@@ -47,6 +48,7 @@ from banyan.services import accounts, contents, ideas, identity, materials
 def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
     """Populate every persistent table with realistic Chinese + English data, self-FKs, and secrets."""
     cipher = Cipher(enc_key)
+    account_secret = json.dumps({"bearer_token": "x-api-roundtrip-token-abc"})
     channel_secret = json.dumps({"env": {"MCP_API_TOKEN": "mcp-secret-token-xyz"}})
     webhook_secret = "whsec_roundtrip_signing_secret_987654321"
     now = datetime(2026, 12, 5, 14, 30, 15, 654321, tzinfo=UTC)
@@ -99,6 +101,18 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             positioning="中文独立开发笔记",
             cadence="每周 3 篇",
         )
+
+        x_cred = AccountCredential(
+            id=new_id(),
+            account_id=x_acc.id,
+            kind="oauth",
+            secret_enc=cipher.encrypt(account_secret),
+            meta={"auth_mode": "oauth2", "secret_keys": ["bearer_token"]},
+            expires_at=now + timedelta(days=30),
+            created_at=now,
+            rotated_at=None,
+        )
+        session.add(x_cred)
 
         mcp_chan = Channel(
             id=new_id(),
@@ -390,6 +404,7 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             "admin_id": admin.id,
             "member_id": member.id,
             "x_acc_id": x_acc.id,
+            "x_cred_id": x_cred.id,
             "xhs_acc_id": xhs_acc.id,
             "mcp_chan_id": mcp_chan.id,
             "parent_img_id": parent_img.id,
@@ -398,6 +413,7 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             "content_id": content.id,
             "bookmark_id": bm.id,
             "webhook_id": webhook.id,
+            "account_secret": account_secret,
             "channel_secret": channel_secret,
             "webhook_secret": webhook_secret,
             "now": now,
@@ -418,6 +434,9 @@ def _assert_dataset_intact(db: Database, seeded: dict[str, Any], enc_key: str) -
 
     with db.read_session() as session:
         # Encrypted fields decrypt identically
+        cred = session.get_one(AccountCredential, seeded["x_cred_id"])
+        assert cipher.decrypt(cred.secret_enc) == seeded["account_secret"]
+
         chan = session.get_one(Channel, seeded["mcp_chan_id"])
         assert chan.config_enc is not None
         assert cipher.decrypt(chan.config_enc) == seeded["channel_secret"]

@@ -2,13 +2,25 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
+from .channels import (
+    AccountChannelOut,
+    AccountChannelUpdateIn,
+    AccountLinkIn,
+    ChannelCreatedOut,
+    ChannelCreateIn,
+    ChannelOut,
+    ChannelUpdateIn,
+    HealthStatus,
+    PairingOut,
+)
 from .common import Model
 
 AccountStatus = Literal["active", "expiring", "expired", "disabled"]
+CredentialKind = Literal["api_token", "oauth"]
 MaterialKind = Literal["image", "video", "audio", "document", "template", "hook", "tagset", "note"]
 TextKind = Literal["template", "hook", "tagset", "note"]
 License = Literal["original", "licensed", "cc0", "unknown"]
@@ -29,8 +41,20 @@ class AccountOut(Model):
     notes: str | None
     is_default: bool
     last_verified_at: datetime | None
+    has_credentials: bool = False
+    credential_kind: CredentialKind | None = None
+    credential_meta: dict[str, Any] | None = None
+    credential_expires_at: datetime | None = None
+    credential_rotated_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class AccountCredentialIn(Model):
+    kind: CredentialKind = "api_token"
+    secret: dict[str, str] = Field(min_length=1)
+    meta: dict[str, Any] = Field(default_factory=dict)
+    expires_at: datetime | None = None
 
 
 class AccountCreateIn(Model):
@@ -56,62 +80,52 @@ class AccountUpdateIn(Model):
     is_default: bool | None = None
 
 
-class ChannelOut(Model):
-    id: uuid.UUID
-    name: str
-    kind: Literal["manual", "extension", "mcp", "api"]
-    is_shared: bool
-    enabled: bool
-    health_status: Literal["ok", "degraded", "down", "unknown"]
-    health_checked_at: datetime | None
-    health_error: str | None = None
-    built_in: bool
-    # Whether the caller may rename, switch off, delete or pair it (their own, or an admin).
-    manageable: bool = False
-    # The browser extension's pairing; empty for every other kind.
-    paired_at: datetime | None = None
-    extension_version: str | None = None
+class AccountCheckOut(Model):
+    account: AccountOut
+    checked: bool
+    skipped_reason: str | None = None
+    channel_id: uuid.UUID | None = None
+    channel_kind: Literal["manual", "extension", "mcp", "api"] | None = None
+    previous_status: AccountStatus
+    status: AccountStatus
+    health_status: HealthStatus | None = None
+    error: str | None = None
+    capabilities: list[str] = Field(default_factory=list)
+    checked_at: datetime
 
 
-class ChannelCreateIn(Model):
-    """P2 creates browser-extension channels only; MCP and API channels arrive in P3."""
-
-    kind: Literal["extension"]
-    name: str = Field(min_length=1, max_length=120)
-
-
-class ChannelUpdateIn(Model):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
-    enabled: bool | None = None
-
-
-class PairingOut(Model):
-    """Shown once: the person types it into the extension within 15 minutes."""
-
-    code: str
-    expires_at: datetime
-
-
-class ChannelCreatedOut(Model):
-    channel: ChannelOut
-    pairing: PairingOut
-
-
-class AccountLinkIn(Model):
-    account_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
-
-
-class AccountChannelOut(Model):
-    account_id: uuid.UUID
-    channel: ChannelOut
-    is_default_publish: bool
-    is_default_collect: bool
-    created_at: datetime
-
-
-class AccountChannelUpdateIn(Model):
-    is_default_publish: bool | None = None
-    is_default_collect: bool | None = None
+__all__ = [
+    "AccountChannelOut",
+    "AccountChannelUpdateIn",
+    "AccountCheckOut",
+    "AccountCreateIn",
+    "AccountCredentialIn",
+    "AccountLinkIn",
+    "AccountOut",
+    "AccountStatus",
+    "AccountUpdateIn",
+    "ChannelCreateIn",
+    "ChannelCreatedOut",
+    "ChannelOut",
+    "ChannelUpdateIn",
+    "CredentialKind",
+    "CropBoxIn",
+    "CropBoxOut",
+    "CropFocalOut",
+    "CropMetaOut",
+    "CropOutputFormat",
+    "CropUnit",
+    "License",
+    "MaterialCropIn",
+    "MaterialCropOut",
+    "MaterialKind",
+    "MaterialOut",
+    "MaterialUpdateIn",
+    "MaterialUploadOut",
+    "PairingOut",
+    "TextKind",
+    "TextMaterialIn",
+]
 
 
 class CropBoxIn(Model):

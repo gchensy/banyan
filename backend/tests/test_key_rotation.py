@@ -12,7 +12,7 @@ from banyan.cli import main as cli
 from banyan.config import Settings
 from banyan.crypto import Cipher, KeyRotationError
 from banyan.db.base import Base, Database
-from banyan.models import AuditLog, Channel, Webhook
+from banyan.models import Account, AccountCredential, AuditLog, Channel, Webhook
 from banyan.services import identity
 
 
@@ -84,6 +84,15 @@ def test_rotate_encryption_key_dry_run_commit_and_rollback(db: Database) -> None
         admin = identity.create_user(
             session, username="rotadmin", email="rot@example.com", password="x" * 12, display_name="Admin"
         )
+        x_acct = Account(owner_id=admin.id, platform_code="x", handle="@rot", display_name="Rot")
+        session.add(x_acct)
+        session.flush()
+        cred = AccountCredential(
+            account_id=x_acct.id,
+            kind="oauth",
+            secret_enc=Cipher(k_old).encrypt('{"bearer_token":"x-cred-secret-1"}'),
+            meta={"auth_mode": "oauth2"},
+        )
         ch_enc = Channel(
             owner_id=admin.id,
             name="MCP Secret",
@@ -105,19 +114,24 @@ def test_rotate_encryption_key_dry_run_commit_and_rollback(db: Database) -> None
             events=["publish.failed"],
             created_by=admin.id,
         )
-        session.add_all([ch_enc, ch_plain, wh1, wh2])
+        session.add_all([cred, ch_enc, ch_plain, wh1, wh2])
         session.commit()
-        ch_id, wh1_id, wh2_id = ch_enc.id, wh1.id, wh2.id
-        orig_ch_ct, orig_wh1_ct = ch_enc.config_enc, wh1.secret_enc
+        cred_id, ch_id, wh1_id, wh2_id = cred.id, ch_enc.id, wh1.id, wh2.id
+        orig_cred_ct, orig_ch_ct, orig_wh1_ct = cred.secret_enc, ch_enc.config_enc, wh1.secret_enc
 
     # 1. Dry-run verifies decryption (including k_oldest via previous_keys) without mutating DB.
     dry = crypto.rotate_encryption_key(
         db, old_key=k_old, previous_keys=[k_oldest], new_key=k_new, dry_run=True
     )
     assert dry.dry_run is True
-    assert dry.counts == {"channels.config_enc": 1, "webhooks.secret_enc": 2}
-    assert dry.total_rows == 3
+    assert dry.counts == {
+        "account_credentials.secret_enc": 1,
+        "channels.config_enc": 1,
+        "webhooks.secret_enc": 2,
+    }
+    assert dry.total_rows == 4
     with db.read_session() as session:
+        assert session.get_one(AccountCredential, cred_id).secret_enc == orig_cred_ct
         assert session.get_one(Channel, ch_id).config_enc == orig_ch_ct
         assert session.get_one(Webhook, wh1_id).secret_enc == orig_wh1_ct
         assert session.scalar(select(AuditLog).where(AuditLog.action == "key.rotated")) is None
@@ -127,6 +141,7 @@ def test_rotate_encryption_key_dry_run_commit_and_rollback(db: Database) -> None
         crypto.rotate_encryption_key(db, old_key=k_old, new_key=k_new)  # missing k_oldest!
     assert "chan-secret-1" not in str(exc_info.value)
     with db.read_session() as session:
+        assert session.get_one(AccountCredential, cred_id).secret_enc == orig_cred_ct
         assert session.get_one(Channel, ch_id).config_enc == orig_ch_ct
         assert session.get_one(Webhook, wh1_id).secret_enc == orig_wh1_ct
 
@@ -136,13 +151,16 @@ def test_rotate_encryption_key_dry_run_commit_and_rollback(db: Database) -> None
 
     # 4. Real rotation succeeds transactionally and writes an audit record without secret values
     summary = crypto.rotate_encryption_key(db, old_key=k_old, previous_keys=[k_oldest], new_key=k_new)
-    assert summary.dry_run is False and summary.total_rows == 3
+    assert summary.dry_run is False and summary.total_rows == 4
     new_cipher = Cipher(k_new)
     old_cipher = Cipher(k_old, previous_keys=[k_oldest])
     with db.read_session() as session:
+        rot_cred = session.get_one(AccountCredential, cred_id)
         rot_ch = session.get_one(Channel, ch_id)
         rot_wh1 = session.get_one(Webhook, wh1_id)
         rot_wh2 = session.get_one(Webhook, wh2_id)
+        assert rot_cred.secret_enc != orig_cred_ct
+        assert new_cipher.decrypt(rot_cred.secret_enc) == '{"bearer_token":"x-cred-secret-1"}'
         assert rot_ch.config_enc is not None and rot_ch.config_enc != orig_ch_ct
         assert new_cipher.decrypt(rot_ch.config_enc) == '{"token":"chan-secret-1"}'
         assert new_cipher.decrypt(rot_wh1.secret_enc) == "whsec_first_secret_123456"
@@ -151,7 +169,7 @@ def test_rotate_encryption_key_dry_run_commit_and_rollback(db: Database) -> None
             old_cipher.decrypt(rot_wh1.secret_enc)
         entry = session.scalar(select(AuditLog).where(AuditLog.action == "key.rotated"))
         assert entry is not None
-        assert entry.meta["total_rows"] == 3
+        assert entry.meta["total_rows"] == 4
         assert k_new not in str(entry.meta) and k_old not in str(entry.meta)
 
 

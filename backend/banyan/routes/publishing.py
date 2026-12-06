@@ -6,8 +6,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Header, Query, Request, Response, status
 
-from ..deps import Publisher, Reader, ReadSession, Writer, WriteSession, client_ip
+from ..crypto import Cipher
+from ..deps import DatabaseDep, KeysDep, Publisher, Reader, ReadSession, Writer, WriteSession, client_ip
 from ..errors import ApiError
+from ..flows import publishing as publishing_flows
 from ..models import PublishJob, PublishTarget
 from ..platforms.registry import get_platform
 from ..schemas.common import Page
@@ -266,6 +268,21 @@ def manual_done(
         ip=client_ip(request),
     )
     session.commit()
+    return target_out(target)
+
+
+@targets_router.post("/{target_id}/reconcile", response_model=TargetOut)
+async def reconcile_target(
+    target_id: uuid.UUID,
+    actor: Writer,
+    request: Request,
+    db: DatabaseDep,
+    keys: KeysDep,
+) -> TargetOut:
+    """Trigger immediate reconciliation on an ``unknown`` target (zero DB session held during I/O)."""
+    target = await publishing_flows.reconcile_now(
+        db, actor, Cipher.from_keys(keys), target_id, ip=client_ip(request)
+    )
     return target_out(target)
 
 

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, object_session, selectinload
 from .. import audit, jobs, media
 from ..actors import Actor
 from ..clock import utcnow
+from ..crypto import Cipher
 from ..db.base import Database
 from ..errors import ApiError, forbidden, human_only, not_found
 from ..models import (
@@ -38,12 +39,14 @@ from ..models import (
     Content,
     ContentVariant,
     ExtensionTask,
+    Material,
     PublishJob,
     PublishTarget,
     User,
 )
 from ..platforms.registry import get_platform
 from ..platforms.rules import clean_tags, compose_body
+from . import accounts as account_service
 from . import channels as channel_service
 from . import contents, ideas, webhooks
 from .scope import owned
@@ -55,6 +58,8 @@ SUBMITTING_CHANNELS = ("mcp", "api")  # channels that can submit for you; the ot
 MAX_RETRIES = 3
 PREFILL_LEAD = timedelta(minutes=10)  # scheduled targets are filled this long before their time
 LATE_GRACE = timedelta(minutes=10)  # a schedule that fires later than this never auto-submits
+RECONCILE_DELAYS = (timedelta(seconds=60), timedelta(seconds=120), timedelta(seconds=240))
+MAX_RECONCILE_ROUNDS = len(RECONCILE_DELAYS)
 DUPLICATE_WINDOW = timedelta(days=30)
 MAX_URL = 1000
 
@@ -632,8 +637,17 @@ def _preflight(session: Session, target: PublishTarget, data_dir: Path) -> list[
         # Not blocking (docs/05 §7), but the publish center shows it: the login may lapse mid-way.
         _log(target, "warning", "account_expiring")
     channel = target.channel
+    capability = get_platform(target.variant.platform_code)
     if channel is None or not channel.enabled:
         problems.append(Problem("CHANNEL_DISABLED", "The channel is switched off"))
+    elif channel.kind in SUBMITTING_CHANNELS and (capability is None or capability.risk_level == "high"):
+        problems.append(
+            Problem(
+                "CHANNEL_NOT_ALLOWED",
+                "This platform can only use the manual channel or the extension",
+                {"platform": target.variant.platform_code},
+            )
+        )
     elif channel.health_status == "down" and channel.kind != "extension":
         # An offline extension is not a failure yet: its task waits to be claimed (docs/05 §9).
         problems.append(Problem("CHANNEL_DOWN", "The channel is down"))
@@ -684,10 +698,11 @@ def _duplicate(session: Session, target: PublishTarget) -> bool:
 
 @dataclass(frozen=True)
 class Ticket:
-    """Everything a flow needs to call the channel, read in one transaction."""
+    """Everything a flow needs to call the channel, read in one short transaction."""
 
     target_id: uuid.UUID
     attempts: int
+    channel_id: uuid.UUID
     channel_kind: str
     platform: str
     content_type: str
@@ -696,26 +711,88 @@ class Ticket:
     account_handle: str | None
     remote_account_id: str | None
     channel_config: dict[str, Any]
+    channel_secrets: dict[str, Any] = field(default_factory=dict, repr=False)
+    credentials: dict[str, Any] = field(default_factory=dict, repr=False)
+    media_paths: dict[str, str] = field(default_factory=dict)
+    data_dir: str | None = None
+    started_at: datetime | None = None
+    external_id: str | None = None
 
 
-def _ticket(session: Session, target: PublishTarget) -> Ticket:
+def _media_paths(session: Session, payload: dict[str, Any], data_dir: Path | None) -> dict[str, str]:
+    if data_dir is None:
+        return {}
+    raw_media = payload.get("media")
+    if not isinstance(raw_media, list) or not raw_media:
+        return {}
+    paths: dict[str, str] = {}
+    for entry in raw_media:
+        if not isinstance(entry, dict):
+            continue
+        raw_mid = entry.get("material_id")
+        if not isinstance(raw_mid, str) or not raw_mid:
+            continue
+        try:
+            mid = uuid.UUID(raw_mid)
+        except ValueError:
+            continue
+        material = session.get(Material, mid)
+        if material is None or not material.file_path:
+            continue
+        try:
+            resolved = media.resolve(data_dir, material.file_path)
+        except ApiError:
+            continue
+        paths[raw_mid] = str(resolved)
+    return paths
+
+
+def _submit_started_at(target: PublishTarget) -> datetime | None:
+    if target.confirmed_at is not None:
+        return _aware(target.confirmed_at)
+    for entry in reversed(target.logs):
+        if isinstance(entry, dict) and entry.get("event") == "confirmed" and isinstance(entry.get("at"), str):
+            try:
+                return _aware(datetime.fromisoformat(entry["at"]))
+            except ValueError:
+                pass
+    return _aware(target.updated_at or target.created_at)
+
+
+def _ticket(
+    session: Session,
+    target: PublishTarget,
+    *,
+    cipher: Cipher | None = None,
+    data_dir: Path | None = None,
+) -> Ticket:
     assert target.channel is not None and target.payload is not None
     remote = session.scalar(
         select(AccountChannel.remote_account_id).where(
             AccountChannel.account_id == target.account_id, AccountChannel.channel_id == target.channel.id
         )
     )
+    channel_secrets = channel_service.decrypt_channel_secrets(cipher, target.channel.config_enc)
+    creds = account_service.decrypt_credentials(session, cipher, target.account_id)
+    payload_copy = dict(target.payload)
     return Ticket(
         target_id=target.id,
         attempts=target.attempts,
+        channel_id=target.channel.id,
         channel_kind=target.channel.kind,
         platform=target.variant.platform_code,
         content_type=target.variant.content.content_type,
-        payload=dict(target.payload),
+        payload=payload_copy,
         handle=target.handle,
         account_handle=target.account.handle,
         remote_account_id=remote,
         channel_config=dict(target.channel.config_public),
+        channel_secrets=channel_secrets,
+        credentials=creds,
+        media_paths=_media_paths(session, payload_copy, data_dir),
+        data_dir=str(data_dir) if data_dir is not None else None,
+        started_at=_submit_started_at(target),
+        external_id=target.external_id,
     )
 
 
@@ -762,7 +839,14 @@ def _fail(
             )
 
 
-def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: Path) -> Ticket | None:
+def start_dispatch(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int,
+    data_dir: Path,
+    *,
+    cipher: Cipher | None = None,
+) -> Ticket | None:
     """pending → (checks) → filling, freezing the payload. None when there is nothing to do: the attempt
     is stale, the target moved on, or its variant waits for review."""
     with db.session() as session:
@@ -770,7 +854,16 @@ def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: 
         if target is None or target.attempts != attempts:
             return None
         if target.state == "filling" and target.payload is not None:
-            return _ticket(session, target)  # a retry after the channel's fill() raised
+            try:
+                return _ticket(session, target, cipher=cipher, data_dir=data_dir)
+            except (
+                channel_service.ChannelSecretDecryptError,
+                account_service.CredentialDecryptError,
+            ) as error:
+                _clear_prefill(target)
+                _fail(target, Problem("ENCRYPTION_KEY_MISMATCH", str(error)))
+                session.commit()
+                return None
         if target.state != "pending":
             return None
         variant = target.variant
@@ -798,8 +891,18 @@ def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: 
         target.state = "filling"
         _log(target, "filling")
         refresh_job(target.job)
+        try:
+            ticket = _ticket(session, target, cipher=cipher, data_dir=data_dir)
+        except (
+            channel_service.ChannelSecretDecryptError,
+            account_service.CredentialDecryptError,
+        ) as error:
+            _clear_prefill(target)
+            _fail(target, Problem("ENCRYPTION_KEY_MISMATCH", str(error)))
+            session.commit()
+            return None
         session.commit()
-        return _ticket(session, target)
+        return ticket
 
 
 def finish_dispatch(
@@ -832,6 +935,12 @@ def finish_dispatch(
         refresh_job(target.job)
         if state in ("ready", "awaiting_manual"):
             webhooks.emit_publish_event(session, "publish.ready", target)
+        # If a scheduled auto_submit target finished filling at or after its due time, verify all
+        # safety gates right now and advance to submitting (never bypassing LATE_GRACE or risk gates).
+        if state == "ready" and target.auto_submit and target.scheduled_at is not None:
+            scheduled = _aware(target.scheduled_at)
+            if scheduled is not None and scheduled <= utcnow():
+                _attempt_due_auto_submit(session, target)
         session.commit()
         return True
 
@@ -1011,6 +1120,12 @@ def confirm_target(
     capability = get_platform(target.variant.platform_code)
     risk = capability.risk_level if capability else "high"
     _check_gate(actor, risk, confirmed)
+    if target.channel is not None and target.channel.kind in SUBMITTING_CHANNELS and risk == "high":
+        raise _refuse(
+            "CHANNEL_NOT_ALLOWED",
+            "This platform can only use the manual channel or the extension",
+            target.variant.platform_code,
+        )
     if target.state != "ready":
         raise _invalid_state(target, "ready")
     if not _still_current(session, target):
@@ -1065,12 +1180,43 @@ def confirm_job(
 # --- worker side: submit -------------------------------------------------------------------------
 
 
-def start_submit(db: Database, target_id: uuid.UUID, attempts: int) -> Ticket | None:
+def start_submit(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int,
+    *,
+    data_dir: Path | None = None,
+    cipher: Cipher | None = None,
+) -> Ticket | None:
     with db.session() as session:
         target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return None
-        return _ticket(session, target)
+        capability = get_platform(target.variant.platform_code)
+        if (
+            target.channel is not None
+            and target.channel.kind in SUBMITTING_CHANNELS
+            and (capability is None or capability.risk_level == "high")
+        ):
+            _fail(
+                target,
+                Problem(
+                    "CHANNEL_NOT_ALLOWED",
+                    "This platform can only use the manual channel or the extension",
+                    {"platform": target.variant.platform_code},
+                ),
+            )
+            session.commit()
+            return None
+        try:
+            return _ticket(session, target, cipher=cipher, data_dir=data_dir)
+        except (
+            channel_service.ChannelSecretDecryptError,
+            account_service.CredentialDecryptError,
+        ) as error:
+            _fail(target, Problem("ENCRYPTION_KEY_MISMATCH", str(error)))
+            session.commit()
+            return None
 
 
 def _succeed(
@@ -1106,7 +1252,7 @@ def finish_submit(
     external_id: str | None = None,
     published_at: datetime | None = None,
     error: str | None = None,
-    error_code: str = "CHANNEL_REFUSED",
+    error_code: str | None = None,
     error_params: dict[str, Any] | None = None,
 ) -> None:
     with db.session() as session:
@@ -1130,12 +1276,28 @@ def finish_submit(
                 job_id=str(target.job_id),
             )
         elif state == "failed":
+            code = error_code or "CHANNEL_REFUSED"
             message = error or "The channel refused the post"
             params = error_params if error_params is not None else ({"error": error} if error else {})
-            _fail(target, Problem(error_code, message, params))
+            if code == "AUTH_EXPIRED" and target.account.status == "active":
+                # docs/05 §9: auth failure moves the account to expiring so the user sees it.
+                target.account.status = "expiring"
+            _fail(target, Problem(code, message, params))
+        elif state == "unknown":
+            if post_url:
+                target.post_url = post_url[:MAX_URL]
+            if external_id:
+                target.external_id = external_id
+            if published_at is not None:
+                target.published_at = _aware(published_at)
+            code = error_code or "OUTCOME_UNKNOWN"
+            message = error or "The channel could not confirm whether the post was published"
+            params = dict(error_params) if error_params is not None else {"cause": "uncertain"}
+            if "cause" not in params:
+                params["cause"] = "uncertain"
+            _to_unknown(session, target, Problem(code, message, params))
         else:
-            # Asynchronous submits are polled once such channels exist (P2); until then nobody can
-            # say whether it went out.
+            # Non-terminal or unexpected answer: never auto-retry, hand to reconciliation / human.
             _to_unknown(
                 session,
                 target,
@@ -1146,6 +1308,21 @@ def finish_submit(
                 ),
             )
         session.commit()
+
+
+def _enqueue_reconcile(session: Session, target: PublishTarget, *, round_num: int) -> None:
+    if round_num < 1 or round_num > MAX_RECONCILE_ROUNDS:
+        return
+    if target.channel is None or target.channel.kind not in SUBMITTING_CHANNELS:
+        return
+    delay = RECONCILE_DELAYS[round_num - 1]
+    jobs.enqueue(
+        session,
+        "publish.reconcile",
+        {"target_id": str(target.id), "attempts": target.attempts, "round": round_num},
+        idempotency_key=f"publish.reconcile:{target.id}:{target.attempts}:{round_num}",
+        run_after=utcnow() + delay,
+    )
 
 
 def _to_unknown(session: Session, target: PublishTarget, problem: Problem) -> None:
@@ -1165,6 +1342,8 @@ def _to_unknown(session: Session, target: PublishTarget, problem: Problem) -> No
         target_id=target.id,
         **meta,
     )
+    if "publish.reconcile" in jobs.REGISTRY:
+        _enqueue_reconcile(session, target, round_num=1)
 
 
 def submit_unknown(
@@ -1180,7 +1359,179 @@ def submit_unknown(
         session.commit()
 
 
+# --- worker & REST side: unknown reconciliation (docs/03 §5.4, docs/05 §5.4) ---------------------
+
+
+def start_reconcile(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int,
+    *,
+    data_dir: Path | None = None,
+    cipher: Cipher | None = None,
+) -> Ticket | None:
+    """Read an ``unknown`` target's ticket in a short read-only session before calling ``reconcile()``."""
+    with db.read_session() as session:
+        target = session.get(PublishTarget, target_id)
+        if (
+            target is None
+            or target.attempts != attempts
+            or target.state != "unknown"
+            or target.channel is None
+            or target.payload is None
+        ):
+            return None
+        return _ticket(session, target, cipher=cipher, data_dir=data_dir)
+
+
+def prepare_reconcile_now(
+    db: Database,
+    actor: Actor,
+    target_id: uuid.UUID,
+    *,
+    data_dir: Path | None = None,
+    cipher: Cipher | None = None,
+) -> Ticket:
+    """Authorize owner and build a reconciliation ticket for ``POST /publish-targets/{id}/reconcile``."""
+    with db.read_session() as session:
+        target = get_target(session, actor, target_id)
+        if target.state != "unknown":
+            raise _invalid_state(target, "unknown")
+        if target.channel is None or target.payload is None:
+            raise ApiError(422, "CHANNEL_UNAVAILABLE", "Target has no channel or frozen payload to reconcile")
+        try:
+            return _ticket(session, target, cipher=cipher, data_dir=data_dir)
+        except (
+            channel_service.ChannelSecretDecryptError,
+            account_service.CredentialDecryptError,
+        ) as error:
+            raise ApiError(500, "ENCRYPTION_KEY_MISMATCH", str(error)) from error
+
+
+def finish_reconcile(
+    db: Database,
+    target_id: uuid.UUID,
+    attempts: int | None,
+    *,
+    reconcile_state: str,
+    post_url: str | None = None,
+    external_id: str | None = None,
+    published_at: datetime | None = None,
+    error: str | None = None,
+    round_num: int | None = None,
+    schedule_next: bool = False,
+    audit_actor: Actor | None = None,
+    audit_ip: str | None = None,
+) -> PublishTarget | None:
+    """Apply reconciliation outcome in a short write session.
+
+    Only ``published`` transitions ``unknown`` → ``success``. ``not_found`` and ``still_unknown``
+    record a log entry and keep ``unknown`` for human ``resolve`` — NEVER auto-failing or re-submitting.
+    """
+    with db.session() as session:
+        target = _load(session, target_id)
+        if target is None:
+            return None
+        if target.state != "unknown" or (attempts is not None and target.attempts != attempts):
+            # Eager-load relationships for caller response if needed.
+            _ = (target.variant, target.account, target.channel, target.job)
+            return target
+
+        detail: dict[str, Any] = {"state": reconcile_state}
+        if round_num is not None:
+            detail["round"] = round_num
+        if error:
+            detail["error"] = error[:300]
+        _log(target, "reconcile", detail)
+
+        if reconcile_state == "published":
+            final_url = (post_url or "")[:MAX_URL] or target.post_url
+            final_ext = external_id or target.external_id
+            final_at = _aware(published_at) or _aware(target.published_at) or utcnow()
+            _succeed(session, target, final_url, final_ext, final_at)
+            audit.record(
+                session,
+                audit_actor,
+                "publish.success",
+                target_type="publish_target",
+                target_id=target.id,
+                ip=audit_ip,
+                job_id=str(target.job_id),
+                via="reconcile",
+            )
+        else:
+            # Stay unknown; schedule next bounded round only for channels that support reconciliation.
+            if (
+                schedule_next
+                and round_num is not None
+                and round_num < MAX_RECONCILE_ROUNDS
+                and target.channel is not None
+                and target.channel.kind == "api"
+                and "publish.reconcile" in jobs.REGISTRY
+            ):
+                _enqueue_reconcile(session, target, round_num=round_num + 1)
+
+        _ = (target.variant, target.account, target.channel, target.job)
+        session.commit()
+        return target
+
+
 # --- worker side: scheduled time -----------------------------------------------------------------
+
+
+def _attempt_due_auto_submit(session: Session, target: PublishTarget) -> bool:
+    """Verify every due-time auto-submit safety gate and advance ``ready`` → ``submitting`` if clean.
+
+    Returns True when the target was submitted; False when held back (or voided on miss/stale edit).
+    """
+    scheduled = _aware(target.scheduled_at)
+    late = scheduled is not None and utcnow() - scheduled > LATE_GRACE
+    creator = target.job.created_by
+    still_current = _still_current(session, target) if target.auto_submit else False
+    user = session.get(User, creator) if target.auto_submit else None
+    capability = get_platform(target.variant.platform_code) if target.auto_submit else None
+    can_auto_submit = (
+        target.state == "ready"
+        and target.auto_submit
+        and not late
+        and user is not None
+        and user.status == "active"
+        and capability is not None
+        and capability.risk_level == "low"
+        and target.channel is not None
+        and target.channel.enabled
+        and target.channel.health_status != "down"
+        and target.channel.kind in SUBMITTING_CHANNELS
+        and target.account.deleted_at is None
+        and target.account.status not in ("expired", "disabled")
+        and target.variant.content.deleted_at is None
+        and target.variant.agent_modified_at is None
+        and still_current
+    )
+    if can_auto_submit:
+        _submit(session, target, creator, "ui")
+        audit.record(
+            session,
+            _owner_actor(session, creator),
+            "publish.auto_submit",
+            target_type="publish_target",
+            target_id=target.id,
+            job_id=str(target.job_id),
+            platform=target.variant.platform_code,
+            trigger="schedule",
+        )
+        return True
+    if target.auto_submit and (
+        late
+        or not still_current
+        or target.variant.agent_modified_at is not None
+        or target.variant.content.deleted_at is not None
+    ):
+        # Missed schedules, stale payloads, or unreviewed edits void standing auto-submit (docs/05 §6).
+        target.auto_submit = False
+    _log(target, "missed" if late else "due")
+    refresh_job(target.job)
+    return False
 
 
 def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
@@ -1189,47 +1540,30 @@ def fire_schedule(db: Database, target_id: uuid.UUID, attempts: int) -> None:
     never made up for."""
     with db.session() as session:
         target = _load(session, target_id)
-        if target is None or target.attempts != attempts or target.state in TERMINAL:
+        if (
+            target is None
+            or target.attempts != attempts
+            or target.state in (*TERMINAL, "submitting", "unknown")
+        ):
             return
         scheduled = _aware(target.scheduled_at)
         late = scheduled is not None and utcnow() - scheduled > LATE_GRACE
-        creator = target.job.created_by
-        still_current = _still_current(session, target) if target.auto_submit else False
-        user = session.get(User, creator) if target.auto_submit else None
-        capability = get_platform(target.variant.platform_code) if target.auto_submit else None
-        can_auto_submit = (
-            target.state == "ready"
-            and target.auto_submit
-            and not late
-            and user is not None
-            and user.status == "active"
-            and capability is not None
-            and capability.risk_level == "low"
-            and target.channel is not None
-            and target.channel.enabled
-            and target.channel.kind in SUBMITTING_CHANNELS
-            and target.account.deleted_at is None
-            and target.account.status not in ("expired", "disabled")
-            and target.variant.content.deleted_at is None
-            and target.variant.agent_modified_at is None
-            and still_current
-        )
-        if can_auto_submit:
-            _submit(session, target, creator, "ui")
-            audit.record(
-                session,
-                _owner_actor(session, creator),
-                "publish.auto_submit",
-                target_type="publish_target",
-                target_id=target.id,
-                job_id=str(target.job_id),
-            )
-        else:
-            if target.auto_submit and (late or not still_current):
-                # Missed schedules and stale variants void standing auto-submit (docs/05 §6).
+        if target.state in ("pending", "filling"):
+            # Fill has not reached ``ready`` yet: void auto_submit only on late/stale/agent-edited,
+            # otherwise preserve it so ``finish_dispatch`` can re-verify gates once fill() completes.
+            variant = target.variant
+            if target.auto_submit and (
+                late
+                or variant.status != "approved"
+                or variant.version != target.variant_version
+                or variant.agent_modified_at is not None
+                or variant.content.deleted_at is not None
+            ):
                 target.auto_submit = False
             _log(target, "missed" if late else "due")
             refresh_job(target.job)
+        else:
+            _attempt_due_auto_submit(session, target)
         session.commit()
 
 
