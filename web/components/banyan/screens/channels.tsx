@@ -3,14 +3,17 @@
 import {
   RiAddLine,
   RiAlertLine,
+  RiBarChartLine,
   RiDeleteBinLine,
   RiLinkUnlinkM,
   RiMore2Fill,
   RiPauseCircleLine,
   RiPencilLine,
   RiPlayCircleLine,
+  RiPulseLine,
   RiQrCodeLine,
   RiRefreshLine,
+  RiShieldCheckLine,
   RiStarLine,
   RiUserAddLine,
 } from "@remixicon/react";
@@ -45,6 +48,8 @@ import { cx } from "@/utils/cx";
 
 import { useCurrentUser } from "../auth";
 import { BindAccountsModal } from "../channels/bind-accounts-modal";
+import { ChannelCheckModal } from "../channels/channel-check-modal";
+import { channelConfiguredPlatform, isHighRiskPlatform } from "../channels/channel-config-fields";
 import { DeleteChannelModal, EditChannelModal, PairingModal } from "../channels/channel-dialogs";
 import { CreateChannelModal } from "../channels/channel-wizard";
 import {
@@ -62,12 +67,14 @@ import { useNotice } from "../ui/notice";
 import { ErrorState, Skeleton } from "../ui/states";
 
 /**
- * `/settings/channels`: manage publish channels, pair the Banyan browser extension, bind local
- * accounts, and pick each account's default publish channel (docs/10 §4, docs/03 §8, docs/05 §5.2).
+ * `/settings/channels`: manage publish & collect channels (`extension`, `mcp`, `api`, built-in
+ * `manual`), run health checks & discovery, bind local accounts, and pick default publish/collect
+ * channels (docs/10 §4, docs/03 §8, docs/05 §5.2–§5.4, docs/08 §5).
  */
 export function ChannelsScreen() {
   const { t } = useI18n();
   const { user } = useCurrentUser();
+  const isAdmin = user.role === "admin";
   const client = useQueryClient();
   const notify = useNotice();
   const channels = useChannels();
@@ -77,6 +84,7 @@ export function ChannelsScreen() {
 
   const [creating, setCreating] = useState(false);
   const [pairing, setPairing] = useState<Channel | null>(null);
+  const [checking, setChecking] = useState<Channel | null>(null);
   const [binding, setBinding] = useState<Channel | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
   const [disabling, setDisabling] = useState<Channel | null>(null);
@@ -159,11 +167,14 @@ export function ChannelsScreen() {
                 <ChannelCard
                   key={channel.id}
                   channel={channel}
+                  isAdmin={isAdmin}
                   boundLinks={links.byChannel.get(channel.id) ?? []}
                   manualAccounts={channel.built_in ? manualAccounts : []}
                   accountsById={accountsById}
+                  platforms={platforms.data ?? []}
                   platformsByCode={platformsByCode}
                   onPair={() => setPairing(channel)}
+                  onCheck={() => setChecking(channel)}
                   onBind={() => setBinding(channel)}
                   onEdit={() => setEditing(channel)}
                   onDisable={() => setDisabling(channel)}
@@ -189,11 +200,22 @@ export function ChannelsScreen() {
           accounts={accounts.data ?? []}
           platforms={platforms.data ?? []}
           linksByAccount={links.byAccount}
+          linksByChannel={links.byChannel}
           onClose={() => setCreating(false)}
         />
       )}
 
       {pairing && <PairingModal channel={pairing} onClose={() => setPairing(null)} />}
+
+      {checking && (
+        <ChannelCheckModal
+          channel={checking}
+          accounts={accounts.data ?? []}
+          platforms={platforms.data ?? []}
+          boundLinks={links.byChannel.get(checking.id) ?? []}
+          onClose={() => setChecking(null)}
+        />
+      )}
 
       {binding && (
         <BindAccountsModal
@@ -201,12 +223,18 @@ export function ChannelsScreen() {
           accounts={accounts.data ?? []}
           platforms={platforms.data ?? []}
           linksByAccount={links.byAccount}
-          boundAccountIds={new Set((links.byChannel.get(binding.id) ?? []).map((l) => l.account_id))}
+          boundLinks={links.byChannel.get(binding.id) ?? []}
           onClose={() => setBinding(null)}
         />
       )}
 
-      {editing && <EditChannelModal channel={editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <EditChannelModal
+          channel={editing}
+          platforms={platforms.data ?? []}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       {disabling && (
         <ConfirmDelete
@@ -235,22 +263,28 @@ export function ChannelsScreen() {
 
 function ChannelCard({
   channel,
+  isAdmin,
   boundLinks,
   manualAccounts,
   accountsById,
+  platforms,
   platformsByCode,
   onPair,
+  onCheck,
   onBind,
   onEdit,
   onDisable,
   onDelete,
 }: {
   channel: Channel;
+  isAdmin: boolean;
   boundLinks: readonly AccountChannel[];
   manualAccounts: readonly Account[];
   accountsById: ReadonlyMap<string, Account>;
+  platforms: readonly Platform[];
   platformsByCode: ReadonlyMap<string, Platform>;
   onPair: () => void;
+  onCheck: () => void;
   onBind: () => void;
   onEdit: () => void;
   onDisable: () => void;
@@ -265,6 +299,10 @@ function ChannelCard({
 
   const KindIcon = CHANNEL_KIND[channel.kind].icon;
   const displayName = channelDisplayName(channel, t);
+  const isMcpOrApi = channel.kind === "mcp" || channel.kind === "api";
+  const canManage = channel.manageable && (channel.kind === "extension" || isAdmin);
+  const canBind =
+    !channel.built_in && (channel.kind === "extension" ? channel.manageable : canManage || channel.is_shared);
 
   async function enableChannel() {
     setMenuOpen(false);
@@ -285,8 +323,8 @@ function ChannelCard({
     }
   }
 
-  async function setDefault(account: Account, isDefault: boolean) {
-    setBusyKey(`default:${account.id}`);
+  async function setDefaultPublish(account: Account, isDefault: boolean) {
+    setBusyKey(`pub:${account.id}`);
     setError(null);
     try {
       await api(`/accounts/${encodeURIComponent(account.id)}/channels/${encodeURIComponent(channel.id)}`, {
@@ -298,6 +336,27 @@ function ChannelCard({
         isDefault
           ? t("channels.bound.madeDefault", { channel: displayName, account: account.display_name })
           : t("channels.bound.clearedDefault", { account: account.display_name }),
+      );
+    } catch (err) {
+      setError(errorMessage(err, t));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function setDefaultCollect(account: Account, isDefault: boolean) {
+    setBusyKey(`col:${account.id}`);
+    setError(null);
+    try {
+      await api(`/accounts/${encodeURIComponent(account.id)}/channels/${encodeURIComponent(channel.id)}`, {
+        method: "PATCH",
+        body: { is_default_collect: isDefault },
+      });
+      await client.invalidateQueries({ queryKey: keys.accountChannelsAll });
+      notify(
+        isDefault
+          ? t("channels.bound.madeDefaultCollect", { channel: displayName, account: account.display_name })
+          : t("channels.bound.clearedDefaultCollect", { account: account.display_name }),
       );
     } catch (err) {
       setError(errorMessage(err, t));
@@ -333,12 +392,59 @@ function ChannelCard({
       if (channel.extension_version) {
         facts.push(t("channels.version", { version: channel.extension_version }));
       }
+      facts.push(
+        channel.health_checked_at
+          ? t("channels.meta.lastSeen", { time: formatRelative(channel.health_checked_at, locale) })
+          : t("channels.meta.neverSeen"),
+      );
+    } else if (channel.kind === "mcp") {
+      const cfg = channel.config_public ?? {};
+      const transport = String(cfg.transport ?? "").toLowerCase();
+      if (transport === "stdio" && typeof cfg.command === "string" && cfg.command) {
+        facts.push(t("channels.card.transportStdio", { command: cfg.command }));
+      } else if (transport === "http" && typeof cfg.url === "string" && cfg.url) {
+        facts.push(t("channels.card.transportHttp", { url: cfg.url }));
+      }
+      const platformCode = channelConfiguredPlatform(channel);
+      if (platformCode) {
+        facts.push(
+          t("channels.card.platform", {
+            platform: platformName(platformsByCode.get(platformCode), platformCode, locale),
+          }),
+        );
+      }
+      const rawToolMap = cfg.tool_map;
+      if (rawToolMap && typeof rawToolMap === "object" && !Array.isArray(rawToolMap)) {
+        const count = Object.values(rawToolMap).filter((v) => typeof v === "string" && v.trim()).length;
+        facts.push(t("channels.card.toolsMapped", { count }));
+      }
+      if (channel.has_secrets) {
+        facts.push(t("channels.card.secretsCount", { count: channel.secret_keys?.length || 1 }));
+      }
+      facts.push(
+        channel.health_checked_at
+          ? t("channels.meta.lastChecked", { time: formatRelative(channel.health_checked_at, locale) })
+          : t("channels.meta.neverChecked"),
+      );
+    } else if (channel.kind === "api") {
+      const cfg = channel.config_public ?? {};
+      facts.push(
+        t("channels.card.platform", {
+          platform: platformName(platformsByCode.get("x"), "x", locale),
+        }),
+      );
+      if (typeof cfg.api_base_url === "string" && cfg.api_base_url) {
+        facts.push(t("channels.card.customApiBase", { url: cfg.api_base_url }));
+      }
+      if (channel.has_secrets) {
+        facts.push(t("channels.card.secretsCount", { count: channel.secret_keys?.length || 1 }));
+      }
+      facts.push(
+        channel.health_checked_at
+          ? t("channels.meta.lastChecked", { time: formatRelative(channel.health_checked_at, locale) })
+          : t("channels.meta.neverChecked"),
+      );
     }
-    facts.push(
-      channel.health_checked_at
-        ? t("channels.meta.lastSeen", { time: formatRelative(channel.health_checked_at, locale) })
-        : t("channels.meta.neverSeen"),
-    );
   }
 
   return (
@@ -369,74 +475,81 @@ function ChannelCard({
           {channel.built_in ? (
             <p className="text-body-2-regular text-text-secondary">{t("channels.manualDescription")}</p>
           ) : (
-            <p className="text-caption-1-regular text-text-tertiary">{facts.join(" · ")}</p>
+            <p className="break-all text-caption-1-regular text-text-tertiary">{facts.join(" · ")}</p>
           )}
         </div>
 
-        {channel.manageable && (
+        {(canManage || canBind) && (
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {channel.kind === "extension" && (
-              <>
-                <Button
-                  size="small"
-                  variant={channel.paired_at ? "secondary" : "primary"}
-                  leadingIcon={RiQrCodeLine}
-                  disabled={!channel.enabled}
-                  onClick={onPair}
-                >
-                  {t(channel.paired_at ? "channels.actions.repair" : "channels.actions.pair")}
-                </Button>
-                <Button size="small" variant="secondary" leadingIcon={RiUserAddLine} onClick={onBind}>
-                  {t("channels.actions.bindAccounts")}
-                </Button>
-              </>
-            )}
-            <Dropdown isOpen={menuOpen} onOpenChange={setMenuOpen}>
-              <DropdownTrigger
-                aria-label={t("channels.actions.menu", { name: displayName })}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-2lg border border-border-button-default bg-background-primary-default text-foreground-icon-primary shadow-xs hover:bg-background-primary-hover"
+            {channel.kind === "extension" && canManage && (
+              <Button
+                size="small"
+                variant={channel.paired_at ? "secondary" : "primary"}
+                leadingIcon={RiQrCodeLine}
+                disabled={!channel.enabled}
+                onClick={onPair}
               >
-                <RiMore2Fill className="size-4" aria-hidden />
-              </DropdownTrigger>
-              <DropdownPopover aria-label={t("channels.actions.menu", { name: displayName })} placement="bottom end">
-                <DropdownItem
-                  onSelect={() => {
-                    setMenuOpen(false);
-                    onEdit();
-                  }}
+                {t(channel.paired_at ? "channels.actions.repair" : "channels.actions.pair")}
+              </Button>
+            )}
+            {isMcpOrApi && isAdmin && (
+              <Button size="small" variant="secondary" leadingIcon={RiPulseLine} onClick={onCheck}>
+                {t("channels.actions.check")}
+              </Button>
+            )}
+            {canBind && (
+              <Button size="small" variant="secondary" leadingIcon={RiUserAddLine} onClick={onBind}>
+                {t("channels.actions.bindAccounts")}
+              </Button>
+            )}
+            {canManage && (
+              <Dropdown isOpen={menuOpen} onOpenChange={setMenuOpen}>
+                <DropdownTrigger
+                  aria-label={t("channels.actions.menu", { name: displayName })}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-2lg border border-border-button-default bg-background-primary-default text-foreground-icon-primary shadow-xs hover:bg-background-primary-hover"
                 >
-                  <RiPencilLine className="size-5 text-foreground-icon-secondary" aria-hidden />
-                  {t("channels.actions.edit")}
-                </DropdownItem>
-                {channel.enabled ? (
+                  <RiMore2Fill className="size-4" aria-hidden />
+                </DropdownTrigger>
+                <DropdownPopover aria-label={t("channels.actions.menu", { name: displayName })} placement="bottom end">
                   <DropdownItem
                     onSelect={() => {
                       setMenuOpen(false);
-                      onDisable();
+                      onEdit();
                     }}
                   >
-                    <RiPauseCircleLine className="size-5 text-foreground-icon-secondary" aria-hidden />
-                    {t("channels.actions.disable")}
+                    <RiPencilLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+                    {t("channels.actions.edit")}
                   </DropdownItem>
-                ) : (
-                  <DropdownItem onSelect={() => void enableChannel()}>
-                    <RiPlayCircleLine className="size-5 text-foreground-icon-secondary" aria-hidden />
-                    {t("channels.actions.enable")}
+                  {channel.enabled ? (
+                    <DropdownItem
+                      onSelect={() => {
+                        setMenuOpen(false);
+                        onDisable();
+                      }}
+                    >
+                      <RiPauseCircleLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+                      {t("channels.actions.disable")}
+                    </DropdownItem>
+                  ) : (
+                    <DropdownItem onSelect={() => void enableChannel()}>
+                      <RiPlayCircleLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+                      {t("channels.actions.enable")}
+                    </DropdownItem>
+                  )}
+                  <DropdownDivider />
+                  <DropdownItem
+                    onSelect={() => {
+                      setMenuOpen(false);
+                      onDelete();
+                    }}
+                    className="text-text-destructive"
+                  >
+                    <RiDeleteBinLine className="size-5" aria-hidden />
+                    {t("channels.actions.delete")}
                   </DropdownItem>
-                )}
-                <DropdownDivider />
-                <DropdownItem
-                  onSelect={() => {
-                    setMenuOpen(false);
-                    onDelete();
-                  }}
-                  className="text-text-destructive"
-                >
-                  <RiDeleteBinLine className="size-5" aria-hidden />
-                  {t("channels.actions.delete")}
-                </DropdownItem>
-              </DropdownPopover>
-            </Dropdown>
+                </DropdownPopover>
+              </Dropdown>
+            )}
           </div>
         )}
       </div>
@@ -491,14 +604,20 @@ function ChannelCard({
               {t("channels.bound.title", { count: boundLinks.length })}
             </span>
             {boundLinks.length === 0 ? (
-              <p className="text-caption-1-regular text-text-tertiary">{t("channels.bound.empty")}</p>
+              <p className="text-caption-1-regular text-text-tertiary">
+                {t(isMcpOrApi ? "channels.card.emptyMcpApi" : "channels.bound.empty")}
+              </p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {boundLinks.map((link) => {
                   const account = accountsById.get(link.account_id);
                   if (!account) return null;
                   const platform = platformsByCode.get(account.platform_code);
-                  const rowBusy = busyKey === `default:${account.id}` || busyKey === `unbind:${account.id}`;
+                  const highRiskBlocked = isMcpOrApi && isHighRiskPlatform(account.platform_code, platforms);
+                  const rowBusy =
+                    busyKey === `pub:${account.id}` ||
+                    busyKey === `col:${account.id}` ||
+                    busyKey === `unbind:${account.id}`;
                   return (
                     <li
                       key={link.account_id}
@@ -506,44 +625,88 @@ function ChannelCard({
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <PlatformMark code={account.platform_code} platform={platform} size="sm" />
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="truncate text-body-2-medium text-text-primary">{account.display_name}</span>
-                          {account.handle && (
-                            <span className="truncate text-caption-1-regular text-text-tertiary">
-                              @{account.handle.replace(/^@/, "")}
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="truncate text-body-2-medium text-text-primary">{account.display_name}</span>
+                            {account.handle && (
+                              <span className="truncate text-caption-1-regular text-text-tertiary">
+                                @{account.handle.replace(/^@/, "")}
+                              </span>
+                            )}
+                            <span className="text-caption-1-regular text-text-tertiary">
+                              {platformName(platform, account.platform_code, locale)}
                             </span>
-                          )}
-                          <span className="text-caption-1-regular text-text-tertiary">
-                            {platformName(platform, account.platform_code, locale)}
-                          </span>
-                          {link.is_default_publish && (
-                            <Chip variant="caption" color="blue">
-                              {t("channels.bound.defaultBadge")}
-                            </Chip>
+                            {link.is_default_publish && (
+                              <Chip variant="caption" color="blue">
+                                {t("channels.bound.defaultBadge")}
+                              </Chip>
+                            )}
+                            {link.is_default_collect && (
+                              <Chip variant="caption" color="cyan">
+                                {t("channels.bound.defaultCollectBadge")}
+                              </Chip>
+                            )}
+                          </div>
+                          {(link.remote_account_id || highRiskBlocked) && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption-1-regular">
+                              {link.remote_account_id && (
+                                <span className="font-mono text-text-tertiary">
+                                  {t("channels.bound.remoteIdLabel", { id: link.remote_account_id })}
+                                </span>
+                              )}
+                              {highRiskBlocked && (
+                                <span className="inline-flex items-center gap-1 text-status-orange-text">
+                                  <RiShieldCheckLine className="size-3.5 shrink-0" aria-hidden />
+                                  {t("channels.bound.highRiskNoPublish")}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {link.is_default_publish ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            disabled={rowBusy}
-                            onClick={() => void setDefault(account, false)}
-                          >
-                            {t("channels.bound.clearDefault")}
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            leadingIcon={RiStarLine}
-                            disabled={rowBusy}
-                            onClick={() => void setDefault(account, true)}
-                          >
-                            {t("channels.bound.setDefault")}
-                          </Button>
-                        )}
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {!highRiskBlocked &&
+                          (link.is_default_publish ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={rowBusy}
+                              onClick={() => void setDefaultPublish(account, false)}
+                            >
+                              {t("channels.bound.clearDefault")}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              leadingIcon={RiStarLine}
+                              disabled={rowBusy}
+                              onClick={() => void setDefaultPublish(account, true)}
+                            >
+                              {t("channels.bound.setDefault")}
+                            </Button>
+                          ))}
+                        {isMcpOrApi &&
+                          (link.is_default_collect ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={rowBusy}
+                              onClick={() => void setDefaultCollect(account, false)}
+                            >
+                              {t("channels.bound.clearDefaultCollect")}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              leadingIcon={RiBarChartLine}
+                              disabled={rowBusy}
+                              onClick={() => void setDefaultCollect(account, true)}
+                            >
+                              {t("channels.bound.setDefaultCollect")}
+                            </Button>
+                          ))}
                         <Button
                           variant="ghost"
                           size="xs"

@@ -59,6 +59,28 @@ function one(code: string, params: Record<string, unknown>, t: Translate): strin
     case "EXTENSION_OFFLINE":
     case "CONTENT_DELETED":
     case "NOT_PUBLISHED":
+    case "INVALID_CHANNEL_CONFIG":
+    case "HIGH_RISK_MCP_PUBLISH_FORBIDDEN":
+    case "MCP_TOOL_NOT_MAPPED":
+    case "MCP_TRANSPORT_DISABLED":
+    case "MCP_URL_BLOCKED":
+    case "INVALID_MCP_URL":
+    case "MCP_REDIRECT_BLOCKED":
+    case "MCP_TOOL_ERROR":
+    case "MCP_PARSE_ERROR":
+    case "MCP_TIMEOUT":
+    case "MCP_TRANSPORT_ERROR":
+    case "MCP_ERROR":
+    case "CREDENTIALS_MISSING":
+    case "AUTH_EXPIRED":
+    case "RATE_LIMITED":
+    case "CONTENT_TYPE_NOT_ALLOWED":
+    case "MEDIA_UPLOAD_FAILED":
+    case "MEDIA_UPLOAD_TIMEOUT":
+    case "THREAD_PARTIAL":
+    case "TIMEOUT":
+    case "NETWORK_ERROR":
+    case "ENCRYPTION_KEY_MISMATCH":
       return t(`targetErrors.${code}`);
     case "VALIDATION_FAILED":
       return t("targetErrors.VALIDATION_FAILED", {
