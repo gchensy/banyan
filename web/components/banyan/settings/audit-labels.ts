@@ -18,12 +18,16 @@ export const AUDIT_ACTIONS = [
   "account.created",
   "account.updated",
   "account.deleted",
+  "account.credentials_set",
+  "account.credentials_deleted",
+  "account.health_checked",
   "account.channel_linked",
   "account.channel_updated",
   "account.channel_unlinked",
   "channel.created",
   "channel.updated",
   "channel.deleted",
+  "channel.checked",
   "channel.pairing_code",
   "channel.paired",
   "content.created",
@@ -66,6 +70,7 @@ export const AUDIT_ACTIONS = [
   "webhook.secret_rotated",
   "webhook.deleted",
   "webhook.tested",
+  "key.rotated",
 ] as const;
 
 export const TARGET_TYPES = [
@@ -82,6 +87,7 @@ export const TARGET_TYPES = [
   "bookmark",
   "wordlist",
   "webhook",
+  "encryption_key",
 ] as const;
 
 /** Action namespaces for `action_prefix` filtering, matching every group in `AUDIT_ACTIONS`. */
@@ -100,17 +106,19 @@ export const ACTION_PREFIXES = [
   "bookmark.",
   "wordlist.",
   "webhook.",
+  "key.",
 ] as const;
 
 export type ActionPrefix = (typeof ACTION_PREFIXES)[number];
 
-/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli`, `desktop` and `extension`). */
+/** `meta.via`: where the actor came in (actors.py `Via`, plus `cli`, `desktop`, `extension` and `reconcile`). */
 export const VIA: Record<string, MessageKey> = {
   ui: "audit.via.ui",
   api: "audit.via.api",
   mcp: "audit.via.mcp",
   desktop: "audit.via.desktop",
   extension: "audit.via.extension",
+  reconcile: "audit.via.reconcile",
   system: "audit.via.system",
   cli: "audit.via.cli",
 };

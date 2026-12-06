@@ -800,6 +800,24 @@ function useDescribe(lookup: Lookup) {
     if (entry.target_type === "user" && (meta.status === "pending" || meta.status === "active" || meta.status === "disabled")) {
       out.push(t("audit.meta.status", { status: t(USER_STATUS[meta.status].label) }));
     }
+    if (
+      entry.target_type === "account" &&
+      (meta.status === "active" || meta.status === "expiring" || meta.status === "expired" || meta.status === "disabled")
+    ) {
+      out.push(t("audit.meta.status", { status: t(`accounts.status.${meta.status}`) }));
+    }
+    if (
+      typeof meta.health_status === "string" &&
+      (meta.health_status === "ok" ||
+        meta.health_status === "degraded" ||
+        meta.health_status === "down" ||
+        meta.health_status === "unknown")
+    ) {
+      out.push(t("audit.meta.health", { status: t(`channels.health.${meta.health_status}`) }));
+    }
+    if (typeof meta.total_rows === "number") {
+      out.push(t("audit.meta.rotatedRows", { count: meta.total_rows }));
+    }
     if (Array.isArray(meta.scopes)) {
       const order = (scope: unknown) => (SCOPES as readonly unknown[]).indexOf(scope);
       const names = [...meta.scopes]
@@ -826,7 +844,12 @@ function useDescribe(lookup: Lookup) {
       out.push(t("audit.meta.unfilled", { fields: names.join(t("common.listSeparator")) }));
     }
     if (typeof meta.kind === "string") {
-      const prefix = entry.target_type === "channel" ? "channels.kind" : "materials.kind";
+      const prefix =
+        entry.target_type === "channel"
+          ? "channels.kind"
+          : entry.target_type === "account"
+            ? "accounts.credentials.kind"
+            : "materials.kind";
       out.push(labelOr(t, `${prefix}.${meta.kind}`, meta.kind));
     }
     if (Array.isArray(meta.fields)) {
