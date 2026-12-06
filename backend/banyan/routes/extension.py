@@ -93,7 +93,7 @@ def task_media(
 
 @router.post("/tasks/{task_id}/filled", response_model=ExtensionTaskOut)
 def task_filled(
-    task_id: uuid.UUID, body: FilledIn, channel_id: ChannelId, session: WriteSession
+    task_id: uuid.UUID, body: FilledIn, channel_id: ChannelId, request: Request, session: WriteSession
 ) -> dict[str, Any]:
     task = extension.report_filled(
         session,
@@ -101,6 +101,7 @@ def task_filled(
         task_id,
         unfilled=body.unfilled,
         tab_url=body.tab_url,
+        ip=client_ip(request),
     )
     session.commit()
     return extension.task_out(task)
@@ -108,10 +109,14 @@ def task_filled(
 
 @router.post("/tasks/{task_id}/failed", response_model=ExtensionTaskOut)
 def task_failed(
-    task_id: uuid.UUID, body: FailedIn, channel_id: ChannelId, session: WriteSession
+    task_id: uuid.UUID, body: FailedIn, channel_id: ChannelId, request: Request, session: WriteSession
 ) -> dict[str, Any]:
     task = extension.report_failed(
-        session, extension.load_channel(session, channel_id), task_id, error=body.error
+        session,
+        extension.load_channel(session, channel_id),
+        task_id,
+        error=body.error,
+        ip=client_ip(request),
     )
     session.commit()
     return extension.task_out(task)
@@ -119,10 +124,14 @@ def task_failed(
 
 @router.post("/tasks/{task_id}/published", response_model=ExtensionTaskOut)
 def task_published(
-    task_id: uuid.UUID, body: PublishedIn, channel_id: ChannelId, session: WriteSession
+    task_id: uuid.UUID, body: PublishedIn, channel_id: ChannelId, request: Request, session: WriteSession
 ) -> dict[str, Any]:
     task = extension.report_published(
-        session, extension.load_channel(session, channel_id), task_id, post_url=body.post_url
+        session,
+        extension.load_channel(session, channel_id),
+        task_id,
+        post_url=body.post_url,
+        ip=client_ip(request),
     )
     session.commit()
     return extension.task_out(task)

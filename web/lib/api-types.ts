@@ -4203,10 +4203,17 @@ export interface operations {
     list_audit_logs_api_v1_audit_logs_get: {
         parameters: {
             query?: {
+                actor_type?: ("user" | "agent" | "system") | null;
                 actor_id?: string | null;
                 action?: string | null;
+                action_prefix?: string | null;
                 target_type?: string | null;
                 target_id?: string | null;
+                job_id?: string | null;
+                /** @description Inclusive lower bound on created_at (ISO 8601) */
+                since?: string | null;
+                /** @description Inclusive upper bound on created_at (ISO 8601) */
+                until?: string | null;
                 limit?: number;
                 offset?: number;
             };

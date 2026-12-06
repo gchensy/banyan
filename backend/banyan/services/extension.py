@@ -262,7 +262,13 @@ def _lock(session: Session, task: ExtensionTask) -> tuple[ExtensionTask, Publish
 
 
 def report_filled(
-    session: Session, channel: Channel, task_id: uuid.UUID, *, unfilled: list[str], tab_url: str | None
+    session: Session,
+    channel: Channel,
+    task_id: uuid.UUID,
+    *,
+    unfilled: list[str],
+    tab_url: str | None,
+    ip: str | None = None,
 ) -> ExtensionTask:
     _seen(channel)
     task, target = _lock(session, _task(session, channel.id, task_id))
@@ -270,23 +276,25 @@ def report_filled(
         return task
     task.state, task.unfilled, task.finished_at = "filled", [str(f)[:40] for f in unfilled][:20], utcnow()
     if target is not None:
-        publishing.extension_filled(session, target, unfilled=task.unfilled, tab_url=_url(tab_url))
+        publishing.extension_filled(session, target, unfilled=task.unfilled, tab_url=_url(tab_url), ip=ip)
     return task
 
 
-def report_failed(session: Session, channel: Channel, task_id: uuid.UUID, *, error: str) -> ExtensionTask:
+def report_failed(
+    session: Session, channel: Channel, task_id: uuid.UUID, *, error: str, ip: str | None = None
+) -> ExtensionTask:
     _seen(channel)
     task, target = _lock(session, _task(session, channel.id, task_id))
     if task.state not in ("queued", "claimed"):
         return task
     task.state, task.error, task.finished_at = "failed", error[:500], utcnow()
     if target is not None:
-        publishing.extension_failed(session, target, error=task.error)
+        publishing.extension_failed(session, target, error=task.error, ip=ip)
     return task
 
 
 def report_published(
-    session: Session, channel: Channel, task_id: uuid.UUID, *, post_url: str
+    session: Session, channel: Channel, task_id: uuid.UUID, *, post_url: str, ip: str | None = None
 ) -> ExtensionTask:
     """The platform navigated to the new post after the person clicked publish: the link is captured
     (audited as ``publish.link_captured``). The person published; the extension only saw the URL."""
@@ -301,7 +309,7 @@ def report_published(
         raise ApiError(409, "INVALID_STATE", "This task cannot be marked published", {"state": task.state})
     task.state, task.post_url, task.finished_at = "published", url, utcnow()
     if target is not None:
-        publishing.extension_published(session, target, post_url=url)
+        publishing.extension_published(session, target, post_url=url, ip=ip)
     return task
 
 
