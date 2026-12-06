@@ -53,7 +53,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        database = db or Database(settings.resolved_database_url)
+        database = db or Database.from_settings(settings)
         app.state.db = database
         if settings.desktop:
             desktop.ensure_local_user(database)  # before the check below: desktop mode has no setup page

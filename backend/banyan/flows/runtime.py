@@ -4,8 +4,8 @@ start-up by ``create_app`` or ``banyan worker``; job handlers only receive the d
 from pathlib import Path
 
 from ..config import Settings
-from ..keys import Keys
-from ..security import Cipher
+from ..crypto import Cipher
+from ..keys import Keys, parse_previous_keys
 
 _data_dir = Path("data")
 _cipher: Cipher | None = None
@@ -15,9 +15,12 @@ def configure(settings: Settings, *, keys: Keys | None = None) -> None:
     global _data_dir, _cipher
     _data_dir = settings.data_dir
     if keys is not None:
-        _cipher = Cipher(keys.encryption_key)
+        _cipher = Cipher.from_keys(keys)
     elif settings.encryption_key:
-        _cipher = Cipher(settings.encryption_key)
+        _cipher = Cipher(
+            settings.encryption_key,
+            previous_keys=parse_previous_keys(settings.encryption_key_previous),
+        )
     else:
         _cipher = None
 

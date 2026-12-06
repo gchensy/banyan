@@ -10,14 +10,14 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from sqlalchemy import CursorResult, delete, exists, func, or_, select, update
+from sqlalchemy import CursorResult, delete, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from .. import audit
 from ..actors import Actor
 from ..clock import utcnow
-from ..db.search import contains_text
+from ..db.search import full_text_search
 from ..errors import ApiError, human_only, not_found
 from ..models import CONTENT_TYPES, Content, ContentVariant, Material, VariantMedia
 from ..platforms.registry import get_platform
@@ -308,7 +308,15 @@ def list_contents(session: Session, actor: Actor, flt: ContentFilter) -> tuple[l
             )
         )
     if flt.q:
-        query = query.where(or_(contains_text(Content.title, flt.q), contains_text(Content.body_md, flt.q)))
+        match = full_text_search(
+            session,
+            Content.id,
+            (Content.title, Content.summary, Content.body_md),
+            flt.q,
+            fts_table="contents_fts",
+        )
+        if match is not None:
+            query = query.where(match)
     if flt.from_idea:
         query = query.where(Content.idea_id.is_not(None))
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0

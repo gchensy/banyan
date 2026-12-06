@@ -10,6 +10,8 @@ safe across threads and processes. Read-only work uses a second engine with ``BE
 analytics never queue behind writers (WAL lets readers run alongside the single writer).
 """
 
+import os
+import shutil
 import sqlite3
 import uuid
 from collections.abc import Mapping, Sequence
@@ -22,12 +24,19 @@ from sqlalchemy import (
     Connection,
     Engine,
     Table,
+    and_,
+    bindparam,
+    column,
     create_engine,
     event,
     exists,
     func,
     literal,
+    literal_column,
+    or_,
     select,
+    table,
+    text,
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
@@ -39,6 +48,13 @@ from sqlalchemy.sql.dml import Insert
 MIN_VERSION = (3, 35, 0)
 BUSY_TIMEOUT_MS = 5000
 BeginMode = Literal["DEFERRED", "IMMEDIATE"]
+
+# FTS5 virtual table definitions: fts_table -> (base_table, indexed_columns).
+FTS_TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "materials_fts": ("materials", ("title", "body")),
+    "contents_fts": ("contents", ("title", "summary", "body_md")),
+    "bookmarks_fts": ("bookmarks", ("title", "excerpt", "author", "hook", "structure", "takeaway")),
+}
 
 
 def check_version() -> None:
@@ -75,8 +91,8 @@ def make_engine(url: str, *, begin: BeginMode = "IMMEDIATE", poolclass: Any = No
     @event.listens_for(engine, "connect")
     def _on_connect(dbapi_connection: sqlite3.Connection, _record: ConnectionPoolEntry) -> None:
         dbapi_connection.isolation_level = None
-        for pragma in pragmas:
-            dbapi_connection.execute(f"PRAGMA {pragma}")
+        for pragma_stmt in pragmas:
+            dbapi_connection.execute(f"PRAGMA {pragma_stmt}")
 
     @event.listens_for(engine, "begin")
     def _on_begin(connection: Connection) -> None:
@@ -88,7 +104,17 @@ def make_engine(url: str, *, begin: BeginMode = "IMMEDIATE", poolclass: Any = No
     return engine
 
 
+def pool_summary(engine: Engine, connection: Connection) -> str:
+    """Human-readable SQLite runtime/pool summary for ``banyan db check``."""
+    pool_cls = type(engine.pool).__name__
+    journal = pragma(connection, "journal_mode")
+    fks = "on" if pragma(connection, "foreign_keys") == 1 else "off"
+    busy = pragma(connection, "busy_timeout")
+    return f"{pool_cls} journal_mode={journal} foreign_keys={fks} busy_timeout={busy}ms (rw+ro engines)"
+
+
 def server_version(connection: Connection) -> str:
+    del connection
     return sqlite3.sqlite_version
 
 
@@ -106,14 +132,78 @@ def json_supported(connection: Connection) -> bool:
         return False
 
 
+def fts5_supported(connection: Connection) -> bool:
+    """Return True if this SQLite build includes FTS5."""
+    try:
+        rows = connection.exec_driver_sql("PRAGMA compile_options").scalars().all()
+        if any(str(opt).upper() == "ENABLE_FTS5" for opt in rows):
+            return True
+        # Some builds register FTS5 dynamically without listing ENABLE_FTS5 in compile_options.
+        loaded = connection.exec_driver_sql("PRAGMA module_list").scalars().all()
+        return any(str(mod).lower() == "fts5" for mod in loaded)
+    except Exception:  # noqa: BLE001 - conservative fallback to LIKE
+        return False
+
+
+def fts_tables_present(connection: Connection) -> tuple[str, ...]:
+    """Return the subset of Banyan's FTS5 virtual tables currently present in the database."""
+    rows = connection.execute(
+        text(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('materials_fts', 'contents_fts', 'bookmarks_fts') "
+            "ORDER BY name"
+        )
+    ).scalars()
+    return tuple(str(name) for name in rows)
+
+
+def fts_table_exists(connection: Connection, fts_table: str) -> bool:
+    if fts_table not in FTS_TABLES:
+        raise ValueError(f"unknown FTS5 table {fts_table!r}")
+    found = connection.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :name"),
+        {"name": fts_table},
+    ).scalar_one_or_none()
+    return found is not None
+
+
+def fts_status(connection: Connection) -> str:
+    if not fts5_supported(connection):
+        return "fts5 unavailable (LIKE fallback)"
+    present = fts_tables_present(connection)
+    expected = tuple(sorted(FTS_TABLES))
+    if present == expected:
+        return f"fts5 ({', '.join(present)})"
+    if present:
+        return f"fts5 partial ({', '.join(present)})"
+    return "fts5 available (pending migration)"
+
+
+def rebuild_fts(connection: Connection) -> dict[str, int]:
+    """Rebuild all present SQLite FTS5 virtual tables from their base tables inside the caller's tx."""
+    counts: dict[str, int] = {}
+    for fts_name, (base_table, cols) in FTS_TABLES.items():
+        if not fts_table_exists(connection, fts_name):
+            continue
+        col_list = ", ".join(cols)
+        coalesced = ", ".join(f"COALESCE({c}, '')" for c in cols)
+        connection.exec_driver_sql(f"DELETE FROM {fts_name}")
+        connection.exec_driver_sql(
+            f"INSERT INTO {fts_name}(rowid, entity_id, {col_list}) "
+            f"SELECT rowid, id, {coalesced} FROM {base_table}"
+        )
+        counts[fts_name] = int(connection.exec_driver_sql(f"SELECT COUNT(*) FROM {fts_name}").scalar() or 0)
+    return counts
+
+
 def upsert_statement(
-    table: Table,
+    table_obj: Table,
     rows: Sequence[Mapping[str, Any]],
     conflict_cols: Sequence[str],
     update_cols: Sequence[str],
     index_where: ColumnElement[bool] | None,
 ) -> Insert:
-    stmt = insert(table).values(list(rows))
+    stmt = insert(table_obj).values(list(rows))
     if update_cols:
         return stmt.on_conflict_do_update(
             index_elements=list(conflict_cols),
@@ -124,11 +214,46 @@ def upsert_statement(
 
 
 def json_array_contains(
-    column: ColumnElement[Any] | QueryableAttribute[Any], value: str
+    column_expr: ColumnElement[Any] | QueryableAttribute[Any], value: str
 ) -> ColumnElement[bool]:
     """``value`` is one of the elements of the JSON array in ``column``."""
-    elements = func.json_each(column).table_valued("value")
+    elements = func.json_each(column_expr).table_valued("value")
     return exists(select(literal(1)).select_from(elements).where(elements.c.value == value))
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def substring_match_any(
+    columns: Sequence[ColumnElement[Any] | QueryableAttribute[Any]], term: str
+) -> ColumnElement[bool]:
+    """Case-insensitive substring match across any of ``columns`` via escaped ``LIKE``."""
+    pattern = f"%{_escape_like(term.lower())}%"
+    return or_(*(func.lower(col).like(pattern, escape="\\") for col in columns))
+
+
+def full_text_match(
+    connection: Connection,
+    id_column: ColumnElement[Any] | QueryableAttribute[Any],
+    columns: Sequence[ColumnElement[Any] | QueryableAttribute[Any]],
+    terms: Sequence[str],
+    *,
+    fts_table: str,
+    tsv_column: str = "search_tsv",
+) -> ColumnElement[bool]:
+    """Match pre-sanitized lowercase ASCII word ``terms`` via FTS5 (falling back to LIKE if absent)."""
+    del tsv_column
+    if fts_table not in FTS_TABLES:
+        raise ValueError(f"unknown FTS5 table {fts_table!r}")
+    if not fts_table_exists(connection, fts_table):
+        return and_(*(substring_match_any(columns, term) for term in terms))
+    match_expr = " ".join(f'"{term}"*' for term in terms)
+    fts_tbl = table(fts_table, column("entity_id"))
+    subquery = select(fts_tbl.c.entity_id).where(
+        literal_column(fts_table).op("MATCH")(bindparam(None, match_expr))
+    )
+    return id_column.in_(subquery)
 
 
 def claim_job(connection: Connection, jobs: Table, worker_id: str, now: datetime) -> uuid.UUID | None:
@@ -172,6 +297,85 @@ def backup_to(engine: Engine, target: Path) -> Path:
     finally:
         raw.close()
     return target
+
+
+def verify_sqlite_file(path: Path) -> str | None:
+    """Verify ``path`` is a valid, intact SQLite Banyan database and return its Alembic revision."""
+    if not path.is_file():
+        raise FileNotFoundError(f"backup file not found: {path}")
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error as error:
+        raise ValueError(f"cannot open SQLite backup {path}: {error}") from error
+    try:
+        check = conn.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise ValueError(f"SQLite integrity check failed for {path}: {check}")
+        has_alembic = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'"
+        ).fetchone()
+        if has_alembic is None:
+            raise ValueError(f"{path} is not a Banyan database (missing alembic_version table)")
+        row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+    except sqlite3.Error as error:
+        raise ValueError(f"invalid SQLite backup {path}: {error}") from error
+    finally:
+        conn.close()
+
+
+def restore_from(
+    source: Path,
+    target_url: str,
+    *,
+    force: bool = False,
+    safety_backup_path: Path | None = None,
+) -> tuple[Path, str | None, Path | None]:
+    """Restore a SQLite snapshot onto ``target_url`` after validating integrity.
+
+    Stop ``banyan serve`` / ``banyan worker`` before restoring so no active WAL writers race with
+    replacing the file. Returns ``(target_path, restored_revision, safety_backup_used)``.
+    """
+    database = make_url(target_url).database
+    if not database or database == ":memory:":
+        raise ValueError("Banyan's SQLite database must be a file, not :memory:")
+    target = Path(database).resolve()
+    source_resolved = source.resolve()
+    if source_resolved == target:
+        raise ValueError("source backup and target database point to the same file")
+
+    revision = verify_sqlite_file(source_resolved)
+    if target.exists() and not force:
+        raise FileExistsError(
+            f"target database {target} already exists; stop Banyan and re-run with --force to replace it"
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    saved_backup: Path | None = None
+    if target.exists() and safety_backup_path is not None:
+        safety_backup_path.parent.mkdir(parents=True, exist_ok=True)
+        existing_engine = make_engine(target_url)
+        try:
+            saved_backup = backup_to(existing_engine, safety_backup_path)
+        finally:
+            existing_engine.dispose()
+
+    staged = target.with_name(f".{target.name}.restore-{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copy2(source_resolved, staged)
+        # Flush copied bytes before atomically replacing target.
+        with staged.open("rb") as handle:
+            os.fsync(handle.fileno())
+        # Remove stale WAL/SHM sidecars from the old database before swapping in the snapshot.
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{target}{suffix}")
+            sidecar.unlink(missing_ok=True)
+        os.replace(staged, target)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+    return target, revision, saved_backup
 
 
 def set_foreign_keys(connection: Connection, enabled: bool) -> None:

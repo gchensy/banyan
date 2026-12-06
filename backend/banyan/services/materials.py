@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
-from sqlalchemy import Float, cast, func, or_, select, update
+from sqlalchemy import Float, cast, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from .. import audit, media
 from ..actors import Actor
 from ..clock import utcnow
 from ..db.base import Database
-from ..db.search import contains_text, json_array_contains
+from ..db.search import full_text_search, json_array_contains
 from ..errors import ApiError, not_found
 from ..ids import new_id
 from ..models import FILE_KINDS, LICENSES, Material
@@ -254,7 +254,15 @@ def list_materials(session: Session, actor: Actor, flt: MaterialFilter) -> tuple
     if tag:  # a blank or bare '#' tag filters nothing rather than matching nothing
         query = query.where(json_array_contains(session, Material.tags, tag[0]))
     if flt.q:
-        query = query.where(or_(contains_text(Material.title, flt.q), contains_text(Material.body, flt.q)))
+        match = full_text_search(
+            session,
+            Material.id,
+            (Material.title, Material.body),
+            flt.q,
+            fts_table="materials_fts",
+        )
+        if match is not None:
+            query = query.where(match)
     if flt.min_width is not None:
         query = query.where(Material.width >= flt.min_width)
     if flt.min_height is not None:
