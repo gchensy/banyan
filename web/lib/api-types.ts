@@ -272,6 +272,52 @@ export interface paths {
         patch: operations["update_account_api_v1_accounts__account_id__patch"];
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Account Credentials
+         * @description Store or rotate encrypted platform credentials (e.g. X API token). Plaintext is never returned.
+         */
+        post: operations["set_account_credentials_api_v1_accounts__account_id__credentials_post"];
+        /**
+         * Delete Account Credentials
+         * @description Physically delete stored credentials for this account (docs/11 §4).
+         */
+        delete: operations["delete_account_credentials_api_v1_accounts__account_id__credentials_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Account Health
+         * @description Check an account's health via its linked api/mcp channel with zero DB session held during I/O.
+         *
+         *     Manual and extension-only accounts are skipped cleanly (docs/04 §4).
+         */
+        post: operations["check_account_health_api_v1_accounts__account_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels": {
         parameters: {
             query?: never;
@@ -284,7 +330,8 @@ export interface paths {
         put?: never;
         /**
          * Create Channel
-         * @description A browser-extension channel and its one-time pairing code (people only: 403 HUMAN_ONLY).
+         * @description Create a browser-extension (member, human-only), MCP (admin-only; stdio is human-only), or API
+         *     (admin-only) channel. HTTP MCP URLs are SSRF-validated outside any database transaction.
          */
         post: operations["create_channel_api_v1_channels_post"];
         delete?: never;
@@ -327,6 +374,26 @@ export interface paths {
          *     keeps working until the new code is used.
          */
         post: operations["new_pairing_code_api_v1_channels__channel_id__pairing_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channel_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Channel
+         * @description Run health check + (for MCP) tool & remote-account discovery with zero DB session held during I/O.
+         */
+        post: operations["check_channel_api_v1_channels__channel_id__check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -805,6 +872,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/publish-targets/{target_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile Target
+         * @description Trigger immediate reconciliation on an ``unknown`` target (zero DB session held during I/O).
+         */
+        post: operations["reconcile_target_api_v1_publish_targets__target_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/publish-targets/{target_id}/resolve": {
         parameters: {
             query?: never;
@@ -1277,6 +1364,10 @@ export interface components {
              */
             account_id: string;
             channel: components["schemas"]["ChannelOut"];
+            /** Remote Account Id */
+            remote_account_id?: string | null;
+            /** Capabilities */
+            capabilities?: string[];
             /** Is Default Publish */
             is_default_publish: boolean;
             /** Is Default Collect */
@@ -1293,6 +1384,39 @@ export interface components {
             is_default_publish?: boolean | null;
             /** Is Default Collect */
             is_default_collect?: boolean | null;
+        };
+        /** AccountCheckOut */
+        AccountCheckOut: {
+            account: components["schemas"]["AccountOut"];
+            /** Checked */
+            checked: boolean;
+            /** Skipped Reason */
+            skipped_reason?: string | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Channel Kind */
+            channel_kind?: ("manual" | "extension" | "mcp" | "api") | null;
+            /**
+             * Previous Status
+             * @enum {string}
+             */
+            previous_status: "active" | "expiring" | "expired" | "disabled";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "expiring" | "expired" | "disabled";
+            /** Health Status */
+            health_status?: ("ok" | "degraded" | "down" | "unknown") | null;
+            /** Error */
+            error?: string | null;
+            /** Capabilities */
+            capabilities?: string[];
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
         };
         /** AccountCreateIn */
         AccountCreateIn: {
@@ -1322,10 +1446,37 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
+        /** AccountCredentialIn */
+        AccountCredentialIn: {
+            /**
+             * Kind
+             * @default api_token
+             * @enum {string}
+             */
+            kind: "api_token" | "oauth";
+            /** Secret */
+            secret: {
+                [key: string]: string;
+            };
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+            /** Expires At */
+            expires_at?: string | null;
+        };
         /** AccountLinkIn */
         AccountLinkIn: {
             /** Account Ids */
             account_ids: string[];
+            /** Remote Account Ids */
+            remote_account_ids?: {
+                [key: string]: string;
+            };
+            /** Is Default Publish */
+            is_default_publish?: boolean | null;
+            /** Is Default Collect */
+            is_default_collect?: boolean | null;
         };
         /** AccountOut */
         AccountOut: {
@@ -1359,6 +1510,21 @@ export interface components {
             is_default: boolean;
             /** Last Verified At */
             last_verified_at: string | null;
+            /**
+             * Has Credentials
+             * @default false
+             */
+            has_credentials: boolean;
+            /** Credential Kind */
+            credential_kind?: ("api_token" | "oauth") | null;
+            /** Credential Meta */
+            credential_meta?: {
+                [key: string]: unknown;
+            } | null;
+            /** Credential Expires At */
+            credential_expires_at?: string | null;
+            /** Credential Rotated At */
+            credential_rotated_at?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1816,23 +1982,74 @@ export interface components {
             /** Metrics Missed */
             metrics_missed: number;
         };
+        /** ChannelCheckOut */
+        ChannelCheckOut: {
+            channel: components["schemas"]["ChannelOut"];
+            /**
+             * Health Status
+             * @enum {string}
+             */
+            health_status: "ok" | "degraded" | "down" | "unknown";
+            /** Health Error */
+            health_error?: string | null;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Rate Limited
+             * @default false
+             */
+            rate_limited: boolean;
+            /** Retry After S */
+            retry_after_s?: number | null;
+            /** Tools */
+            tools?: components["schemas"]["DiscoveredToolOut"][];
+            /** Remote Accounts */
+            remote_accounts?: components["schemas"]["DiscoveredAccountOut"][];
+        };
         /**
          * ChannelCreateIn
-         * @description P2 creates browser-extension channels only; MCP and API channels arrive in P3.
+         * @description Create a browser-extension (any member, human-only), MCP (admin-only), or API (admin-only) channel.
          */
         ChannelCreateIn: {
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "extension";
+            kind: "extension" | "mcp" | "api";
             /** Name */
             name: string;
+            /**
+             * Is Shared
+             * @default false
+             */
+            is_shared: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Config Public */
+            config_public?: {
+                [key: string]: unknown;
+            };
+            /** Config Secrets */
+            config_secrets?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Acknowledge Stdio Risk
+             * @description Required (true) when creating a stdio MCP channel (docs/08 §4.1)
+             * @default false
+             */
+            acknowledge_stdio_risk: boolean;
         };
         /** ChannelCreatedOut */
         ChannelCreatedOut: {
             channel: components["schemas"]["ChannelOut"];
-            pairing: components["schemas"]["PairingOut"];
+            pairing?: components["schemas"]["PairingOut"] | null;
         };
         /** ChannelOut */
         ChannelOut: {
@@ -1872,6 +2089,17 @@ export interface components {
             paired_at?: string | null;
             /** Extension Version */
             extension_version?: string | null;
+            /** Config Public */
+            config_public?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Has Secrets
+             * @default false
+             */
+            has_secrets: boolean;
+            /** Secret Keys */
+            secret_keys?: string[];
         };
         /** ChannelRef */
         ChannelRef: {
@@ -1896,6 +2124,22 @@ export interface components {
             name?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Is Shared */
+            is_shared?: boolean | null;
+            /** Config Public */
+            config_public?: {
+                [key: string]: unknown;
+            } | null;
+            /** Config Secrets */
+            config_secrets?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Acknowledge Stdio Risk
+             * @description Required (true) when changing stdio MCP command/args/secrets or switching to stdio
+             * @default false
+             */
+            acknowledge_stdio_risk: boolean;
         };
         /**
          * CheckOut
@@ -2202,6 +2446,43 @@ export interface components {
             role: "media" | "cover";
             /** Content Types */
             content_types: ("dynamic" | "article" | "video")[];
+        };
+        /** DiscoveredAccountOut */
+        DiscoveredAccountOut: {
+            /** Platform */
+            platform: string;
+            /** Remote Account Id */
+            remote_account_id: string;
+            /** Handle */
+            handle?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Profile Url */
+            profile_url?: string | null;
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "expiring" | "expired" | "unknown";
+            /** Capabilities */
+            capabilities?: string[];
+        };
+        /** DiscoveredToolOut */
+        DiscoveredToolOut: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            };
         };
         /** DueMetrics */
         DueMetrics: {
@@ -4425,6 +4706,101 @@ export interface operations {
             };
         };
     };
+    set_account_credentials_api_v1_accounts__account_id__credentials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountCredentialIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_account_credentials_api_v1_accounts__account_id__credentials_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_account_health_api_v1_accounts__account_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_channels_api_v1_channels_get: {
         parameters: {
             query?: never;
@@ -4591,6 +4967,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PairingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_channel_api_v1_channels__channel_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelCheckOut"];
                 };
             };
             /** @description Validation Error */
@@ -5741,6 +6148,37 @@ export interface operations {
                 "application/json": components["schemas"]["ManualDoneIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_target_api_v1_publish_targets__target_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
