@@ -393,6 +393,17 @@ def _is_reply_or_retweet(tweet: Mapping[str, Any]) -> bool:
     return False
 
 
+def _replied_to_id(tweet: Mapping[str, Any]) -> str | None:
+    refs = tweet.get("referenced_tweets")
+    if isinstance(refs, list):
+        for ref in refs:
+            if isinstance(ref, Mapping) and ref.get("type") == "replied_to":
+                ref_id = ref.get("id")
+                if ref_id is not None and str(ref_id).strip():
+                    return str(ref_id).strip()
+    return None
+
+
 @dataclass(frozen=True)
 class _ResolvedMedia:
     path: Path
@@ -1115,17 +1126,25 @@ class XApiChannel:
     ) -> ReconcileResult:
         """Check recent tweets to confirm whether an ``unknown`` target actually landed on X.
 
-        Requires exact normalized text equality (after HTML-unescape and ``t.co`` expansion) inside
-        the post's publish time window, excludes replies/retweets, and refuses ambiguous multi-matches
-        to avoid false positives.
+        Requires a ``started_at`` timestamp to bound the search window (preventing matches against
+        historical posts), exact normalized text equality (after HTML-unescape and ``t.co``
+        expansion), reply/retweet exclusion for the root tweet, full chained reply verification for
+        threads, and unique matching to avoid false positives.
         """
         creds = self._effective_credentials(target.credentials)
         if creds.auth_mode == "none":
             return ReconcileResult(state="still_unknown", error="Missing X API credentials")
 
+        effective_started = _aware_utc(started_at or target.started_at)
+        if effective_started is None:
+            return ReconcileResult(
+                state="still_unknown",
+                error="started_at is required to reconcile safely without matching historical posts",
+            )
+
         tweets = _extract_thread_texts(target.payload)
-        expected_text = _normalize_x_text(tweets[0])
-        if not expected_text:
+        expected_texts = [_normalize_x_text(t) for t in tweets]
+        if not expected_texts[0]:
             return ReconcileResult(
                 state="still_unknown",
                 error="Cannot safely reconcile an empty tweet body without text",
@@ -1145,19 +1164,16 @@ class XApiChannel:
             user_id = health.account.remote_account_id
             username = username or health.account.handle
 
-        effective_started = _aware_utc(started_at or target.started_at)
-        window_start: datetime | None = None
-        window_end: datetime | None = None
+        window_start = effective_started - timedelta(seconds=DEFAULT_RECONCILE_SKEW_S)
+        window_end = effective_started + timedelta(seconds=self.reconcile_window_s)
+        max_results = max(20, min(100, len(expected_texts) * 3))
         params: dict[str, str] = {
-            "max_results": "20",
+            "max_results": str(max_results),
             "tweet.fields": "created_at,text,entities,referenced_tweets,in_reply_to_user_id",
+            "start_time": window_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
-        if effective_started is not None:
-            window_start = effective_started - timedelta(seconds=DEFAULT_RECONCILE_SKEW_S)
-            window_end = effective_started + timedelta(seconds=self.reconcile_window_s)
-            params["start_time"] = window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        url = f"{self.api_base_url}/2/users/{user_id}/tweets"
+        url = f"{self.api_base_url}/2/users/{quote(user_id, safe='')}/tweets"
         try:
             response = await self._request("GET", url, creds=creds, params=params)
         except httpx.HTTPError as error:
@@ -1176,7 +1192,7 @@ class XApiChannel:
             # X omits "data" when a timeline slice has zero tweets.
             return ReconcileResult(state="not_found", raw=body)
 
-        matches: list[tuple[str, datetime | None, dict[str, Any]]] = []
+        window_tweets: list[tuple[str, datetime, str, dict[str, Any]]] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -1184,34 +1200,85 @@ class XApiChannel:
             raw_text = item.get("text")
             if not tid or not isinstance(raw_text, str):
                 continue
-            if _is_reply_or_retweet(item):
-                continue
             created_at = _parse_x_datetime(item.get("created_at"))
-            if window_start is not None and window_end is not None:
-                if created_at is None or created_at < window_start or created_at > window_end:
-                    continue
+            if created_at is None or created_at < window_start or created_at > window_end:
+                continue
             candidate_text = _normalize_x_text(raw_text, entities=item.get("entities"))
-            if candidate_text == expected_text:
-                matches.append((str(tid).strip(), created_at, item))
+            window_tweets.append((str(tid).strip(), created_at, candidate_text, item))
 
-        if len(matches) == 1:
-            tweet_id, created_at, matched_item = matches[0]
-            return ReconcileResult(
-                state="published",
-                external_id=tweet_id,
-                post_url=_tweet_url(username, tweet_id),
-                published_at=created_at,
-                raw=matched_item,
-            )
+        root_matches = [
+            (tid, created_at, item)
+            for tid, created_at, candidate_text, item in window_tweets
+            if not _is_reply_or_retweet(item) and candidate_text == expected_texts[0]
+        ]
 
-        if len(matches) > 1:
+        if len(root_matches) > 1:
             return ReconcileResult(
                 state="still_unknown",
                 error="Multiple tweets matched within the publish window; resolve manually",
-                raw={"candidate_ids": [m[0] for m in matches]},
+                raw={"candidate_ids": [m[0] for m in root_matches]},
+            )
+        if not root_matches:
+            return ReconcileResult(state="not_found", raw=body)
+
+        root_id, root_created_at, root_item = root_matches[0]
+        root_url = _tweet_url(username, root_id)
+
+        # Single tweet confirmed uniquely.
+        if len(expected_texts) == 1:
+            return ReconcileResult(
+                state="published",
+                external_id=root_id,
+                post_url=root_url,
+                published_at=root_created_at,
+                raw=root_item,
             )
 
-        return ReconcileResult(state="not_found", raw=body)
+        # Multi-tweet thread: every reply must form a unique replied_to chain in the window;
+        # a partially published thread MUST stay still_unknown (never falsely marked published).
+        matched_ids = [root_id]
+        prev_id = root_id
+        for idx, expected_reply in enumerate(expected_texts[1:], start=1):
+            if not expected_reply:
+                return ReconcileResult(
+                    state="still_unknown",
+                    external_id=root_id,
+                    post_url=root_url,
+                    published_at=root_created_at,
+                    error=f"Cannot safely verify empty thread reply {idx}; resolve manually",
+                    raw={"matched_ids": matched_ids, "expected_count": len(expected_texts)},
+                )
+            reply_matches = [
+                tid
+                for tid, _created, candidate_text, item in window_tweets
+                if _replied_to_id(item) == prev_id and candidate_text == expected_reply
+            ]
+            if len(reply_matches) != 1:
+                return ReconcileResult(
+                    state="still_unknown",
+                    external_id=root_id,
+                    post_url=root_url,
+                    published_at=root_created_at,
+                    error=(
+                        f"Thread partially matched ({len(matched_ids)}/{len(expected_texts)} tweets "
+                        "verified); resolve manually"
+                    ),
+                    raw={
+                        "matched_ids": matched_ids,
+                        "expected_count": len(expected_texts),
+                        "missing_index": idx,
+                    },
+                )
+            prev_id = reply_matches[0]
+            matched_ids.append(prev_id)
+
+        return ReconcileResult(
+            state="published",
+            external_id=root_id,
+            post_url=root_url,
+            published_at=root_created_at,
+            raw={"root": root_item, "thread_ids": matched_ids},
+        )
 
     async def cancel(self, handle: str) -> None:
         # X API has no remote draft created in fill(); nothing to withdraw.

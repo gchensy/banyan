@@ -30,6 +30,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -71,7 +72,8 @@ _STDIO_STREAM_LIMIT = 4 * 1024 * 1024  # 4 MiB per JSON-RPC line
 _STDERR_CAPTURE_LIMIT = 8192
 
 # Always blocked even when ``allow_private_network=True`` for local/Docker sidecars:
-# cloud metadata (169.254.169.254), link-local, unspecified, multicast, reserved, NAT64, CGNAT.
+# cloud metadata (169.254.169.254, AWS IPv6 IMDS fd00:ec2::254), link-local, unspecified,
+# multicast, reserved, NAT64, CGNAT.
 _ALWAYS_BLOCKED_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("100.64.0.0/10"),
@@ -81,6 +83,7 @@ _ALWAYS_BLOCKED_NETWORKS = (
     ipaddress.ip_network("::/128"),
     ipaddress.ip_network("64:ff9b::/96"),
     ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("fd00:ec2::254/128"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("fec0::/10"),
     ipaddress.ip_network("ff00::/8"),
@@ -424,12 +427,19 @@ class McpChannelConfig:
         timeout_raw = config_public.get("timeout_s", DEFAULT_MCP_TIMEOUT_S)
         timeout_s = (
             float(timeout_raw)
-            if isinstance(timeout_raw, int | float) and timeout_raw > 0
+            if isinstance(timeout_raw, int | float)
+            and not isinstance(timeout_raw, bool)
+            and math.isfinite(timeout_raw)
+            and timeout_raw > 0
             else DEFAULT_MCP_TIMEOUT_S
         )
 
         conc_raw = config_public.get("max_concurrency", MAX_CHANNEL_CONCURRENCY)
-        max_conc = int(conc_raw) if isinstance(conc_raw, int) and conc_raw >= 1 else MAX_CHANNEL_CONCURRENCY
+        max_conc = (
+            conc_raw
+            if isinstance(conc_raw, int) and not isinstance(conc_raw, bool) and conc_raw >= 1
+            else MAX_CHANNEL_CONCURRENCY
+        )
 
         return cls(
             channel_id=channel_id,
@@ -1144,7 +1154,7 @@ class McpClientChannel:
         self,
         config: McpChannelConfig,
         *,
-        stdio_enabled: bool = True,
+        stdio_enabled: bool | None = None,
         http_client: httpx.AsyncClient | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
         resolver: webhooks_net.Resolver | None = None,
@@ -1152,7 +1162,7 @@ class McpClientChannel:
     ) -> None:
         self.config = config
         self.timeout_s = config.timeout_s
-        self._stdio_enabled = stdio_enabled
+        self._stdio_enabled = (not is_running_in_container()) if stdio_enabled is None else stdio_enabled
         self._http_client = http_client
         self._http_transport = http_transport
         self._resolver = resolver
@@ -1344,12 +1354,34 @@ class McpClientChannel:
         except (McpRpcError, McpClientError) as error:
             return ChannelHealth(status="down", account_status="unknown", error=error.message, raw=error.raw)
 
+    def _check_publish_platform(self, target_platform: str) -> tuple[str, str] | None:
+        """Return ``(error_code, message)`` when publishing is blocked by risk or platform policy."""
+        if _is_high_risk_platform(target_platform):
+            return (
+                "HIGH_RISK_MCP_PUBLISH_FORBIDDEN",
+                f"MCP publishing is forbidden for high-risk platform '{target_platform}' (docs/05 §5.3)",
+            )
+        if self.config.platform is not None:
+            if _is_high_risk_platform(self.config.platform):
+                return (
+                    "HIGH_RISK_MCP_PUBLISH_FORBIDDEN",
+                    f"MCP channel is bound to high-risk platform '{self.config.platform}' "
+                    "and cannot publish (docs/05 §5.3)",
+                )
+            if self.config.platform != target_platform:
+                return (
+                    "PLATFORM_MISMATCH",
+                    f"MCP channel is configured for platform '{self.config.platform}', "
+                    f"not '{target_platform}'",
+                )
+        return None
+
     async def fill(self, target: TargetSnapshot) -> FillResult:
         """Validate safety rules, tool mapping, and media paths locally (no remote mutation)."""
-        if _is_high_risk_platform(target.platform):
-            raise McpSafetyError(
-                f"MCP publishing is forbidden for high-risk platform '{target.platform}' (docs/05 §5.3)"
-            )
+        blocked = self._check_publish_platform(target.platform)
+        if blocked is not None:
+            code, msg = blocked
+            raise McpSafetyError(msg, code=code)
         if self.config.content_types and target.content_type not in self.config.content_types:
             raise ValueError(
                 f"MCP channel does not allow content_type {target.content_type!r} "
@@ -1374,20 +1406,16 @@ class McpClientChannel:
     async def submit(self, target: TargetSnapshot, handle: str | None) -> SubmitResult:
         """Invoke the mapped MCP ``publish`` tool.
 
-        - Refuses ``high``-risk platforms immediately before touching the transport.
+        - Refuses ``high``-risk platforms and platform mismatches immediately before touching transport.
         - Maps transport timeouts, disconnects, HTTP 5xx, and unparseable success responses to
           ``state="unknown"`` so callers NEVER auto-retry.
         - Maps explicit MCP tool errors (``isError: true`` / JSON-RPC error) to ``state="failed"``.
         """
         # Hard safety check (docs/05 §5.3, docs/08 §5.4): never publish to high-risk platforms via MCP.
-        if _is_high_risk_platform(target.platform):
-            return SubmitResult(
-                state="failed",
-                error=(
-                    f"MCP publishing is forbidden for high-risk platform '{target.platform}' (docs/05 §5.3)"
-                ),
-                error_code="HIGH_RISK_MCP_PUBLISH_FORBIDDEN",
-            )
+        blocked = self._check_publish_platform(target.platform)
+        if blocked is not None:
+            code, msg = blocked
+            return SubmitResult(state="failed", error=msg, error_code=code)
 
         if self.config.content_types and target.content_type not in self.config.content_types:
             return SubmitResult(
@@ -1472,8 +1500,25 @@ class McpClientChannel:
                 raw=error.raw,
             )
 
-        if parsed.get("ok") is False or parsed.get("success") is False or parsed.get("status") == "failed":
-            err_msg = _first_str(parsed, "error", "message", "reason") or "MCP publish tool reported failure"
+        post_url = _first_str(parsed, "post_url", "url", "link", "note_url", "video_url", "article_url")
+        external_id = _first_str(
+            parsed, "external_id", "remote_id", "post_id", "bvid", "aid", "note_id", "article_id", "id"
+        )
+        status_lower = str(parsed.get("status") or "").strip().lower()
+        raw_error = parsed.get("error")
+        explicit_failure = (
+            parsed.get("ok") is False
+            or parsed.get("success") is False
+            or status_lower in ("failed", "error", "rejected")
+        )
+        error_without_post = bool(raw_error) and not post_url and not external_id
+        if explicit_failure or error_without_post:
+            if isinstance(raw_error, Mapping):
+                err_msg = _first_str(raw_error, "message", "detail", "reason") or str(raw_error)
+            else:
+                err_msg = (
+                    _first_str(parsed, "error", "message", "reason") or "MCP publish tool reported failure"
+                )
             return SubmitResult(
                 state="failed",
                 error=err_msg,
@@ -1481,10 +1526,6 @@ class McpClientChannel:
                 raw=parsed,
             )
 
-        post_url = _first_str(parsed, "post_url", "url", "link", "note_url", "video_url", "article_url")
-        external_id = _first_str(
-            parsed, "external_id", "remote_id", "post_id", "bvid", "aid", "note_id", "article_id", "id"
-        )
         published_at = _parse_iso_datetime(parsed.get("published_at")) or utcnow()
         return SubmitResult(
             state="success",

@@ -991,7 +991,7 @@ def test_mcp_stdio_end_to_end_and_env_isolation(tmp_path: Path, monkeypatch: pyt
         },
         timeout_s=15.0,
     )
-    ch = McpClientChannel(cfg)
+    ch = McpClientChannel(cfg, stdio_enabled=True)
 
     async def run() -> None:
         tools = await ch.discover_tools()
@@ -1060,7 +1060,7 @@ def test_mcp_stdio_timeout_returns_unknown_and_cleans_up_subprocess(tmp_path: Pa
         tool_map={"publish": "publish_post"},
         timeout_s=0.4,
     )
-    ch = McpClientChannel(cfg, terminate_grace_s=0.5)
+    ch = McpClientChannel(cfg, stdio_enabled=True, terminate_grace_s=0.5)
 
     async def run() -> None:
         res = await ch.submit(_mcp_target(platform="zhihu", content_type="article"), handle="h")
@@ -1459,7 +1459,7 @@ def test_mcp_high_risk_xiaohongshu_refuses_publish_but_allows_collect(tmp_path: 
         },
         timeout_s=10.0,
     )
-    ch = McpClientChannel(cfg)
+    ch = McpClientChannel(cfg, stdio_enabled=True)
 
     async def run() -> None:
         xhs_target = _mcp_target(platform="xiaohongshu", content_type="dynamic")
@@ -1588,7 +1588,7 @@ def test_mcp_stdio_tool_error_returns_definite_failed(tmp_path: Path) -> None:
         tool_map={"publish": "publish_post"},
         timeout_s=10.0,
     )
-    ch = McpClientChannel(cfg)
+    ch = McpClientChannel(cfg, stdio_enabled=True)
 
     async def run() -> None:
         res = await ch.submit(_mcp_target(platform="bilibili", content_type="dynamic"), handle="h")
@@ -1648,3 +1648,252 @@ def test_x_video_processing_failed_aborts_before_posting(tmp_path: Path) -> None
             assert tweet_posted is False
 
     asyncio.run(run())
+
+
+def test_x_reconcile_partial_thread_never_marks_published_and_complete_thread_matches() -> None:
+    started = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+    target = _x_target(body="1/3 Root", thread=["2/3 Middle", "3/3 Final"], started_at=started)
+
+    async def run() -> None:
+        # Partial thread (root + reply 1 landed, reply 2 missing) MUST stay still_unknown, NEVER published.
+        def partial_handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "302",
+                            "text": "2/3 Middle",
+                            "created_at": "2026-12-05T10:00:15Z",
+                            "referenced_tweets": [{"type": "replied_to", "id": "301"}],
+                        },
+                        {
+                            "id": "301",
+                            "text": "1/3 Root",
+                            "created_at": "2026-12-05T10:00:10Z",
+                        },
+                    ]
+                },
+            )
+
+        async with XApiChannel({"bearer_token": "tok"}, transport=httpx.MockTransport(partial_handler)) as ch:
+            res = await ch.reconcile(target)
+            assert res.state == "still_unknown"
+            assert res.external_id == "301"
+            assert res.post_url == "https://x.com/alice/status/301"
+            assert res.raw["matched_ids"] == ["301", "302"]
+            assert res.raw["missing_index"] == 2
+
+        # Complete chained 3-tweet thread -> confirmed published.
+        def complete_handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "303",
+                            "text": "3/3 Final",
+                            "created_at": "2026-12-05T10:00:20Z",
+                            "referenced_tweets": [{"type": "replied_to", "id": "302"}],
+                        },
+                        {
+                            "id": "302",
+                            "text": "2/3 Middle",
+                            "created_at": "2026-12-05T10:00:15Z",
+                            "referenced_tweets": [{"type": "replied_to", "id": "301"}],
+                        },
+                        {
+                            "id": "301",
+                            "text": "1/3 Root",
+                            "created_at": "2026-12-05T10:00:10Z",
+                        },
+                    ]
+                },
+            )
+
+        async with XApiChannel(
+            {"bearer_token": "tok"}, transport=httpx.MockTransport(complete_handler)
+        ) as ch:
+            res = await ch.reconcile(target)
+            assert res.state == "published"
+            assert res.external_id == "301"
+            assert res.post_url == "https://x.com/alice/status/301"
+            assert res.raw["thread_ids"] == ["301", "302", "303"]
+
+    asyncio.run(run())
+
+
+def test_x_reconcile_requires_started_at_and_urlencodes_user_id() -> None:
+    seen_paths: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_paths.append(req.url.raw_path.decode("ascii"))
+        return httpx.Response(200, json={"data": []})
+
+    async def run() -> None:
+        async with XApiChannel({"bearer_token": "tok"}, transport=httpx.MockTransport(handler)) as ch:
+            # Missing started_at fails closed without touching network.
+            res = await ch.reconcile(_x_target(body="Hello", started_at=None))
+            assert res.state == "still_unknown"
+            assert res.error and "started_at" in res.error
+            assert seen_paths == []
+
+            # user_id is percent-encoded in URL path.
+            started = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+            res2 = await ch.reconcile(
+                _x_target(body="Hello", remote_account_id="id/with space", started_at=started)
+            )
+            assert res2.state == "not_found"
+            assert seen_paths[0].startswith("/2/users/id%2Fwith%20space/tweets?")
+
+    asyncio.run(run())
+
+
+def test_mcp_stdio_disabled_by_default_in_container_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = _write_stdio_mock_mcp_server(tmp_path)
+    monkeypatch.setenv("BANYAN_DISABLE_STDIO_MCP", "1")
+    cfg = McpChannelConfig(
+        channel_id=f"stdio-env-guard-{uuid.uuid4()}",
+        transport="stdio",
+        command=sys.executable,
+        args=(str(script),),
+        tool_map={"publish": "publish_post"},
+    )
+    # Default stdio_enabled=None must pick up is_running_in_container().
+    ch = McpClientChannel(cfg)
+
+    async def run() -> None:
+        with pytest.raises(McpTransportDisabledError):
+            await ch.discover_tools()
+        res = await ch.submit(_mcp_target(platform="zhihu", content_type="article"), handle="h")
+        assert res.state == "failed"
+        assert res.error_code == "MCP_TRANSPORT_DISABLED"
+        assert ch.last_stdio_pid is None
+
+    asyncio.run(run())
+
+
+def test_mcp_submit_error_payloads_and_config_platform_guards() -> None:
+    error_payloads: list[dict[str, Any]] = [
+        {"status": "error", "message": "captcha required"},
+        {"status": "FAILED", "reason": "blocked"},
+        {"status": "rejected", "message": "policy violation"},
+        {"error": "rate limited"},
+        {"error": {"message": "nested error"}},
+    ]
+    current_payload: list[dict[str, Any]] = [{}]
+    call_count = 0
+
+    class MockRpcTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            nonlocal call_count
+            body = json.loads(request.content)
+            method = body.get("method")
+            req_id = body.get("id")
+            if method == "notifications/initialized":
+                return httpx.Response(202)
+            if method == "initialize":
+                return httpx.Response(
+                    200, json={"jsonrpc": "2.0", "id": req_id, "result": {"capabilities": {}}}
+                )
+            if method == "tools/call":
+                call_count += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {"content": [{"type": "text", "text": json.dumps(current_payload[0])}]},
+                    },
+                )
+            return httpx.Response(404)
+
+    public_resolver = lambda _h, _p: [ipaddress.IPv4Address("93.184.216.34")]  # noqa: E731
+
+    async def run() -> None:
+        # 1. All error payload variants map to state="failed", never false success.
+        cfg = McpChannelConfig(
+            channel_id=f"err-payload-{uuid.uuid4()}",
+            transport="http",
+            url="https://mcp.example.com/rpc",
+            platform="bilibili",
+            tool_map={"publish": "pub"},
+        )
+        ch = McpClientChannel(cfg, http_transport=MockRpcTransport(), resolver=public_resolver)
+        for payload in error_payloads:
+            current_payload[0] = payload
+            res = await ch.submit(_mcp_target(platform="bilibili", content_type="dynamic"), handle="h")
+            assert res.state == "failed", f"expected failed for {payload!r}, got {res!r}"
+            assert res.error_code == "CHANNEL_REFUSED"
+
+        # 2. High-risk config.platform (xiaohongshu) refuses publishing even if target says bilibili.
+        before = call_count
+        xhs_cfg = McpChannelConfig(
+            channel_id=f"xhs-cfg-{uuid.uuid4()}",
+            transport="http",
+            url="https://mcp.example.com/rpc",
+            platform="xiaohongshu",
+            tool_map={"publish": "pub"},
+        )
+        xhs_ch = McpClientChannel(xhs_cfg, http_transport=MockRpcTransport(), resolver=public_resolver)
+        with pytest.raises(McpSafetyError) as exc:
+            await xhs_ch.fill(_mcp_target(platform="bilibili", content_type="dynamic"))
+        assert exc.value.code == "HIGH_RISK_MCP_PUBLISH_FORBIDDEN"
+        res_xhs = await xhs_ch.submit(_mcp_target(platform="bilibili", content_type="dynamic"), handle="h")
+        assert res_xhs.state == "failed"
+        assert res_xhs.error_code == "HIGH_RISK_MCP_PUBLISH_FORBIDDEN"
+
+        # 3. Mismatched config.platform (bilibili vs zhihu) refuses before touching transport.
+        with pytest.raises(McpSafetyError) as exc_mm:
+            await ch.fill(_mcp_target(platform="zhihu", content_type="article"))
+        assert exc_mm.value.code == "PLATFORM_MISMATCH"
+        res_mm = await ch.submit(_mcp_target(platform="zhihu", content_type="article"), handle="h")
+        assert res_mm.state == "failed"
+        assert res_mm.error_code == "PLATFORM_MISMATCH"
+        assert call_count == before
+
+    asyncio.run(run())
+
+
+def test_base_snapshot_repr_redacts_secrets_and_mcp_hardening() -> None:
+    snap = TargetSnapshot(
+        target_id=uuid.uuid4(),
+        platform="x",
+        content_type="dynamic",
+        payload={"body": "hi"},
+        channel_secrets={"token": "top-secret-channel"},
+        credentials={"bearer_token": "top-secret-bearer"},
+    )
+    acct_req = AccountCollectRequest(
+        platform="x",
+        channel_secrets={"env": {"K": "top-secret-env"}},
+        credentials={"api_secret": "top-secret-api"},
+    )
+    post_req = PostCollectRequest(
+        platform="x",
+        remote_id="1",
+        channel_secrets={"headers": {"Authorization": "top-secret-hdr"}},
+        credentials={"access_token_secret": "top-secret-at"},
+    )
+    for obj in (snap, acct_req, post_req):
+        assert "top-secret-" not in repr(obj)
+
+    # AWS EC2 IPv6 IMDS (fd00:ec2::254) is blocked even when allow_private_network=True.
+    with pytest.raises(McpUrlError):
+        validate_mcp_url("http://[fd00:ec2::254]/latest/meta-data/", allow_private_network=True)
+
+    # Non-finite / bool numeric config values fall back to safe defaults.
+    for bad_timeout in (True, False, float("inf"), float("-inf"), float("nan"), -5, 0):
+        cfg = McpChannelConfig.from_channel_dicts(
+            "cfg-num",
+            {
+                "transport": "http",
+                "url": "https://mcp.example.com/rpc",
+                "timeout_s": bad_timeout,
+                "max_concurrency": True,
+            },
+        )
+        assert cfg.timeout_s == 120.0
+        assert cfg.max_concurrency == 2

@@ -45,8 +45,8 @@ class TargetSnapshot:
     account_handle: str | None = None
     remote_account_id: str | None = None
     channel_config: dict[str, Any] = field(default_factory=dict)
-    channel_secrets: dict[str, Any] = field(default_factory=dict)
-    credentials: dict[str, Any] = field(default_factory=dict)
+    channel_secrets: dict[str, Any] = field(default_factory=dict, repr=False)
+    credentials: dict[str, Any] = field(default_factory=dict, repr=False)
     media_paths: dict[str, str] = field(default_factory=dict)
     data_dir: str | None = None
     started_at: datetime | None = None
@@ -184,8 +184,8 @@ class AccountCollectRequest:
     remote_account_id: str | None = None
     account_handle: str | None = None
     channel_config: dict[str, Any] = field(default_factory=dict)
-    channel_secrets: dict[str, Any] = field(default_factory=dict)
-    credentials: dict[str, Any] = field(default_factory=dict)
+    channel_secrets: dict[str, Any] = field(default_factory=dict, repr=False)
+    credentials: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -198,8 +198,8 @@ class PostCollectRequest:
     remote_account_id: str | None = None
     account_handle: str | None = None
     channel_config: dict[str, Any] = field(default_factory=dict)
-    channel_secrets: dict[str, Any] = field(default_factory=dict)
-    credentials: dict[str, Any] = field(default_factory=dict)
+    channel_secrets: dict[str, Any] = field(default_factory=dict, repr=False)
+    credentials: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 class SubmitOutcomeUnknown(Exception):
