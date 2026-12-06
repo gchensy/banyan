@@ -178,7 +178,7 @@ export function AccountCredentialsModal({
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.code === "INVALID_CREDENTIALS") {
-        setError(err.message || t("accounts.credentials.invalidError"));
+        setError(t("accounts.credentials.invalidError"));
       } else {
         setError(errorMessage(err, t));
       }
@@ -188,14 +188,14 @@ export function AccountCredentialsModal({
   }
 
   return (
-    <>
-      <Modal
-        isOpen
-        onClose={onClose}
-        title={t("accounts.credentials.title", { name: account.display_name })}
-        description={t("accounts.credentials.description")}
-        wide
-      >
+    <Modal
+      isOpen
+      onClose={onClose}
+      title={t("accounts.credentials.title", { name: account.display_name })}
+      description={t("accounts.credentials.description")}
+      dismissable={!confirmDelete}
+      wide
+    >
         {account.has_credentials && (
           <section className="flex flex-col gap-3 rounded-2xl bg-background-secondary-default p-4 dark:bg-background-tertiary-default">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -399,23 +399,22 @@ export function AccountCredentialsModal({
             </Button>
           </div>
         </form>
-      </Modal>
 
-      <ConfirmDelete
-        isOpen={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title={t("accounts.credentials.deleteTitle", { name: account.display_name })}
-        description={t("accounts.credentials.deleteBody")}
-        confirmLabel={t("common.delete")}
-        onConfirm={async () => {
-          await api(`/accounts/${encodeURIComponent(account.id)}/credentials`, { method: "DELETE" });
-          clearSecrets();
-          await client.invalidateQueries({ queryKey: keys.accounts });
-          await client.invalidateQueries({ queryKey: keys.overview });
-          notify(t("accounts.credentials.deleted"));
-          onClose();
-        }}
-      />
-    </>
+        <ConfirmDelete
+          isOpen={confirmDelete}
+          onClose={() => setConfirmDelete(false)}
+          title={t("accounts.credentials.deleteTitle", { name: account.display_name })}
+          description={t("accounts.credentials.deleteBody")}
+          confirmLabel={t("common.delete")}
+          onConfirm={async () => {
+            await api(`/accounts/${encodeURIComponent(account.id)}/credentials`, { method: "DELETE" });
+            clearSecrets();
+            await client.invalidateQueries({ queryKey: keys.accounts });
+            await client.invalidateQueries({ queryKey: keys.overview });
+            notify(t("accounts.credentials.deleted"));
+            onClose();
+          }}
+        />
+      </Modal>
   );
 }

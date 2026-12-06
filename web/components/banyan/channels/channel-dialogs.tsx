@@ -94,7 +94,7 @@ export function EditChannelModal({
     if (channel.kind !== "mcp") return false;
     if (mcpDraft.secretsMode === "clear") return channel.has_secrets;
     if (mcpDraft.secretsMode === "replace") {
-      return mcpDraft.secretRows.some((r) => r.key.trim() || r.value.trim());
+      return channel.has_secrets || mcpDraft.secretRows.some((r) => r.key.trim() || r.value.trim());
     }
     return false;
   }, [channel.kind, channel.has_secrets, mcpDraft.secretsMode, mcpDraft.secretRows]);

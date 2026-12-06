@@ -296,7 +296,12 @@ export function CreateChannelModal({
           {kind !== "extension" && <SharedChannelField value={isShared} onChange={setIsShared} />}
 
           {kind === "mcp" && (
-            <McpConfigFields draft={mcpDraft} onChange={setMcpDraft} platforms={platforms} requireStdioAck />
+            <McpConfigFields
+              draft={mcpDraft}
+              onChange={setMcpDraft}
+              platforms={platforms}
+              requireStdioAck={mcpDraft.transport === "stdio"}
+            />
           )}
 
           {kind === "api" && <ApiConfigFields draft={apiDraft} onChange={setApiDraft} />}

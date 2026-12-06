@@ -22,6 +22,7 @@ import { formatDateTime } from "@/lib/format";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { useI18n } from "@/lib/i18n/provider";
 import {
+  CONTENT_TYPES,
   keys,
   platformName,
   type Account,
@@ -239,10 +240,26 @@ export function ChannelCheckPanel({
   const tools = result?.tools ?? [];
   const remoteAccounts = result?.remote_accounts ?? [];
 
-  const availableSlots = useMemo(
-    () => MAPPABLE_SLOTS.filter((slot) => !(highRiskChannel && slot.isPublish)),
-    [highRiskChannel],
-  );
+  const availableSlots = useMemo(() => {
+    const slots: { key: string; label: string }[] = MAPPABLE_SLOTS.filter(
+      (slot) => !(highRiskChannel && slot.isPublish),
+    ).map((slot) => ({ key: slot.key, label: t(slot.labelKey) }));
+
+    if (!highRiskChannel) {
+      const configuredObj = configuredPlatform
+        ? platforms.find((p) => p.code === configuredPlatform)
+        : undefined;
+      const supportedSet = configuredObj ? new Set(Object.keys(configuredObj.content_types)) : null;
+      for (const ct of CONTENT_TYPES) {
+        if (supportedSet && !supportedSet.has(ct)) continue;
+        slots.push({
+          key: `publish:${ct}`,
+          label: t("channels.config.toolSlotPublishType", { type: t(`contentType.${ct}`), code: ct }),
+        });
+      }
+    }
+    return slots;
+  }, [highRiskChannel, configuredPlatform, platforms, t]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -318,6 +335,12 @@ export function ChannelCheckPanel({
               <ul className="flex flex-col gap-2">
                 {tools.map((tool) => {
                   const mappedSlot = slotOfTool(tool.name);
+                  const knownSlot = mappedSlot === NONE_SLOT || availableSlots.some((slot) => slot.key === mappedSlot);
+                  const slotOptions = [
+                    { id: NONE_SLOT, label: t("channels.check.mapNone") },
+                    ...availableSlots.map((slot) => ({ id: slot.key, label: slot.label })),
+                    ...(!knownSlot ? [{ id: mappedSlot, label: mappedSlot }] : []),
+                  ];
                   return (
                     <li
                       key={tool.name}
@@ -337,13 +360,7 @@ export function ChannelCheckPanel({
                         aria-label={t("channels.check.mapAs")}
                         value={mappedSlot}
                         onChange={(slot) => assignToolToSlot(tool.name, slot)}
-                        options={[
-                          { id: NONE_SLOT, label: t("channels.check.mapNone") },
-                          ...availableSlots.map((slot) => ({
-                            id: slot.key,
-                            label: t(slot.labelKey),
-                          })),
-                        ]}
+                        options={slotOptions}
                       />
                     </li>
                   );
@@ -502,6 +519,9 @@ function DiscoveredAccountRow({
           profile_url: remote.profile_url ?? null,
         },
       });
+      // Refresh accounts right away so even if linking below fails (e.g. 409 REMOTE_ACCOUNT_ALREADY_LINKED),
+      // the newly created local account appears in the selector instead of retrying POST /accounts.
+      await client.invalidateQueries({ queryKey: keys.accounts });
       await api(`/channels/${encodeURIComponent(channel.id)}/accounts`, {
         method: "POST",
         body: {
@@ -511,7 +531,6 @@ function DiscoveredAccountRow({
           is_default_collect: defaultCollect,
         },
       });
-      await client.invalidateQueries({ queryKey: keys.accounts });
       await client.invalidateQueries({ queryKey: keys.accountChannelsAll });
       await client.invalidateQueries({ queryKey: keys.channels });
       notify(t("channels.check.createdAndBoundSuccess", { account: created.display_name }));

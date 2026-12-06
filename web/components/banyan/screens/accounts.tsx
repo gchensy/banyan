@@ -346,12 +346,14 @@ function AccountRow({
         if (result.status === "expired") notify(t("accounts.health.checkedExpired"), "info");
         else if (result.status === "expiring") notify(t("accounts.health.checkedExpiring"), "info");
         else notify(t("accounts.health.checkedUnknown"), "info");
-      } else if (result.status === "active") {
-        notify(t("accounts.health.checkedActive"));
-      } else if (result.status === "expiring") {
-        notify(t("accounts.health.checkedExpiring"), "info");
       } else if (result.status === "expired") {
         notify(t("accounts.health.checkedExpired"), "info");
+      } else if (result.status === "expiring") {
+        notify(t("accounts.health.checkedExpiring"), "info");
+      } else if (result.health_status === "unknown" || result.health_status === "down") {
+        notify(t("accounts.health.checkedUnknown"), "info");
+      } else if (result.status === "active") {
+        notify(t("accounts.health.checkedActive"));
       } else {
         notify(t("accounts.health.checkedUnknown"), "info");
       }

@@ -100,6 +100,20 @@ export function isHighRiskPlatform(platformCode: string | null | undefined, plat
   return entry ? entry.risk_level === "high" : platformCode === "xiaohongshu";
 }
 
+/** Drop content types that are disallowed for high-risk platforms or unsupported by the chosen platform. */
+export function filterContentTypesForPlatform(
+  contentTypes: readonly ContentType[],
+  platformCode: string | null | undefined,
+  platforms: readonly Platform[],
+): ContentType[] {
+  if (isHighRiskPlatform(platformCode, platforms)) return [];
+  if (!platformCode) return [...contentTypes];
+  const entry = platforms.find((p) => p.code === platformCode);
+  if (!entry) return [...contentTypes];
+  const supported = new Set(Object.keys(entry.content_types));
+  return contentTypes.filter((ct) => supported.has(ct));
+}
+
 export function channelConfiguredPlatform(channel: Pick<Channel, "kind" | "config_public">): string | null {
   if (channel.kind === "api") return "x";
   if (channel.kind === "mcp") {
@@ -173,7 +187,8 @@ export function buildMcpConfigPublic(
 
   const highRisk = isHighRiskPlatform(draft.platform, platforms);
   if (draft.platform) config.platform = draft.platform;
-  if (draft.contentTypes.length > 0) config.content_types = draft.contentTypes;
+  const allowedContentTypes = filterContentTypesForPlatform(draft.contentTypes, draft.platform, platforms);
+  if (allowedContentTypes.length > 0) config.content_types = allowedContentTypes;
 
   const toolMap: Record<string, string> = {};
   for (const [key, value] of Object.entries(draft.toolMap)) {
@@ -239,6 +254,7 @@ export function buildSecretsPayload(
 
   const nonEmpty = rows.filter((row) => row.key.trim() || row.value.trim());
   if (nonEmpty.length === 0) {
+    if (hasExisting) return { ok: false, errorKey: "channels.config.secretsIncomplete" };
     return { ok: true, include: false, secrets: null };
   }
   const map: Record<string, string> = {};
@@ -486,7 +502,13 @@ export function McpConfigFields({
           label={t("channels.config.platformLabel")}
           hint={t("channels.config.platformHint")}
           value={draft.platform || ANY_PLATFORM}
-          onChange={(value) => patch({ platform: value === ANY_PLATFORM ? "" : value })}
+          onChange={(value) => {
+            const nextPlatform = value === ANY_PLATFORM ? "" : value;
+            patch({
+              platform: nextPlatform,
+              contentTypes: filterContentTypesForPlatform(draft.contentTypes, nextPlatform, platforms),
+            });
+          }}
           options={[
             { id: ANY_PLATFORM, label: t("channels.config.platformAny") },
             ...platforms.map((p) => ({
@@ -663,7 +685,7 @@ export function McpConfigFields({
             return (
               <Checkbox
                 key={ct}
-                isSelected={draft.contentTypes.includes(ct)}
+                isSelected={!highRisk && !unsupported && draft.contentTypes.includes(ct)}
                 isDisabled={highRisk || unsupported}
                 onChange={(checked) => toggleContentType(ct, checked)}
               >
