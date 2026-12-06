@@ -11,6 +11,7 @@ import {
   RiLoader4Line,
   RiPencilLine,
   RiPlugLine,
+  RiRefreshLine,
   RiSendPlaneLine,
   RiWifiOffLine,
 } from "@remixicon/react";
@@ -39,7 +40,7 @@ import { forgetCopiedSteps, ManualPackage, packageOf } from "./manual-package";
 import { MetricsPanel } from "./metrics-panel";
 import { RescheduleTargetModal } from "./reschedule-modal";
 
-type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve" | "auto-submit";
+type Action = "confirm" | "cancel" | "retry" | "manual-done" | "resolve" | "reconcile" | "auto-submit";
 
 /** Log events the backend writes (services/publishing.py); an unknown one shows as written. */
 const EVENTS = new Set([
@@ -56,6 +57,7 @@ const EVENTS = new Set([
   "success",
   "failed",
   "unknown",
+  "reconcile",
   "cancelled",
   "retry",
   "rescheduled",
@@ -86,6 +88,18 @@ function detailText(detail: unknown, t: ReturnType<typeof useI18n>["t"], locale:
         .map((f) => (KNOWN_UNFILLED_FIELDS.has(f) ? t(`publish.extensionFilled.field.${f}` as MessageKey) : f));
       if (names.length > 0) return t("publish.timeline.unfilled", { fields: names.join(t("common.listSeparator")) });
     }
+    if (obj.state === "published" || obj.state === "not_found" || obj.state === "still_unknown") {
+      const stateLabel =
+        obj.state === "published"
+          ? t("publish.timeline.reconcilePublished")
+          : obj.state === "not_found"
+            ? t("publish.timeline.reconcileNotFound")
+            : t("publish.timeline.reconcileStillUnknown");
+      const parts = [stateLabel];
+      if (typeof obj.round === "number") parts.push(t("publish.timeline.reconcileRound", { round: obj.round }));
+      if (typeof obj.error === "string" && obj.error) parts.push(obj.error);
+      return parts.join(" · ");
+    }
     return Object.entries(obj)
       .map(([key, value]) => `${key}: ${String(value)}`)
       .join(", ");
@@ -111,6 +125,7 @@ export function TargetCard({
   const notify = useNotice();
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const [notPublished, setNotPublished] = useState(false);
   const [rescheduling, setRescheduling] = useState(false);
   const pkg = packageOf(target.payload);
@@ -139,7 +154,13 @@ export function TargetCard({
     (isExtension ||
       target.error_code === "EXTENSION_OFFLINE" ||
       target.error_code === "CHANNEL_DOWN" ||
-      target.error_code === "CHANNEL_DISABLED");
+      target.error_code === "CHANNEL_DISABLED" ||
+      target.error_code === "INVALID_CHANNEL_CONFIG" ||
+      target.error_code === "MCP_TOOL_NOT_MAPPED" ||
+      target.error_code === "MCP_TRANSPORT_DISABLED" ||
+      target.error_code === "MCP_URL_BLOCKED" ||
+      target.error_code === "HIGH_RISK_MCP_PUBLISH_FORBIDDEN");
+  const canReconcile = target.channel?.kind === "api" || target.channel?.kind === "mcp";
   const profile =
     platform && target.account.handle
       ? platform.profile_url_template.replace("{handle}", encodeURIComponent(target.account.handle.replace(/^@/, "")))
@@ -160,6 +181,40 @@ export function TargetCard({
         err instanceof ApiError && err.code === "STALE_PAYLOAD" ? t("publish.target.stale") : errorMessage(err, t),
       );
       return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function reconcileNow() {
+    setBusy("reconcile");
+    setError(null);
+    setReconcileNote(null);
+    try {
+      const updated = await api<Target>(`/publish-targets/${encodeURIComponent(target.id)}/reconcile`, {
+        method: "POST",
+        body: {},
+      });
+      onChange(updated);
+      if (updated.state === "success") {
+        notify(t("publish.unknown.reconcilePublished"));
+      } else {
+        const latest = [...updated.logs].reverse().find((entry) => entry.event === "reconcile");
+        const detail =
+          latest?.detail && typeof latest.detail === "object"
+            ? (latest.detail as { state?: unknown; error?: unknown })
+            : null;
+        const message =
+          detail?.state === "not_found"
+            ? t("publish.unknown.reconcileNotFound")
+            : typeof detail?.error === "string" && detail.error
+              ? t("publish.unknown.reconcileStillUnknownDetail", { error: detail.error })
+              : t("publish.unknown.reconcileStillUnknown");
+        setReconcileNote(message);
+        notify(message, "info");
+      }
+    } catch (err) {
+      setError(errorMessage(err, t));
     } finally {
       setBusy(null);
     }
@@ -416,16 +471,39 @@ export function TargetCard({
               {t("publish.unknown.check", { platform: name })}
             </a>
           )}
+          {canReconcile && (
+            <div className="flex flex-col gap-1.5 rounded-xl bg-background-primary-default/80 p-3 text-text-primary dark:bg-background-tertiary-default/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-caption-1-regular text-text-secondary">{t("publish.unknown.reconcileHint")}</span>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="secondary"
+                  leadingIcon={busy === "reconcile" ? RiLoader4Line : RiRefreshLine}
+                  disabled={busy !== null}
+                  onClick={() => void reconcileNow()}
+                >
+                  {busy === "reconcile" ? t("publish.unknown.reconciling") : t("publish.unknown.reconcile")}
+                </Button>
+              </div>
+              {reconcileNote && (
+                <p role="status" className="text-caption-1-medium text-status-orange-text">
+                  {reconcileNote}
+                </p>
+              )}
+            </div>
+          )}
           <ResolveForm busy={busy === "resolve"} onPublished={(url, when) => act("resolve", { outcome: "success", post_url: url, ...(when ? { published_at: when } : {}) })} />
-          <Button
-            size="small"
-            variant="secondary"
-            className="self-start"
-            disabled={busy !== null}
-            onClick={() => setNotPublished(true)}
-          >
-            {t("publish.unknown.notPublished")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy !== null}
+              onClick={() => setNotPublished(true)}
+            >
+              {t("publish.unknown.notPublished")}
+            </Button>
+          </div>
           <FormError message={error} />
         </div>
       )}
