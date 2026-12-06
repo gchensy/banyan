@@ -23,6 +23,7 @@ from .routes import (
     extension,
     health,
     ideas,
+    imports,
     materials,
     metrics,
     platforms,
@@ -41,6 +42,7 @@ MIB = 1024 * 1024
 # Request bodies are capped before they are read: JSON bodies are small, and an upload may be the
 # configured file limit plus room for the multipart envelope and form fields (docs/11 §8).
 JSON_BODY_LIMIT = MIB
+CSV_UPLOAD_LIMIT = 10 * MIB
 MULTIPART_OVERHEAD = 64 * 1024
 
 
@@ -118,6 +120,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         materials.router,
         prefix=API_PREFIX,
         max_body_size=settings.max_upload_mb * MIB + MULTIPART_OVERHEAD,
+    )
+    app.include_router(
+        imports.router,
+        prefix=API_PREFIX,
+        max_body_size=CSV_UPLOAD_LIMIT + MULTIPART_OVERHEAD,
     )
     # Paths no route claims fall through to the exported UI, on the same port (docs/10 §10).
     webui.install(app, settings)

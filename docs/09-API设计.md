@@ -37,8 +37,9 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD；`PATCH` 里的 `is_default` 设为该平台的默认账号（同平台其他账号自动取消）。响应含安全凭据摘要字段（`has_credentials`、`credential_kind`、`credential_meta`、`credential_expires_at`、`credential_rotated_at`，永不返回明文）。`DELETE` 软删除账号并**立即物理删除** `account_credentials` 与 `account_channels`（保留快照与发布记录） | read / write |
 | 账号 | `POST /accounts/{id}/credentials` · `DELETE /accounts/{id}/credentials` | 设置/轮换或物理删除账号的 Fernet 加密凭据（如 X OAuth 2.0 / OAuth 1.0a 令牌）；绝不返回明文，只返回带摘要字段的 `AccountOut`（`DELETE` 返回 `204`） | write |
 | 账号 | `POST /accounts/{id}/check` | 立即健康检查（异步执行，不占数据库会话）；检查 `api`/`mcp` 挂接账号并跳过纯手动/扩展账号，更新 `accounts.status`、刷新 `account_channels.capabilities`，转入 `expired` 时入队 `account.expired` Webhook | write |
-| 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
-| 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
+| 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` · `DELETE /accounts/{id}/snapshots/{snapshot_id}` | 账号快照分页查询（支持 `since`、`until`、`source` 过滤，走只读会话）/ 手动回填（按 `(account_id, captured_on, source='manual')` `upsert()`，拒绝负数与未来日期，缺数留 `null`）/ 删除手动快照（仅 `source = 'manual'` 可删，否则 `409 NOT_MANUAL`） | read / write |
+| 账号 | `GET /accounts/{id}/analytics` | 单账号增长曲线（同日按 `api > mcp > import > manual` 择优）、30 天净增与涨粉率、近 30 天发文数与中位 ER、按周发布节奏及异常提示（`follower_decline_7d` / `inactive_publish` / `missing_snapshots`） | read |
+| 账号 | `POST /accounts/{id}/collect` | 立即触发单账号数据采集（异步调用默认采集 `api`/`mcp` 通道，不占库事务；默认遵守 1 小时最小间隔与 3 次连续失败退避，违例返回 `429 COLLECT_RATE_LIMITED`，传 `{"force": true}` 可跳过冷却；无默认采集通道返回 `422 NO_COLLECT_CHANNEL`） | write |
 | 账号 | `GET /accounts/{id}/channels` · `PATCH /accounts/{id}/channels/{channel_id}` · `DELETE /accounts/{id}/channels/{channel_id}` | 账号挂在哪些通道上；设默认发布 / 采集通道（`is_default_publish` / `is_default_collect`，每个账号各一个，设为 `true` 会清掉其他的）；解除挂接（没有默认发布通道时回到手动通道） | read / write |
 | 通道 | `GET /channels` · `GET /channels/{id}` | 调用者能看到的通道：内置 `manual`（`built_in: true`）、自己建的、共享的。`manageable` 表示调用者能否改它；扩展通道带 `paired_at`、`extension_version`（哈希已剥离）；含脱敏 `config_public`、`has_secrets` 与（仅管理者可见的）`secret_keys`（永不返回密钥明文） | read |
 | 通道 | `POST /channels` | 新建通道。`kind = extension` 任何成员可为自己建，返回 `{channel, pairing: {code, expires_at}}`，**只接受人的会话**（`403 HUMAN_ONLY`）。`kind = mcp` / `api` 仅管理员可建，返回 `{channel, pairing: null}`，`config_secrets` 加密存入 `config_enc`；`stdio` MCP 通道**只接受人的会话**（`403 HUMAN_ONLY`）、要求 `acknowledge_stdio_risk: true`（否则 `422 STDIO_RISK_ACKNOWLEDGEMENT_REQUIRED`）并遵循容器禁用策略（`422 MCP_TRANSPORT_DISABLED`）；`http` MCP 地址与自定义 `api_base_url` / `upload_base_url` 均在打开写事务前做 SSRF 校验 | write（扩展）/ admin |
@@ -67,14 +68,16 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 发布 | `POST /publish-targets/{id}/reconcile` | 立即对 `unknown` 目标调用通道 `reconcile()` 对账（异步、不占库事务）：确认 `published` 则转 `success`（写 `post_url` / `external_id` / `published_at` 及 `publish.success` 审计与 Webhook）；`not_found` / `still_unknown` 记录 `reconcile` 日志并保持 `unknown` 等人工 `resolve`，绝不自动重发；非 `unknown` 状态返回 `409 INVALID_STATE` | write |
 | 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
 | 分析 | `GET /analytics/overview` | 总览：`cards`（Top / Bottom 5、本周最佳平台、近 4 周节奏、待采集数）、`this_week`（本周发布与最新读数）、`todo`（待确认、待手动发布并回填、结果未知、近 14 天失败、需要重新登录的账号、该填 / 错过的读数）。周按 `BANYAN_TIMEZONE` 从周一开始，响应带 `timezone` 与 `week_start_date`（那个周一的日期，`cadence[]` 每周也有），界面不必猜服务端的时区；每条帖子都带 `job_id`，能直接链到发布任务 | read |
+| 分析 | `GET /analytics/accounts` | 多账号增长与对比视图（支持 `account_ids`、`platform`、`days` / `since` / `until` 过滤，走只读会话）：返回各账号对比卡、按可信度择优的增长曲线、按周发布节奏与汇总异常提示 | read |
 | 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比：每个已发出的目标一行，`window = d7`（默认）\| `d1` \| `d30` \| `latest`；只比比率（ER、点赞率、评论率、收藏率），`best` 标出每个比率的最佳目标（至少两个平台有数才评） | read |
 | 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围（P3） | read |
 | 分析 | `GET /analytics/top` | `metric`、`window_kind`、`limit`（P3） | read |
 | 分析 | `GET /analytics/export.csv` | 导出 | read |
 | 周报 | `GET /reports` · `GET /reports/{id}` · `POST /reports/generate` | read / write |
 | 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` · `DELETE /posts/{target_id}/metrics/{snapshot_id}` | 帖子快照查询 / 回填 / 删除录错的手动读数。只有 `success` 的目标能回填（否则 `409 NOT_PUBLISHED`）；缺的数不填（不补零），至少填一个（`422 NO_METRICS`）；`captured_at` 默认当前时刻，决定归入哪个窗口（`CAPTURED_BEFORE_PUBLISH` / `CAPTURED_IN_FUTURE`）；只能删 `manual` 读数（`409 NOT_MANUAL`） | read / write |
-| 导入 | `POST /metric-imports`（multipart）→ `GET /metric-imports/{id}`（预览）→ `POST /metric-imports/{id}/commit` | CSV 导入三步 | write |
-| 导入 | `POST /metric-imports/{id}/rollback` | 删除这一批新建的快照，状态变 `rolled_back`；被覆盖的旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
+| 导入 | `GET /imports` · `GET /imports/{id}` | 查询本人的 CSV 导入批次列表（支持 `kind` / `status` / `account_id` 过滤，走只读会话）与批次详情 | read |
+| 导入 | `POST /imports/csv`（multipart，≤ 10 MiB）→ `POST /imports/{id}/preview` → `POST /imports/{id}/commit` | CSV 导入三步：上传自动探测编码（UTF-8 BOM/UTF-8/UTF-16/GB18030）与分隔符并猜测中英文列映射、暂存至 `data_dir/imports/{id}.csv` → 预览校验全量行并标出 `create` / `overwrite` / `error`（返回前 10 行与计数）→ 事务内提交写入（`source = 'import'`）、删除暂存文件并写 `import.committed` 审计 | write |
+| 导入 | `POST /imports/{id}/rollback` | 仅删除该批新建的快照（`import_id == batch.id`），状态变 `rolled_back` 并写 `import.rolled_back` 审计；被该批覆盖的既有行保留原 `import_id` 不会被删、旧值不恢复（[04 §5](04-账号与账号分析.md#5-数据采集)） | write |
 | 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license` `source_material_id`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201`。响应带 `source_material_id` 与 `crop_meta` | read / write |
 | 素材 | `GET /materials/crop-presets` · `POST /materials/{id}/crop` | 平台比例裁切预设列表（可选 `platform` 过滤，未知平台 `422 UNKNOWN_PLATFORM`）；对静态光栅图（JPEG / PNG / WebP）按预设、自定义比例（可选 `focal_x` / `focal_y`）或显式裁切框（`box`，支持 `px` / `normalized`）生成派生素材，返回 `{material, deduplicated}`（新建 `201`，同哈希去重 `200`）。错误码：`NOT_AN_IMAGE`、`UNSUPPORTED_IMAGE_FORMAT`、`INVALID_IMAGE`、`IMAGE_TOO_LARGE`、`INVALID_CROP_REQUEST`、`UNKNOWN_PRESET`、`UNKNOWN_PLATFORM`、`INVALID_RATIO`、`INVALID_CROP_BOX`、`TOO_MANY_TAGS`（均为 `422`）及 `FILE_TOO_LARGE`（`413`） | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
@@ -188,7 +191,7 @@ Content-Type: application/json
 ## 4. 文件上传
 
 - 素材：`multipart/form-data`，字段 `file` 与可选 `title` `tags`（逗号分隔，中英文逗号都行，最多 50 个）`license` `license_expires_on` `source_url`；上限 `BANYAN_MAX_UPLOAD_MB`。类型按文件字节识别（[07 §3](07-素材库与选题.md#3-上传与处理)）
-- CSV 导入：同上，返回 `metric_imports.id` 供预览与提交
+- CSV 导入：`POST /api/v1/imports/csv`（`multipart/form-data`，字段 `file` 及可选 `kind` / `account_id` / `platform_code`，上限 10 MiB），暂存至私有目录 `data_dir/imports/{id}.csv`，返回 `import_id`、编码、分隔符、表头、猜测映射与样例行；提交成功后立即删除暂存文件
 - 下载 `GET /materials/{id}/file` 走鉴权，不做公开直链；缩略图 `?variant=thumb`（最长边 512 的 WebP，只有图片有）。响应带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`，浏览器不会把存下的文件当网页执行
 
 ## 5. 轮询与实时
@@ -206,7 +209,7 @@ Webhook 为实例级配置，仅管理员（`admin` 角色且 token 具备 `admi
 | `publish.failed` | 目标进入 `failed`（预检失败、通道拒绝/预填失败、扩展离线或人工核实未发布） |
 | `publish.unknown` | 目标进入 `unknown`（提交超时或中断，结果未知，需要人核实） |
 | `account.expired` | 账号健康检查失败从非 `expired` 转入 `expired` 时触发；`data` 含 `account_id`、`platform`、`handle`、`display_name`、`status`、`previous_status`、`channel_id`、`channel_kind`、`error`（不含密钥） |
-| `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏；P3 采集上线后触发） |
+| `metrics.collected` | 一轮自动或手动数据采集完成（`metrics.collect_account` 或 `metrics.collect_post`）；`data` 含 `scope`（`account` \| `post`）、`account_id`、`platform`、`source`、`metrics` 及对应日期/窗口/目标标识，不含密钥或帖子正文 |
 | `report.generated` | 周报生成（P3 周报上线后触发） |
 
 另保留 `webhook.test` 专供 `POST /api/v1/webhooks/{id}/test` 使用（不在 `events` 订阅白名单里，且即使 Webhook 处于 `enabled = false` 也可发起测试）。

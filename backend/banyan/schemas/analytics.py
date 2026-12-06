@@ -24,6 +24,7 @@ class SnapshotOut(Model):
     saves: int | None
     source: Literal["api", "mcp", "import", "manual"]
     raw: dict[str, Any]
+    import_id: uuid.UUID | None = None
     created_by: uuid.UUID | None
     created_at: datetime
 

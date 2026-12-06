@@ -48,6 +48,7 @@ from ..platforms.registry import get_platform
 from ..platforms.rules import clean_tags, compose_body
 from . import accounts as account_service
 from . import channels as channel_service
+from . import collection as collection_service
 from . import contents, ideas, webhooks
 from .scope import owned
 
@@ -1241,6 +1242,7 @@ def _succeed(
         content.status = "published"
     refresh_job(target.job)
     webhooks.emit_publish_event(session, "publish.success", target)
+    collection_service.schedule_post_collection_windows(session, target)
 
 
 def finish_submit(

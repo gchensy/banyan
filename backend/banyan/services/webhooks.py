@@ -401,6 +401,47 @@ def emit_account_event(
     return emit_event(session, event, data)
 
 
+def emit_metrics_collected_event(
+    session: Session,
+    *,
+    scope: str,
+    account: Account,
+    channel_id: uuid.UUID | None,
+    channel_kind: str | None,
+    source: str,
+    metrics: dict[str, int | None],
+    captured_on: str | None = None,
+    captured_at: datetime | None = None,
+    target: PublishTarget | None = None,
+    window_kind: str | None = None,
+) -> list[uuid.UUID]:
+    """Emit a ``metrics.collected`` webhook event without secrets or post body text (docs/09 §6)."""
+    if not _matching_webhook_ids(session, "metrics.collected"):
+        return []
+    data: dict[str, Any] = {
+        "scope": scope,
+        "account_id": str(account.id),
+        "platform": account.platform_code,
+        "account_handle": account.handle,
+        "account_display_name": account.display_name,
+        "channel_id": str(channel_id) if channel_id is not None else None,
+        "channel_kind": channel_kind,
+        "source": source,
+        "metrics": metrics,
+    }
+    if captured_on is not None:
+        data["captured_on"] = captured_on
+    if captured_at is not None:
+        data["captured_at"] = captured_at.isoformat()
+    if target is not None:
+        data["target_id"] = str(target.id)
+        data["job_id"] = str(target.job_id)
+        data["post_url"] = target.post_url
+    if window_kind is not None:
+        data["window_kind"] = window_kind
+    return emit_event(session, "metrics.collected", data)
+
+
 # --- worker / flow helpers (short transactions bracketing outbound HTTP) -------------------------
 
 

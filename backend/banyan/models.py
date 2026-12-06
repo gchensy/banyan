@@ -44,6 +44,8 @@ TARGET_STATES = (
 CONFIRM_VIAS = ("ui", "api", "mcp")
 WINDOW_KINDS = ("d1", "d7", "d30", "custom")
 METRIC_SOURCES = ("api", "mcp", "import", "manual")
+IMPORT_KINDS = ("account_snapshots", "post_metrics")
+IMPORT_STATUSES = ("pending", "previewed", "committed", "failed", "rolled_back")
 IDEA_STATUSES = ("inbox", "researching", "scheduled", "writing", "done", "dropped")
 BOOKMARK_STATUSES = ("inbox", "analyzed", "adapted")
 EXTENSION_TASK_STATES = ("queued", "claimed", "filled", "failed", "published", "cancelled")
@@ -572,6 +574,72 @@ class PublishTarget(Base):
     )
 
 
+class MetricImport(Base):
+    """One CSV metrics import batch (docs/03 §4.D, docs/04 §5).
+
+    Tracks upload, preview mapping, commit totals, and rollback state. Rollback deletes only
+    snapshots whose ``import_id`` equals this batch's id (newly created rows); pre-existing rows
+    whose values were overwritten retain their prior ``import_id``.
+    """
+
+    __tablename__ = "metric_imports"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    kind: Mapped[str] = mapped_column(String(32), default="account_snapshots")
+    file_name: Mapped[str] = mapped_column(String(255))
+    platform_code: Mapped[str | None] = mapped_column(String(32))
+    account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
+    mapping: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    rows_total: Mapped[int] = mapped_column(default=0)
+    rows_created: Mapped[int] = mapped_column(default=0)
+    rows_updated: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    committed_at: Mapped[datetime | None]
+    rolled_back_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", IMPORT_KINDS), name="kind"),
+        CheckConstraint(_in("status", IMPORT_STATUSES), name="status"),
+        Index("ix_metric_imports_owner_id_created_at", "owner_id", "created_at"),
+        Index("ix_metric_imports_account_id", "account_id"),
+    )
+
+
+class AccountSnapshot(Base):
+    """One daily metric snapshot for an account (docs/03 §4.B, docs/04 §5).
+
+    Missing metrics stay NULL, never 0. Multiple sources on the same date coexist; analytics pick
+    the highest-trust source (``api > mcp > import > manual``).
+    """
+
+    __tablename__ = "account_snapshots"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    captured_on: Mapped[date]
+    followers: Mapped[int | None] = mapped_column(BigInteger)
+    following: Mapped[int | None] = mapped_column(BigInteger)
+    posts_count: Mapped[int | None] = mapped_column(BigInteger)
+    likes_total: Mapped[int | None] = mapped_column(BigInteger)
+    reads_total: Mapped[int | None] = mapped_column(BigInteger)
+    collects_total: Mapped[int | None] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(8))
+    raw: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    import_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("metric_imports.id", ondelete="SET NULL"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("source", METRIC_SOURCES), name="source"),
+        UniqueConstraint("account_id", "captured_on", "source"),
+        Index("ix_account_snapshots_account_id_captured_on", "account_id", "captured_on"),
+        Index("ix_account_snapshots_import_id", "import_id"),
+    )
+
+
 class PostMetricSnapshot(Base):
     """One reading of a published post's numbers (docs/03 §4.D, docs/06 §3). Missing numbers stay
     NULL, never 0. ``window_kind`` comes from how long after publishing it was read."""
@@ -590,7 +658,7 @@ class PostMetricSnapshot(Base):
     saves: Mapped[int | None] = mapped_column(BigInteger)
     source: Mapped[str] = mapped_column(String(8))
     raw: Mapped[dict[str, Any]] = mapped_column(default=dict)
-    # import_id arrives with metric_imports (CSV import, roadmap P3).
+    import_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("metric_imports.id", ondelete="SET NULL"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
@@ -598,6 +666,7 @@ class PostMetricSnapshot(Base):
         CheckConstraint(_in("window_kind", WINDOW_KINDS), name="window_kind"),
         CheckConstraint(_in("source", METRIC_SOURCES), name="source"),
         Index("ix_post_metric_snapshots_target_window_captured", "target_id", "window_kind", "captured_at"),
+        Index("ix_post_metric_snapshots_import_id", "import_id"),
     )
 
 
