@@ -81,6 +81,8 @@ export type SignupMode = Schemas["SetupStateOut"]["signup_mode"];
 export type ApiToken = Schemas["TokenOut"];
 export type Scope = ApiToken["scopes"][number];
 export type AuditLog = Schemas["AuditLogOut"];
+export type ActorType = AuditLog["actor_type"];
+export const ACTOR_TYPES: readonly ActorType[] = ["user", "agent", "system"];
 export type WordlistName = Schemas["WordlistOut"]["name"];
 export type Webhook = Schemas["WebhookOut"];
 export type WebhookEvent = Webhook["events"][number];
@@ -614,17 +616,23 @@ export function usePendingUsers(enabled: boolean, { fresh = false }: { fresh?: b
 }
 
 export interface AuditFilter {
+  actor_type: ActorType | null;
   actor_id: string | null;
   action: string | null;
+  action_prefix: string | null;
   target_type: string | null;
   target_id: string | null;
+  job_id: string | null;
+  since: string | null;
+  until: string | null;
   limit: number;
   offset: number;
 }
 
-export function useAuditLogs(filter: AuditFilter) {
+export function useAuditLogs(filter: AuditFilter, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: keys.auditLogs(filter),
+    enabled,
     queryFn: ({ signal }) => api<Schemas["Page_AuditLogOut_"]>(`/audit-logs${searchParams({ ...filter })}`, { signal }),
     placeholderData: (previous) => previous,
   });
