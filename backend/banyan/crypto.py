@@ -22,7 +22,7 @@ from .keys import (
     commit_staged_secrets_file,
     stage_secrets_file,
 )
-from .models import Channel, Webhook
+from .models import AccountCredential, Channel, Webhook
 
 
 class KeyRotationError(RuntimeError):
@@ -74,8 +74,8 @@ class EncryptedColumn:
 
 
 # Single source of truth for all Fernet-encrypted ORM columns (docs/11 §1).
-# Future credential columns (e.g. AccountCredential.secret_enc) register here.
 ENCRYPTED_COLUMNS: tuple[EncryptedColumn, ...] = (
+    EncryptedColumn(AccountCredential, "secret_enc"),
     EncryptedColumn(Channel, "config_enc"),
     EncryptedColumn(Webhook, "secret_enc"),
 )

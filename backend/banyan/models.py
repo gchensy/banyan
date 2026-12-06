@@ -17,6 +17,7 @@ USER_STATUSES = ("pending", "active", "disabled")
 SCOPES = ("read", "write", "publish", "admin")
 ACTOR_TYPES = ("user", "agent", "system")
 ACCOUNT_STATUSES = ("active", "expiring", "expired", "disabled")
+CREDENTIAL_KINDS = ("api_token", "oauth")
 CHANNEL_KINDS = ("manual", "extension", "mcp", "api")
 HEALTH_STATUSES = ("ok", "degraded", "down", "unknown")
 MATERIAL_KINDS = ("image", "video", "audio", "document", "template", "hook", "tagset", "note")
@@ -212,6 +213,40 @@ class Account(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None]
 
+    credentials: Mapped[list["AccountCredential"]] = relationship(
+        lazy="selectin",
+        order_by="AccountCredential.created_at.desc(), AccountCredential.id.desc()",
+        viewonly=True,
+    )
+
+    @property
+    def _active_credential(self) -> "AccountCredential | None":
+        return self.credentials[0] if self.credentials else None
+
+    @property
+    def has_credentials(self) -> bool:
+        return self._active_credential is not None
+
+    @property
+    def credential_kind(self) -> str | None:
+        cred = self._active_credential
+        return cred.kind if cred is not None else None
+
+    @property
+    def credential_meta(self) -> dict[str, Any] | None:
+        cred = self._active_credential
+        return dict(cred.meta) if cred is not None else None
+
+    @property
+    def credential_expires_at(self) -> datetime | None:
+        cred = self._active_credential
+        return cred.expires_at if cred is not None else None
+
+    @property
+    def credential_rotated_at(self) -> datetime | None:
+        cred = self._active_credential
+        return cred.rotated_at if cred is not None else None
+
     __table_args__ = (
         CheckConstraint(_in("status", ACCOUNT_STATUSES), name="status"),
         Index("ix_accounts_owner_id_created_at", "owner_id", "created_at"),
@@ -232,6 +267,30 @@ class Account(Base):
             sqlite_where=text("is_default AND deleted_at IS NULL"),
             postgresql_where=text("is_default AND deleted_at IS NULL"),
         ),
+    )
+
+
+class AccountCredential(Base):
+    """Fernet-encrypted credentials held by Banyan for an account (e.g. X API token, docs/03 §4.B).
+
+    Physically deleted immediately when the owning account is soft-deleted (docs/11 §4), and
+    cascades if the account row is ever physically removed.
+    """
+
+    __tablename__ = "account_credentials"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
+    secret_enc: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    expires_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    rotated_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", CREDENTIAL_KINDS), name="kind"),
+        Index("ix_account_credentials_account_id", "account_id"),
     )
 
 

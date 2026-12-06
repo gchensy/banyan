@@ -34,19 +34,20 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | API 令牌 | `GET /api-tokens` · `POST /api-tokens` · `PATCH /api-tokens/{id}` · `DELETE /api-tokens/{id}` | 每个用户管理自己的令牌，admin 用 `?all=true` 可查看所有人的、并可吊销。明文（`banyan_…`）只在创建时返回一次；scope 必须是自己角色 scope 的子集。这组端点**全部只接受人的会话**，token 调用 `403 HUMAN_ONLY` | 人的会话 |
 | 本人数据 | `GET /me/export` | 导出自己的全部数据（JSON，[11 §4](11-安全合规与风控.md#4-数据保护)） | read |
 | 平台 | `GET /platforms` | 能力注册表 | read |
-| 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD；`PATCH` 里的 `is_default` 设为该平台的默认账号（同平台其他账号自动取消） | read / write |
-| 账号 | `POST /accounts/{id}/check` | 立即健康检查 | write |
+| 账号 | `GET /accounts` · `POST /accounts` · `GET /accounts/{id}` · `PATCH /accounts/{id}` · `DELETE /accounts/{id}` | CRUD；`PATCH` 里的 `is_default` 设为该平台的默认账号（同平台其他账号自动取消）。响应含安全凭据摘要字段（`has_credentials`、`credential_kind`、`credential_meta`、`credential_expires_at`、`credential_rotated_at`，永不返回明文）。`DELETE` 软删除账号并**立即物理删除** `account_credentials` 与 `account_channels`（保留快照与发布记录） | read / write |
+| 账号 | `POST /accounts/{id}/credentials` · `DELETE /accounts/{id}/credentials` | 设置/轮换或物理删除账号的 Fernet 加密凭据（如 X OAuth 2.0 / OAuth 1.0a 令牌）；绝不返回明文，只返回带摘要字段的 `AccountOut`（`DELETE` 返回 `204`） | write |
+| 账号 | `POST /accounts/{id}/check` | 立即健康检查（异步执行，不占数据库会话）；检查 `api`/`mcp` 挂接账号并跳过纯手动/扩展账号，更新 `accounts.status`、刷新 `account_channels.capabilities`，转入 `expired` 时入队 `account.expired` Webhook | write |
 | 账号 | `GET /accounts/{id}/snapshots` · `POST /accounts/{id}/snapshots` | 快照查询 / 手动回填 | read / write |
 | 账号 | `GET /accounts/{id}/analytics` | 增长与对比 | read |
 | 账号 | `GET /accounts/{id}/channels` · `PATCH /accounts/{id}/channels/{channel_id}` · `DELETE /accounts/{id}/channels/{channel_id}` | 账号挂在哪些通道上；设默认发布 / 采集通道（`is_default_publish` / `is_default_collect`，每个账号各一个，设为 `true` 会清掉其他的）；解除挂接（没有默认发布通道时回到手动通道） | read / write |
-| 通道 | `GET /channels` · `GET /channels/{id}` | 调用者能看到的通道：内置 `manual`（`built_in: true`）、自己建的、共享的。`manageable` 表示调用者能否改它；扩展通道带 `paired_at`、`extension_version` | read |
-| 通道 | `POST /channels` | 新建通道。P2 只建浏览器扩展通道（`{"kind": "extension", "name"}`），任何成员都能为自己建，返回通道与一次性配对码 `{channel, pairing: {code, expires_at}}`，**只接受人的会话**（token `403 HUMAN_ONLY`）。MCP、API 通道随 P3 加入，由 admin 创建；创建 / 修改 stdio 类 MCP 通道只接受人的会话，stdio 命令需勾选风险确认 | write（扩展）/ admin |
-| 通道 | `PATCH /channels/{id}` · `DELETE /channels/{id}` | 改名、停用（`name`、`enabled`）；删除。创建者或 admin 才能改，内置 `manual` 不能改（`403`）。有发布记录的通道删除返回 `409 CHANNEL_IN_USE`，改为停用 | write（自己的）/ admin |
+| 通道 | `GET /channels` · `GET /channels/{id}` | 调用者能看到的通道：内置 `manual`（`built_in: true`）、自己建的、共享的。`manageable` 表示调用者能否改它；扩展通道带 `paired_at`、`extension_version`（哈希已剥离）；含脱敏 `config_public`、`has_secrets` 与（仅管理者可见的）`secret_keys`（永不返回密钥明文） | read |
+| 通道 | `POST /channels` | 新建通道。`kind = extension` 任何成员可为自己建，返回 `{channel, pairing: {code, expires_at}}`，**只接受人的会话**（`403 HUMAN_ONLY`）。`kind = mcp` / `api` 仅管理员可建，返回 `{channel, pairing: null}`，`config_secrets` 加密存入 `config_enc`；`stdio` MCP 通道**只接受人的会话**（`403 HUMAN_ONLY`）、要求 `acknowledge_stdio_risk: true`（否则 `422 STDIO_RISK_ACKNOWLEDGEMENT_REQUIRED`）并遵循容器禁用策略（`422 MCP_TRANSPORT_DISABLED`）；`http` MCP 地址与自定义 `api_base_url` / `upload_base_url` 均在打开写事务前做 SSRF 校验 | write（扩展）/ admin |
+| 通道 | `PATCH /channels/{id}` · `DELETE /channels/{id}` | 改名、停用（`name`、`enabled`）、修改共享开关与 `config_public` / `config_secrets`（仅 `mcp`/`api` 且仅 admin；涉及 `stdio` MCP 通道只接受人的会话，改命令/密钥须 `acknowledge_stdio_risk: true`；改 `http` 地址在写事务前过 SSRF 校验）；删除。内置 `manual` 不能改（`403`）；有发布记录的通道删除返回 `409 CHANNEL_IN_USE` | write（自己的扩展）/ admin |
 | 通道 | `POST /channels/{id}/pairing-code` | 给扩展通道重新生成配对码（换浏览器、旧码过期）；旧凭据在新配对完成前一直可用。只接受人的会话 | write（自己的）/ admin |
-| 通道 | `POST /channels/{id}/check` | 健康检查并刷新 `capabilities` | admin |
+| 通道 | `POST /channels/{id}/check` | 异步健康检查（不占库事务）：运行 `adapter.health()` 与（对 MCP）`discover_tools()` / `discover_accounts()`，更新通道健康状态与已挂接账号的 `capabilities`，返回 `{channel, health_status, health_error, checked_at, rate_limited, retry_after_s, tools[], remote_accounts[]}` | admin |
 | 通道 | `GET /channels/{id}/remote-accounts` | 列远端账号（挂接向导第二步）；member 只能对共享通道调用 | admin，共享通道 write |
 | 通道 | `POST /channels/{id}/link` | 把远端账号挂接为调用者自己的本地账号（body：`remote_account_ids[]`）；member 只能挂到 `is_shared` 的通道 | admin，共享通道 write |
-| 通道 | `POST /channels/{id}/accounts` | 把调用者已有的本地账号挂到自己的浏览器扩展通道（body：`account_ids[]`，1–50 个）；扩展没有远端账号可列，所以不走上面两步。重复挂接不报错；账号还没有默认发布通道时以这个为默认 | write |
+| 通道 | `POST /channels/{id}/accounts` | 把调用者已有的本地账号挂到 `extension` / `api` / `mcp` 通道（body：`account_ids[]`，可选 `remote_account_ids`、`is_default_publish`、`is_default_collect`）；内置 `manual` 通道返回 `422 NOT_EXTENSION`；高风险平台挂接 `mcp` 仅用于健康检查与采集，禁止设为默认发布通道（`422 CHANNEL_NOT_ALLOWED`） | write |
 | 浏览器扩展 | `POST /extension/pair`（body：`{code, version?}`，返回 `{credential, channel: {id, name}}`；凭据只显示这一次） | 公开接口，配对码就是凭证；错码 `400 INVALID_PAIRING_CODE`，同一来源 15 分钟内错 10 次 `429 TOO_MANY_ATTEMPTS` | 配对码 |
 | 浏览器扩展 | `GET /extension/tasks`（领任务，同时刷新通道健康）· `GET /extension/tasks/{id}/media/{n}`（下载素材，`n` 是 `payload.media` 的下标）· `POST /extension/tasks/{id}/filled`（body：`{unfilled[], tab_url?}`）· `POST /extension/tasks/{id}/failed`（body：`{error}`）· `POST /extension/tasks/{id}/published`（body：`{post_url}`） | 只接受扩展的配对凭据（`Authorization: Bearer banyan_ext_…`），只看得到本通道的任务，调不了其他 API（[05 §5.2](05-内容与同步发布.md#52-extensionbanyan-浏览器扩展只预填不提交)）。任务是 `{id, target_id, platform_code, state, scheduled, payload, created_at}`，`scheduled` 标明该目标是否来自排期（`false` 时扩展立即打开发布页，`true` 时先发系统通知、点击后再开页），`payload` 是目标冻结的内容加 `publish_url`、`fields` 与 `scheduled_at`。回报可重复：`filled`、`failed` 对已结束的任务原样返回；`published` 只接受已领或已填的任务（重复回报原样返回），否则 `409` | 扩展凭据 |
 | 内容 | `GET /contents` · `POST /contents` · `GET /contents/{id}` · `PATCH /contents/{id}` · `DELETE /contents/{id}` | 母稿 CRUD。`POST` 的 `platforms[]` 为每个平台建一个 `empty` 变体，平台必须支持该 `content_type`（否则 `422 UNSUPPORTED_CONTENT_TYPE`）。`PATCH` 改 `content_type` 等于写了每个变体（重新校验、清空人审、版本加 1）；`status: archived` 归档，`draft` / `published` 恢复（由系统决定是哪个）。列表过滤：`status` `content_type` `platform` `q`，`from_idea=true` 只列由选题转成的内容（选题看板用） | read / write |
@@ -63,6 +64,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 发布 | `POST /publish-jobs/{id}/confirm` | 批量确认（body：`target_ids[]`、`confirmed`）。只限 `low` / `medium` 平台的目标，含 `high` 目标时整个请求 `422 HIGH_RISK_REQUIRES_INDIVIDUAL`（高风险平台必须逐个确认）。人的会话可用；token 仅在 [08 §4](08-MCP与Agent.md#4-人在环上的发布) 允许的组合下可用。响应 `{job, stale_target_ids}`：内容已变的目标回到 `pending`，没有提交 | publish |
 | 发布 | `POST /publish-targets/{id}/confirm` · `/cancel` · `/retry` | 单个目标；`confirm` 同上（body 可选 `{"confirmed": true}`，token 必须带）。预填之后内容已变则 `409 STALE_PAYLOAD`，目标回到 `pending` 重新预填。状态不对返回 `409 INVALID_STATE`；重试超过 3 次 `409 RETRY_LIMIT` | publish / write |
 | 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻，不能在未来（`422 PUBLISHED_IN_FUTURE`）；链接必须是 http(s)（`422 INVALID_POST_URL`）；**只接受人的会话** | write |
+| 发布 | `POST /publish-targets/{id}/reconcile` | 立即对 `unknown` 目标调用通道 `reconcile()` 对账（异步、不占库事务）：确认 `published` 则转 `success`（写 `post_url` / `external_id` / `published_at` 及 `publish.success` 审计与 Webhook）；`not_found` / `still_unknown` 记录 `reconcile` 日志并保持 `unknown` 等人工 `resolve`，绝不自动重发；非 `unknown` 状态返回 `409 INVALID_STATE` | write |
 | 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
 | 分析 | `GET /analytics/overview` | 总览：`cards`（Top / Bottom 5、本周最佳平台、近 4 周节奏、待采集数）、`this_week`（本周发布与最新读数）、`todo`（待确认、待手动发布并回填、结果未知、近 14 天失败、需要重新登录的账号、该填 / 错过的读数）。周按 `BANYAN_TIMEZONE` 从周一开始，响应带 `timezone` 与 `week_start_date`（那个周一的日期，`cadence[]` 每周也有），界面不必猜服务端的时区；每条帖子都带 `job_id`，能直接链到发布任务 | read |
 | 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比：每个已发出的目标一行，`window = d7`（默认）\| `d1` \| `d30` \| `latest`；只比比率（ER、点赞率、评论率、收藏率），`best` 标出每个比率的最佳目标（至少两个平台有数才评） | read |
@@ -203,7 +205,7 @@ Webhook 为实例级配置，仅管理员（`admin` 角色且 token 具备 `admi
 | `publish.success` | 目标进入 `success`（自动提交成功、手动回填、扩展回收链接或人工核实成功） |
 | `publish.failed` | 目标进入 `failed`（预检失败、通道拒绝/预填失败、扩展离线或人工核实未发布） |
 | `publish.unknown` | 目标进入 `unknown`（提交超时或中断，结果未知，需要人核实） |
-| `account.expired` | 账号健康检查失败进入 `expired`（P3 健康检查上线后触发） |
+| `account.expired` | 账号健康检查失败从非 `expired` 转入 `expired` 时触发；`data` 含 `account_id`、`platform`、`handle`、`display_name`、`status`、`previous_status`、`channel_id`、`channel_kind`、`error`（不含密钥） |
 | `metrics.collected` | 一轮采集完成（按账号聚合，不按帖子刷屏；P3 采集上线后触发） |
 | `report.generated` | 周报生成（P3 周报上线后触发） |
 

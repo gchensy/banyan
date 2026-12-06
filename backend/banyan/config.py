@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     run_worker: bool = True
     timezone: str = "Asia/Shanghai"
     mcp_http_enabled: bool = True
+    # Explicitly allow spawning stdio MCP subprocesses even when container detection triggers (docs/13 §5).
+    allow_stdio_mcp_in_container: bool = False
     max_upload_mb: int = Field(default=200, ge=1)
     # Desktop mode: the sidecar of the Electron shell (banyan/desktop.py, docs/13 §4.1). The secret is
     # new on every launch and required; it is kept out of the repr so it cannot end up in a log.
