@@ -59,10 +59,12 @@ def serve(args: argparse.Namespace) -> int:
 def worker(args: argparse.Namespace) -> int:
     from . import flows
     from .db.base import Database
+    from .keys import load_keys
     from .worker import Worker
 
     settings = _settings(args)
-    flows.configure(settings)
+    keys = load_keys(settings)
+    flows.configure(settings, keys=keys)
     db = Database(settings.resolved_database_url)
 
     async def run() -> None:

@@ -45,7 +45,7 @@ from ..models import (
 from ..platforms.registry import get_platform
 from ..platforms.rules import clean_tags, compose_body
 from . import channels as channel_service
-from . import contents, ideas
+from . import contents, ideas, webhooks
 from .scope import owned
 
 PREFILLED = ("validating", "filling", "ready", "awaiting_manual")  # filled (or filling), not submitted
@@ -737,6 +737,9 @@ def _fail(target: PublishTarget, *problems: Problem) -> None:
     _set_error(target, first)
     _log(target, "failed", {"code": first.code, "message": first.message})
     refresh_job(target.job)
+    session = object_session(target)
+    if session is not None:
+        webhooks.emit_publish_event(session, "publish.failed", target)
 
 
 def start_dispatch(db: Database, target_id: uuid.UUID, attempts: int, data_dir: Path) -> Ticket | None:
@@ -807,6 +810,8 @@ def finish_dispatch(
             _queue_extension_task(session, target, handle)
         _log(target, state)
         refresh_job(target.job)
+        if state in ("ready", "awaiting_manual"):
+            webhooks.emit_publish_event(session, "publish.ready", target)
         session.commit()
         return True
 
@@ -843,6 +848,7 @@ def extension_filled(
     target.filled_url = tab_url
     _log(target, "awaiting_manual", {"unfilled": unfilled} if unfilled else None)
     refresh_job(target.job)
+    webhooks.emit_publish_event(session, "publish.ready", target)
 
 
 def extension_failed(session: Session, target: PublishTarget, *, error: str | None) -> None:
@@ -865,7 +871,7 @@ def extension_published(session: Session, target: PublishTarget, *, post_url: st
     """The person published on the platform and the extension saw the new post's URL (docs/05 §5.2)."""
     if target.state not in ("filling", "awaiting_manual"):
         return
-    _succeed(target, post_url, None, utcnow())
+    _succeed(session, target, post_url, None, utcnow())
     audit.record(
         session,
         None,
@@ -886,7 +892,8 @@ def note_dispatch_error(
         if final:
             _clear_prefill(target)
             _fail(
-                target, Problem("PREFILL_FAILED", f"The channel could not prefill: {error}", {"error": error})
+                target,
+                Problem("PREFILL_FAILED", f"The channel could not prefill: {error}", {"error": error}),
             )
         else:
             _log(target, "fill_error", error[:500])
@@ -1021,7 +1028,11 @@ def start_submit(db: Database, target_id: uuid.UUID, attempts: int) -> Ticket | 
 
 
 def _succeed(
-    target: PublishTarget, post_url: str | None, external_id: str | None, published_at: datetime
+    session: Session,
+    target: PublishTarget,
+    post_url: str | None,
+    external_id: str | None,
+    published_at: datetime,
 ) -> None:
     target.state = "success"
     target.post_url = post_url
@@ -1032,12 +1043,11 @@ def _succeed(
     content: Content = target.variant.content
     if content.published_at is None:
         content.published_at = published_at
-        session = object_session(target)
-        if session is not None:
-            ideas.mark_done_for(session, content)  # the idea it was written from is done (docs/07 §7)
+        ideas.mark_done_for(session, content)  # the idea it was written from is done (docs/07 §7)
     if content.status == "draft":
         content.status = "published"
     refresh_job(target.job)
+    webhooks.emit_publish_event(session, "publish.success", target)
 
 
 def finish_submit(
@@ -1059,7 +1069,11 @@ def finish_submit(
             return
         if state == "success":
             _succeed(
-                target, (post_url or "")[:MAX_URL] or None, external_id, _aware(published_at) or utcnow()
+                session,
+                target,
+                (post_url or "")[:MAX_URL] or None,
+                external_id,
+                _aware(published_at) or utcnow(),
             )
             audit.record(session, None, "publish.success", target_type="publish_target", target_id=target.id)
         elif state == "failed":
@@ -1070,6 +1084,7 @@ def finish_submit(
             # Asynchronous submits are polled once such channels exist (P2); until then nobody can
             # say whether it went out.
             _to_unknown(
+                session,
                 target,
                 Problem(
                     "OUTCOME_UNKNOWN",
@@ -1080,11 +1095,12 @@ def finish_submit(
         session.commit()
 
 
-def _to_unknown(target: PublishTarget, problem: Problem) -> None:
+def _to_unknown(session: Session, target: PublishTarget, problem: Problem) -> None:
     target.state = "unknown"
     _set_error(target, problem)
     _log(target, "unknown", {"code": problem.code, "message": problem.message})
     refresh_job(target.job)
+    webhooks.emit_publish_event(session, "publish.unknown", target)
 
 
 def submit_unknown(
@@ -1096,7 +1112,7 @@ def submit_unknown(
         target = _load(session, target_id)
         if target is None or target.attempts != attempts or target.state != "submitting":
             return
-        _to_unknown(target, Problem("OUTCOME_UNKNOWN", message, {"cause": cause}))
+        _to_unknown(session, target, Problem("OUTCOME_UNKNOWN", message, {"cause": cause}))
         audit.record(session, None, "publish.unknown", target_type="publish_target", target_id=target.id)
         session.commit()
 
@@ -1232,7 +1248,7 @@ def manual_done(
     target = get_target(session, actor, target_id, lock=True)
     if target.state != "awaiting_manual":
         raise _invalid_state(target, "awaiting_manual")
-    _succeed(target, _check_url(post_url), None, _published_time(published_at))
+    _succeed(session, target, _check_url(post_url), None, _published_time(published_at))
     target.confirmed_by, target.confirmed_at, target.confirmed_via = actor.user_id, utcnow(), "ui"
     audit.record(
         session, actor, "publish.manual_done", target_type="publish_target", target_id=target.id, ip=ip
@@ -1260,7 +1276,7 @@ def resolve_target(
     if outcome == "success":
         if not post_url:
             raise ApiError(422, "INVALID_POST_URL", "Paste the post's link")
-        _succeed(target, _check_url(post_url), None, _published_time(published_at))
+        _succeed(session, target, _check_url(post_url), None, _published_time(published_at))
     elif outcome == "failed":
         _fail(target, Problem("NOT_PUBLISHED", "A person checked: it was not published"))
     else:
