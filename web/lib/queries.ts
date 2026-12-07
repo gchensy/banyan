@@ -148,6 +148,9 @@ export type Scope = ApiToken["scopes"][number];
 export type AuditLog = Schemas["AuditLogOut"];
 export type ActorType = AuditLog["actor_type"];
 export const ACTOR_TYPES: readonly ActorType[] = ["user", "agent", "system"];
+export type AgentRun = Schemas["AgentRunOut"];
+export type AgentRunStatus = AgentRun["status"];
+export const AGENT_RUN_STATUSES: readonly AgentRunStatus[] = ["ok", "error", "denied"];
 export type WordlistName = Schemas["WordlistOut"]["name"];
 export type Webhook = Schemas["WebhookOut"];
 export type WebhookEvent = Webhook["events"][number];
@@ -241,6 +244,9 @@ export const keys = {
   everyone: ["users", "everyone"] as const,
   pendingUsers: ["users", "pending"] as const,
   auditLogs: (filter: AuditFilter) => ["audit-logs", filter] as const,
+  agentRunsAll: ["agent-runs"] as const,
+  agentRuns: (filter: AgentRunFilter) => ["agent-runs", "list", filter] as const,
+  agentRun: (id: string) => ["agent-runs", "one", id] as const,
   webhooksAll: ["webhooks"] as const,
   webhooks: (filter: WebhookFilter) => ["webhooks", "list", filter] as const,
   webhookDeliveriesAll: (webhookId: string) => ["webhooks", "deliveries", webhookId] as const,
@@ -917,6 +923,41 @@ export function useAuditLogs(filter: AuditFilter, { enabled = true }: { enabled?
     enabled,
     queryFn: ({ signal }) => api<Schemas["Page_AuditLogOut_"]>(`/audit-logs${searchParams({ ...filter })}`, { signal }),
     placeholderData: (previous) => previous,
+  });
+}
+
+export interface AgentRunFilter {
+  owner_id: string | null;
+  token_id: string | null;
+  mcp_session_id: string | null;
+  tool: string | null;
+  status: AgentRunStatus | null;
+  since: string | null;
+  until: string | null;
+  limit: number;
+  offset: number;
+}
+
+/**
+ * Paginated MCP / agent tool invocation traces (`GET /api/v1/agent-runs`, docs/08 §3.1, docs/09 §2).
+ * Members see their own runs; administrators see all runs and may narrow by `owner_id`.
+ */
+export function useAgentRuns(filter: AgentRunFilter, { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: keys.agentRuns(filter),
+    enabled,
+    queryFn: ({ signal }) => api<Schemas["Page_AgentRunOut_"]>(`/agent-runs${searchParams({ ...filter })}`, { signal }),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One agent run trace by id (`GET /api/v1/agent-runs/{id}`). */
+export function useAgentRun(id: string | null) {
+  return useQuery({
+    queryKey: keys.agentRun(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => api<AgentRun>(`/agent-runs/${encodeURIComponent(id ?? "")}`, { signal }),
+    retry: false,
   });
 }
 

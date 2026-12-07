@@ -11,6 +11,7 @@ import { AccountScreen } from "./screens/account";
 import { AccountAnalyticsScreen } from "./screens/account-analytics";
 import { AccountDetailScreen } from "./screens/account-detail";
 import { AccountsScreen } from "./screens/accounts";
+import { AgentRunsScreen } from "./screens/agent-runs";
 import { CalendarScreen } from "./screens/calendar";
 import { ChannelsScreen } from "./screens/channels";
 import { ContentEditorScreen } from "./screens/content-editor";
@@ -70,6 +71,7 @@ export const ROUTES: readonly Route[] = [
   { path: "/settings/channels", screen: ChannelsScreen },
   { path: "/settings/webhooks", screen: WebhooksScreen },
   { path: "/settings/tokens", screen: TokensScreen },
+  { path: "/settings/agent-runs", screen: AgentRunsScreen },
   { path: "/settings/wordlist", screen: WordlistScreen },
   { path: "/settings/account", screen: AccountScreen },
   { path: "/admin/users", screen: UsersScreen },
