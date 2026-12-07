@@ -1,11 +1,19 @@
 "use client";
 
-import { RiAddLine, RiArrowDownSLine, RiArrowUpSLine, RiForbidLine, RiKey2Line } from "@remixicon/react";
+import {
+  RiAddLine,
+  RiArrowDownSLine,
+  RiArrowUpSLine,
+  RiForbidLine,
+  RiKey2Line,
+  RiRobot2Line,
+  RiTerminalBoxLine,
+} from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { Chip } from "@/components/base/badges/chip";
-import { Button } from "@/components/base/buttons/button";
+import { Button, buttonStyles } from "@/components/base/buttons/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Switch } from "@/components/base/switch/switch";
 import { api, errorMessage } from "@/lib/api";
@@ -15,9 +23,11 @@ import { keys, SCOPES, useEveryone, useTokens, type ApiToken } from "@/lib/queri
 import { cx } from "@/utils/cx";
 
 import { useCurrentUser } from "../auth";
+import { AppLink } from "../link";
 import { PageHeader, Panel } from "../page";
 import { AgentSubmitExplainer } from "../settings/agent-submit";
 import { SCOPE_LABEL, TOKEN_STATE, tokenState } from "../settings/labels";
+import { McpSetupModal, McpSetupPanel } from "../settings/mcp-setup-guide";
 import { TokenForm } from "../settings/token-form";
 import { ConfirmDelete } from "../ui/confirm";
 import { FormError } from "../ui/form-error";
@@ -42,6 +52,7 @@ export function TokensScreen() {
   const tokens = useTokens(everyone);
   const people = useEveryone(everyone);
   const [creating, setCreating] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
   const [enabling, setEnabling] = useState<ApiToken | null>(null);
   const [showInactive, setShowInactive] = useState(false);
@@ -84,13 +95,23 @@ export function TokensScreen() {
                 <SegmentedControlItem id="everyone">{t("tokens.everyone")}</SegmentedControlItem>
               </SegmentedControl>
             )}
+            <Button variant="secondary" size="small" leadingIcon={RiTerminalBoxLine} onClick={() => setGuideOpen(true)}>
+              {t("tokens.mcpGuide.openButton")}
+            </Button>
+            <AppLink
+              href="/settings/agent-runs"
+              className={cx(buttonStyles.base, buttonStyles.size.small, buttonStyles.variant.secondary)}
+            >
+              <RiRobot2Line className={buttonStyles.icon.small} aria-hidden />
+              <span className={buttonStyles.label.small}>{t("tokens.mcpGuide.viewRuns")}</span>
+            </AppLink>
             <Button size="small" leadingIcon={RiAddLine} onClick={() => setCreating(true)}>
               {t("tokens.create")}
             </Button>
           </>
         }
       />
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-4">
           {tokens.isPending ? (
             <Skeleton className="h-[200px]" />
@@ -136,17 +157,21 @@ export function TokensScreen() {
             </>
           )}
         </div>
-        <Panel title={t("tokens.about.title")}>
-          <div className="flex flex-col gap-3 text-body-2-regular text-text-secondary">
-            <p>{t("tokens.about.scopes")}</p>
-            <p>{t("tokens.about.humanOnly")}</p>
-            <h3 className="pt-1 text-body-semibold text-text-primary">{t("tokens.agentSubmit.label")}</h3>
-            <AgentSubmitExplainer />
-          </div>
-        </Panel>
+        <div className="flex min-w-0 flex-col gap-4">
+          <McpSetupPanel onOpenGuide={() => setGuideOpen(true)} />
+          <Panel title={t("tokens.about.title")}>
+            <div className="flex flex-col gap-3 text-body-2-regular text-text-secondary">
+              <p>{t("tokens.about.scopes")}</p>
+              <p>{t("tokens.about.humanOnly")}</p>
+              <h3 className="pt-1 text-body-semibold text-text-primary">{t("tokens.agentSubmit.label")}</h3>
+              <AgentSubmitExplainer />
+            </div>
+          </Panel>
+        </div>
       </div>
 
       {creating && <TokenForm role={user.role} onClose={() => setCreating(false)} />}
+      {guideOpen && <McpSetupModal isOpen onClose={() => setGuideOpen(false)} />}
       <ConfirmDelete
         isOpen={revoking !== null}
         onClose={() => setRevoking(null)}
@@ -248,11 +273,20 @@ function TokenRow({
           </div>
           <p className="text-caption-1-regular text-text-tertiary">{facts.join(" · ")}</p>
         </div>
-        {state !== "revoked" && (
-          <Button variant="secondary" size="small" leadingIcon={RiForbidLine} onClick={onRevoke}>
-            {t("tokens.revoke")}
-          </Button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <AppLink
+            href={`/settings/agent-runs?token_id=${encodeURIComponent(token.id)}`}
+            className={cx(buttonStyles.base, buttonStyles.size.small, buttonStyles.variant.ghost)}
+          >
+            <RiRobot2Line className={buttonStyles.icon.small} aria-hidden />
+            <span className={buttonStyles.label.small}>{t("tokens.viewRuns")}</span>
+          </AppLink>
+          {state !== "revoked" && (
+            <Button variant="secondary" size="small" leadingIcon={RiForbidLine} onClick={onRevoke}>
+              {t("tokens.revoke")}
+            </Button>
+          )}
+        </div>
       </div>
       {state === "active" && (
         <div className="flex flex-col gap-1 border-t border-separator-border pt-3">

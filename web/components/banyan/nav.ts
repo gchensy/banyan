@@ -11,6 +11,7 @@ import {
   RiLineChartLine,
   RiListCheck3,
   RiPlugLine,
+  RiRobot2Line,
   RiSendPlaneLine,
   RiShieldKeyholeLine,
   RiTeamLine,
@@ -49,6 +50,7 @@ export const SETTINGS_NAV: NavItem[] = [
   { href: "/settings/channels", label: "nav.channels", icon: RiPlugLine },
   { href: "/settings/webhooks", label: "nav.webhooks", icon: RiWebhookLine, adminOnly: true },
   { href: "/settings/tokens", label: "nav.tokens", icon: RiKey2Line },
+  { href: "/settings/agent-runs", label: "nav.agentRuns", icon: RiRobot2Line },
   { href: "/settings/wordlist", label: "nav.wordlist", icon: RiListCheck3 },
   { href: "/settings/account", label: "nav.account", icon: RiShieldKeyholeLine },
 ];
