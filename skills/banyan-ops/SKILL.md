@@ -74,7 +74,7 @@ Always execute in this exact order (also encapsulated by the `draft-variants` pr
 2. **Load current version**: Call `get_content` (or read `banyan://contents/{id}`) to obtain each variant's current `version` (use `expected_version: 0` only when adding a brand-new platform variant).
 3. **Adapt cleanly per platform**:
    - Store `tags` as raw tag words **without `#`**, with no spaces or `#` inside individual tags (Banyan formats them according to `tag_syntax`: `hash` → `#a #b`, `hash_wrapped` → `#a# #b#`, `list` → separate platform field). Note that for `hash` and `hash_wrapped`, rendered tags count toward the body character limit.
-   - Respect platform `extra` fields (e.g., X threads in `extra.thread: ["tweet 1", "tweet 2"]`, where each item must pass X weighted counting `≤ 280`; Bilibili partition/collection; Zhihu question URL).
+   - Respect platform `extra` fields (e.g., for X threads, put the first tweet in `body` and **only follow-up replies** in `extra.thread: ["reply 2", "reply 3"]` — never repeat `body` in `extra.thread[0]` — with every item passing X weighted counting `≤ 280`; Bilibili partition/collection; Zhihu question URL).
    - Attach media matching `media_kinds`, `media_min`..`media_max`, `cover` (`required` vs `optional`), and `media_ratio_hint` / `cover_ratio_hint` (10% tolerance).
 4. **Write with lock**: Call `write_variant` with `expected_version`.
 5. **Validate immediately**: Call `validate_variant` right after `write_variant`.
@@ -239,6 +239,6 @@ Every Banyan MCP error carries a stable `code`. Handle each code deterministical
 3. Read `banyan://platforms/capabilities` (or call `get_platform_capabilities`) and `banyan://accounts/{id}/profile` (or `get_account`) for each account; check reusable assets with `list_materials` / `list_tagsets` / `list_hooks`.
 4. Call `get_content` to confirm each variant's `version`.
 5. For each of `xiaohongshu`, `x`, `bilibili`, `zhihu`:
-   - Call `write_variant` with `expected_version` (adapting title, body, raw `tags`, `extra.thread` for X if needed, and valid `media`).
+   - Call `write_variant` with `expected_version` (adapting title, body, raw `tags`, `extra.thread` follow-up replies for X if needed, and valid `media`).
    - Immediately call `validate_variant`; fix any `block` issues and re-validate until `ok = true`.
 6. **Stop and hand off**: Summarize the 4 validated variants, highlight any `warn`/`info` notices (such as cover ratio or `license = unknown` on `xiaohongshu`), and ask the user to review and click **Approve** in the Banyan editor UI before calling `prepare_publish`.

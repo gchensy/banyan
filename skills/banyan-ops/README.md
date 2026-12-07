@@ -53,7 +53,7 @@ You can either hand this directory to your agent and ask it to install `skills/b
 | --- | --- | --- |
 | **Local stdio** | `banyan mcp` (or `uv --directory /path/to/banyan/backend run banyan mcp`) | Local CLI / source installs (`BANYAN_TOKEN` read from env; set `BANYAN_DATA_DIR` or `BANYAN_DATABASE_URL` if non-default) |
 | **Docker stdio** | `docker exec -i -e BANYAN_TOKEN banyan banyan mcp` | Host agent connecting to a running local Banyan Docker container (`-e BANYAN_TOKEN` forwards the host env var without exposing its value in argv) |
-| **Streamable HTTP** | `http://127.0.0.1:8010/mcp` (`Authorization: Bearer ${BANYAN_TOKEN}`) | Banyan Desktop app (fixed loopback port `8010`), Docker/sidecar agents, or remote agents via **SSH tunnel / HTTPS reverse proxy** |
+| **Streamable HTTP** | `http://127.0.0.1:8010/mcp` (`Authorization: Bearer ${BANYAN_TOKEN}`) | Banyan Desktop app (prefers `127.0.0.1:8010`, falls back to a free loopback port if occupied — check Settings for the active URL), Docker/sidecar agents, or remote agents via **SSH tunnel / HTTPS reverse proxy** |
 
 ---
 
