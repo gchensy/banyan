@@ -64,6 +64,7 @@ FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite（默认）或 PostgreSQL · Ne
 ## 文档
 
 从 [`docs/README.md`](docs/README.md) 开始。
+配置 AI agent（Claude Code、Codex、Hermes、OpenClaw、Docker）接入 MCP 与安装随仓库提供的 `banyan-ops` skill，见 [`skills/banyan-ops/README.md`](skills/banyan-ops/README.md)。
 
 ## 许可证
 
