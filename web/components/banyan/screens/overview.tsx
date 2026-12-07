@@ -23,6 +23,7 @@ import { cx } from "@/utils/cx";
 import { directionalIconClass } from "@/utils/directional-icon";
 
 import { formatCount, formatRate, WINDOW_LABEL } from "../analytics/numbers";
+import { OverviewSeriesPanel } from "../analytics/topic-series";
 import { ScoreChip } from "../ideas/labels";
 import { AppLink, appLink } from "../link";
 import { PageHeader, Panel } from "../page";
@@ -104,6 +105,7 @@ export function OverviewScreen() {
           {t("overview.rankedNote", { count: data.cards.ranked_posts })}
         </p>
       )}
+      <OverviewSeriesPanel series={data.cards.series ?? []} platforms={list} />
       <ThisWeekPanel posts={data.this_week} weekStart={data.week_start_date} platforms={list} />
     </>
   );

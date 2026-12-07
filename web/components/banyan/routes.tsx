@@ -16,6 +16,7 @@ import { ChannelsScreen } from "./screens/channels";
 import { ContentEditorScreen } from "./screens/content-editor";
 import { ContentsScreen } from "./screens/contents";
 import { CsvImportsScreen } from "./screens/csv-imports";
+import { HistoryAnalyticsScreen } from "./screens/history-analytics";
 import { LoginScreen } from "./screens/login";
 import { MaterialsScreen } from "./screens/materials";
 import { NotFoundScreen } from "./screens/not-found";
@@ -24,6 +25,8 @@ import { IdeasScreen } from "./screens/ideas";
 import { OverviewScreen } from "./screens/overview";
 import { PublishScreen } from "./screens/publish";
 import { PublishJobScreen } from "./screens/publish-job";
+import { ReportDetailScreen } from "./screens/report-detail";
+import { ReportsScreen } from "./screens/reports";
 import { AuditScreen } from "./screens/audit";
 import { SetupScreen } from "./screens/setup";
 import { SignupScreen } from "./screens/signup";
@@ -54,8 +57,11 @@ export const ROUTES: readonly Route[] = [
   { path: "/publish", screen: PublishScreen },
   { path: "/publish/[jobId]", screen: PublishJobScreen },
   { path: "/analytics", screen: AccountAnalyticsScreen },
+  { path: "/analytics/history", screen: HistoryAnalyticsScreen },
   { path: "/analytics/imports", screen: CsvImportsScreen },
   { path: "/imports", screen: CsvImportsScreen },
+  { path: "/reports", screen: ReportsScreen },
+  { path: "/reports/[id]", screen: ReportDetailScreen },
   { path: "/ideas", screen: IdeasScreen },
   { path: "/bookmarks", screen: BookmarksScreen },
   { path: "/accounts", screen: AccountsScreen },

@@ -12,18 +12,29 @@ docs are the source of truth for names, states and boundaries.
 
 ## Status
 
-Roadmap P1 is done and accepted; **P2 features are implemented and merged** (see `docs/12-路线图.md`).
-**Read `docs/交接.md` first**: it records every merged PR, current test/CI baselines, settled design
-decisions, and remaining acceptance steps. Merged across P2: the Electron desktop shell & PyInstaller
-sidecar (`desktop/`, 4-OS CI matrix green in `.github/workflows/desktop.yml`), the browser-extension
-channel and Chromium MV3 extension (`extension/`, pure DOM fillers + 51 tests + CI), channels &
-publish-center UX, calendar & scheduling, material aspect-ratio cropping, change password, outbound
-webhooks, and audit log filters with publish `meta.job_id` cross-linking (migrations through `0013`).
-Remaining for P2 sign-off: real-browser extension acceptance on X/Bilibili (plus logged-in Chrome
-probe for Xiaohongshu/Zhihu) and real-machine desktop installer/signing/notarization/release
-verification. Next milestone is **P3** (PostgreSQL production support & full-text search, X API &
-community MCP client channels, analytics & reports), followed by **P4** (MCP server & agent
-workflows). Commands marked *(planned)* arrive with their features.
+Roadmap P1 is done and accepted; **P2 and P3 code implementation & dual-DB verification are complete**
+(see `docs/12-路线图.md`). **Read `docs/交接.md` first**: it records every merged PR, current test/CI
+baselines, settled design decisions, and remaining real-environment acceptance checks.
+
+- **Shipped across P2** (migrations through `0013`): Electron desktop shell & PyInstaller sidecar
+  (`desktop/`, 4-OS CI matrix green in `.github/workflows/desktop.yml`), Chromium MV3 browser-extension
+  channel (`extension/`, pure DOM fillers + 51 Vitest tests + CI), channels & publish-center UX,
+  calendar & scheduling, material aspect-ratio cropping, change password, outbound webhooks, and audit
+  log filters with publish `meta.job_id` cross-linking.
+- **Shipped across P3** (migrations `0014`–`0017`, #42–#49): PostgreSQL production support with
+  connection pooling, SQLite FTS5 + PostgreSQL `tsvector` full-text search (`0014`),
+  `banyan db export` / `import` / `restore` and `banyan key rotate`, X Official API v2 & external
+  community MCP client channels, encrypted per-account `account_credentials` (`0015`), health checks,
+  `unknown` reconciliation, `auto_submit`, daily `account_snapshots` & collection flows + 3-step CSV
+  import/rollback (`0016`), 5-dimension history analytics with private weak-ETag caching, rule-based
+  topic suggestions, weekly reports (`0017`) with Monday scheduling & Markdown export, plus full web UI
+  and SQLite/PostgreSQL `seed-demo` parity.
+- **Remaining manual / real-environment checks**: live Chrome/Edge extension verification on X/Bilibili
+  (plus logged-in Chrome probe for Xiaohongshu/Zhihu), real-machine signed/notarized desktop release,
+  and live X API / community MCP server smoke tests.
+- **Next milestone: P4** (Banyan MCP server over stdio & Streamable HTTP, full tools & resources,
+  `agent_runs`, rate limits, `skills/banyan-ops`, and agent-assisted topic suggestions). Commands marked
+  *(planned)* arrive with their features.
 
 ## Commands
 
@@ -33,10 +44,12 @@ cd backend && uv sync
 uv run banyan serve                      # API on http://127.0.0.1:8010, migrates first, worker in-process
 BANYAN_WEB_DIR=../web/out uv run banyan serve   # the exported UI on the same port (after pnpm build)
 uv run banyan worker                     # optional: separate worker process
-uv run banyan db upgrade · db check · db backup   # migrate, dialect + migration status, SQLite snapshot
+uv run banyan db upgrade · db check · db backup · db restore   # migrate, status, SQLite snapshot & restore
+uv run banyan db export · db import      # portable SQLite ↔ PostgreSQL full-database transfer
+uv run banyan key rotate                 # re-encrypt stored secrets & credentials under a new key
 uv run banyan create-admin --username … --email …  # first admin without the setup code (BANYAN_ADMIN_PASSWORD or prompt)
 BANYAN_DEMO_PASSWORD=… uv run banyan seed-demo   # demo users demo/demo2, accounts, contents, ideas, numbers
-BANYAN_TOKEN=… uv run banyan mcp         # (planned) MCP over stdio for agents (token via env, not argv)
+BANYAN_TOKEN=… uv run banyan mcp         # (planned, P4) MCP over stdio for agents (token via env, not argv)
 uv run alembic revision --autogenerate --rev-id 0002 -m "…"   # next number; keeps 0001, 0002, … in order
 
 # Optional PostgreSQL on 127.0.0.1:5434 (prints the URLs to export)
@@ -62,7 +75,7 @@ BANYAN_DESKTOP_PORT=18020 BANYAN_DESKTOP_DATA_DIR=/tmp/b pnpm start   # without 
 Checks (in `backend/`): `uv run ruff check banyan tests && uv run ruff format --check banyan tests`,
 `uv run mypy`, `uv run pytest` (runs on SQLite; set `BANYAN_TEST_DATABASE_URL` to a database whose
 name ends in `_test` to also run every database test on PostgreSQL — CI does). Frontend (in `web/`):
-`pnpm typecheck && pnpm build`. Desktop (in `desktop/`): `pnpm typecheck`.
+`pnpm typecheck && pnpm check:i18n && pnpm build`. Desktop (in `desktop/`): `pnpm typecheck`.
 
 ## Rules
 

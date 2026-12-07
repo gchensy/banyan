@@ -94,11 +94,46 @@ export type Performance = Schemas["PerformanceOut"];
 export type PerformanceWindow = Performance["window"];
 export type Overview = Schemas["OverviewOut"];
 export type PostMetrics = Schemas["PostMetrics"];
+export type HistoryAnalytics = Schemas["HistoryAnalyticsOut"];
+export type HistoryDimension = HistoryAnalytics["dimension"];
+export type ContentComparisonItem = Schemas["ContentComparisonItem"];
+export type ContentPlatformCell = Schemas["ContentPlatformCell"];
+export type PlatformSummaryItem = Schemas["PlatformSummaryItem"];
+export type BoxplotStats = Schemas["BoxplotStats"];
+export type TopicDimensionOut = Schemas["TopicDimensionOut"];
+export type TopicStatsItem = Schemas["TopicStatsItem"];
+export type TagStatsItem = Schemas["TagStatsItem"];
+export type TopicSeriesItem = Schemas["TopicSeriesItem"];
+export type TopicSeriesPoint = Schemas["TopicSeriesPoint"];
+export type FormatDimensionOut = Schemas["FormatDimensionOut"];
+export type FormatSummaryItem = Schemas["FormatSummaryItem"];
+export type PlatformFormatCell = Schemas["PlatformFormatCell"];
+export type FormatCode = FormatSummaryItem["format_code"];
+export type TimeDimensionOut = Schemas["TimeDimensionOut"];
+export type TimeGranularity = TimeDimensionOut["granularity"];
+export type TimeTrendBucket = Schemas["TimeTrendBucket"];
+export type WeekdayHourHeatmapOut = Schemas["WeekdayHourHeatmapOut"];
+export type WeekdayHourCell = Schemas["WeekdayHourCell"];
+export type ErAnomalyItem = Schemas["ErAnomalyItem"];
+export type TopPostsOut = Schemas["TopPostsOut"];
+export type TopPostItem = Schemas["TopPostItem"];
+
+export const FORMAT_CODES: readonly FormatCode[] = ["dynamic", "article", "video", "x_thread"];
 
 export type Idea = Schemas["IdeaOut"];
 export type IdeaStatus = Idea["status"];
+export type TopicSuggestIn = Schemas["TopicSuggestIn"];
+export type TopicSuggestOut = Schemas["TopicSuggestOut"];
+export type SuggestedTopicOut = Schemas["SuggestedTopicOut"];
+export type SkippedTopicOut = Schemas["SkippedTopicOut"];
+export type MatchedAccountOut = Schemas["MatchedAccountOut"];
 export type Bookmark = Schemas["BookmarkOut"];
 export type BookmarkStatus = Bookmark["status"];
+
+export type ReportListItem = Schemas["ReportListItemOut"];
+export type ReportSummary = Schemas["ReportSummaryOut"];
+export type ReportDetail = Schemas["ReportOut"];
+export type ReportGenerateIn = Schemas["ReportGenerateIn"];
 
 /** The board's columns in order (docs/07 §7); `dropped` is shown on request. */
 export const IDEA_STATUSES: readonly IdeaStatus[] = ["inbox", "researching", "scheduled", "writing", "done", "dropped"];
@@ -184,8 +219,12 @@ export const keys = {
   accountsAnalytics: (filter: AccountsAnalyticsFilter) => ["analytics", "accounts", filter] as const,
   singleAccountAnalytics: (accountId: string, filter: SingleAccountAnalyticsFilter) =>
     ["analytics", "account", accountId, filter] as const,
+  historyAnalytics: (filter: HistoryAnalyticsFilter) => ["analytics", "history", filter] as const,
   analyticsAll: ["analytics"] as const,
   overview: ["analytics", "overview"] as const,
+  reportsAll: ["reports"] as const,
+  reports: (filter: ReportListFilter) => ["reports", "list", filter] as const,
+  report: (id: string) => ["reports", "one", id] as const,
   importsAll: ["imports"] as const,
   imports: (filter: ImportListFilter) => ["imports", "list", filter] as const,
   importOne: (id: string) => ["imports", "one", id] as const,
@@ -516,6 +555,79 @@ export function useOverview() {
   return useQuery({
     queryKey: keys.overview,
     queryFn: ({ signal }) => api<Overview>("/analytics/overview", { signal }),
+  });
+}
+
+export interface HistoryAnalyticsFilter {
+  dimension?: HistoryDimension;
+  window: PerformanceWindow;
+  granularity: TimeGranularity;
+  platform?: string | null;
+  account_id?: string | null;
+  since?: string | null;
+  until?: string | null;
+  days?: number | null;
+}
+
+/** 5-dimension history analytics (`GET /api/v1/analytics/history`, docs/06 §4). */
+export function useHistoryAnalytics(
+  filter: HistoryAnalyticsFilter,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: keys.historyAnalytics(filter),
+    enabled,
+    queryFn: ({ signal }) =>
+      api<HistoryAnalytics>(
+        `/analytics/history${searchParams({
+          dimension: filter.dimension ?? "all",
+          window: filter.window,
+          granularity: filter.granularity,
+          platform: filter.platform,
+          account_id: filter.account_id,
+          since: filter.since,
+          until: filter.until,
+          days: filter.since || filter.until ? null : filter.days,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface ReportListFilter {
+  since?: string | null;
+  until?: string | null;
+  limit: number;
+  offset: number;
+}
+
+/** Paginated weekly reports (`GET /api/v1/reports`, docs/06 §6). */
+export function useReports(filter: ReportListFilter, { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: keys.reports(filter),
+    enabled,
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_ReportListItemOut_"]>(
+        `/reports${searchParams({
+          since: filter.since,
+          until: filter.until,
+          limit: filter.limit,
+          offset: filter.offset,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One weekly report detail (`GET /api/v1/reports/{id}`, docs/06 §6). */
+export function useReport(id: string | null) {
+  return useQuery({
+    queryKey: keys.report(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => api<ReportDetail>(`/reports/${encodeURIComponent(id ?? "")}`, { signal }),
+    retry: false,
   });
 }
 
