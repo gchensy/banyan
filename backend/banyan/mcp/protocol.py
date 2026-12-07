@@ -17,6 +17,8 @@ from ..actors import Actor
 JSONRPC_VERSION = "2.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+# Cap JSON-RPC batch arrays so one request cannot amplify into unbounded work or memory.
+MAX_BATCH_SIZE = 50
 
 TransportKind = Literal["stdio", "http"]
 

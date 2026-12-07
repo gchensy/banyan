@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
 
 from .. import audit
 from ..actors import Actor
@@ -30,7 +29,6 @@ from ..errors import ApiError, human_only
 from ..flows import publishing as publishing_flows
 from ..ids import new_id
 from ..keys import Keys
-from ..models import Content, ContentVariant, VariantMedia
 from ..platforms.registry import PLATFORMS, get_platform
 from ..routes import channels as channels_route
 from ..routes import contents as contents_route
@@ -1172,33 +1170,17 @@ async def _handle_get_material(ctx: ToolContext, args: GetMaterialIn) -> dict[st
     def _run() -> dict[str, Any]:
         with ctx.db.read_session() as session:
             mat = materials.get_material(session, ctx.actor, args.material_id)
-            usage_rows = session.execute(
-                select(
-                    ContentVariant.content_id,
-                    Content.title,
-                    ContentVariant.platform_code,
-                    VariantMedia.role,
-                    VariantMedia.position,
-                )
-                .join(ContentVariant, ContentVariant.id == VariantMedia.variant_id)
-                .join(Content, Content.id == ContentVariant.content_id)
-                .where(
-                    VariantMedia.material_id == mat.id,
-                    Content.owner_id == ctx.actor.user_id,
-                    Content.deleted_at.is_(None),
-                )
-                .order_by(Content.updated_at.desc(), VariantMedia.position)
-            ).all()
+            usages = materials.list_material_usages(session, ctx.actor, mat.id)
             payload = _dump(materials_route.out(mat))
             payload["usages"] = [
                 {
-                    "content_id": str(content_id),
-                    "content_title": content_title,
-                    "platform_code": platform_code,
-                    "role": role,
-                    "position": position,
+                    "content_id": str(u.content_id),
+                    "content_title": u.content_title,
+                    "platform_code": u.platform_code,
+                    "role": u.role,
+                    "position": u.position,
                 }
-                for content_id, content_title, platform_code, role, position in usage_rows
+                for u in usages
             ]
             return payload
 

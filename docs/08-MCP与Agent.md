@@ -122,7 +122,8 @@ flowchart LR
 
 | 平台风险等级 | token | `prepare_publish` | `confirm_publish` |
 | --- | --- | --- | --- |
-| 任意 | 无 `publish` scope，或 `allow_agent_submit = false`（默认） | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
+| 任意 | 无 `publish` scope | 停在 `ready` | 拒绝：`FORBIDDEN` |
+| 任意 | 有 `publish` scope，但 `allow_agent_submit = false`（默认）或未传 `confirmed = true` | 停在 `ready` | 拒绝：`CONFIRM_REQUIRED` |
 | `low`（X、知乎） | `publish` + `allow_agent_submit` + 请求带 `confirmed = true` | 停在 `ready` | 允许提交，审计记 `confirmed_via = mcp`（经 REST 则 `api`） |
 | `medium`（B站） | 同上 | 停在 `ready` | 允许，审计额外标记 `agent_direct`，总览可见 |
 | `high`（小红书） | 任意 | 停在 `ready` | **一律拒绝**：`HIGH_RISK_REQUIRES_UI`，只能人在界面点 |

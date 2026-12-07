@@ -17,7 +17,7 @@ from ..db.base import Database
 from ..db.search import full_text_search, json_array_contains
 from ..errors import ApiError, not_found
 from ..ids import new_id
-from ..models import FILE_KINDS, LICENSES, Material
+from ..models import FILE_KINDS, LICENSES, Content, ContentVariant, Material, VariantMedia
 from ..platforms.registry import (
     CropPreset,
     Ratio,
@@ -235,11 +235,53 @@ def create_text(
     return material
 
 
+@dataclass(frozen=True)
+class MaterialUsage:
+    content_id: uuid.UUID
+    content_title: str
+    platform_code: str
+    role: str
+    position: int
+
+
 def get_material(session: Session, actor: Actor, material_id: uuid.UUID) -> Material:
     material = get_owned(session, Material, material_id, Material.owner_id, actor, what="Material")
     if material.deleted_at is not None:
         raise not_found("Material")
     return material
+
+
+def list_material_usages(session: Session, actor: Actor, material_id: uuid.UUID) -> list[MaterialUsage]:
+    """Return non-deleted contents referencing ``material_id`` visible to ``actor``."""
+    query = owned(
+        select(
+            ContentVariant.content_id,
+            Content.title,
+            ContentVariant.platform_code,
+            VariantMedia.role,
+            VariantMedia.position,
+        )
+        .join(ContentVariant, ContentVariant.id == VariantMedia.variant_id)
+        .join(Content, Content.id == ContentVariant.content_id)
+        .where(
+            VariantMedia.material_id == material_id,
+            Content.deleted_at.is_(None),
+        )
+        .order_by(Content.updated_at.desc(), VariantMedia.position),
+        Content.owner_id,
+        actor,
+    )
+    rows = session.execute(query).all()
+    return [
+        MaterialUsage(
+            content_id=content_id,
+            content_title=content_title,
+            platform_code=platform_code,
+            role=role,
+            position=position,
+        )
+        for content_id, content_title, platform_code, role, position in rows
+    ]
 
 
 def list_materials(session: Session, actor: Actor, flt: MaterialFilter) -> tuple[list[Material], int]:

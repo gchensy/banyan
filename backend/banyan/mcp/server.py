@@ -247,12 +247,19 @@ class McpServer:
             )
 
         # 2. Per-token rate limits (60/min total, 20/min write/publish, 50/day confirm_publish).
+        is_confirm = spec.name == "confirm_publish"
+        confirm_count = 1
+        if is_confirm:
+            raw_target_ids = raw_args.get("target_ids")
+            if isinstance(raw_target_ids, list) and raw_target_ids:
+                confirm_count = max(1, len({str(item).strip().lower() for item in raw_target_ids}))
         try:
             await asyncio.to_thread(
                 self.rate_limiter.check_actor,
                 actor,
                 scope=spec.scope,
-                is_confirm=(spec.name == "confirm_publish"),
+                is_confirm=is_confirm,
+                confirm_count=confirm_count,
                 db=self.db,
             )
         except ApiError as exc:

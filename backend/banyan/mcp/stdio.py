@@ -19,6 +19,7 @@ from .protocol import (
     ERR_INVALID_REQUEST,
     ERR_PARSE,
     ERR_UNAUTHENTICATED,
+    MAX_BATCH_SIZE,
     jsonrpc_error,
 )
 from .server import McpServer
@@ -101,6 +102,17 @@ async def serve_stdio(
         if isinstance(decoded, list):
             if not decoded:
                 _write_json_line(out_stream, jsonrpc_error(None, ERR_INVALID_REQUEST, "Empty batch"))
+                continue
+            if len(decoded) > MAX_BATCH_SIZE:
+                _write_json_line(
+                    out_stream,
+                    jsonrpc_error(
+                        None,
+                        ERR_INVALID_REQUEST,
+                        f"JSON-RPC batch exceeds maximum size of {MAX_BATCH_SIZE}",
+                        data={"code": "BATCH_TOO_LARGE", "max_batch_size": MAX_BATCH_SIZE},
+                    ),
+                )
                 continue
             responses: list[dict[str, Any]] = []
             for entry in decoded:

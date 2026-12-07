@@ -20,7 +20,7 @@ from .. import errors
 from ..actors import Actor
 from ..config import Settings
 from ..mcp import DEFAULT_PROTOCOL_VERSION, McpServer, McpSessionStore
-from ..mcp.protocol import ERR_INVALID_REQUEST, ERR_PARSE, jsonrpc_error
+from ..mcp.protocol import ERR_INVALID_REQUEST, ERR_PARSE, MAX_BATCH_SIZE, jsonrpc_error
 
 SESSION_HEADER = "Mcp-Session-Id"
 
@@ -151,6 +151,17 @@ async def mcp_post(request: Request) -> Response:
         if not body:
             return JSONResponse(
                 jsonrpc_error(None, ERR_INVALID_REQUEST, "JSON-RPC batch must not be empty"),
+                status_code=status.HTTP_400_BAD_REQUEST,
+                headers={"Cache-Control": "no-store"},
+            )
+        if len(body) > MAX_BATCH_SIZE:
+            return JSONResponse(
+                jsonrpc_error(
+                    None,
+                    ERR_INVALID_REQUEST,
+                    f"JSON-RPC batch exceeds maximum size of {MAX_BATCH_SIZE}",
+                    data={"code": "BATCH_TOO_LARGE", "max_batch_size": MAX_BATCH_SIZE},
+                ),
                 status_code=status.HTTP_400_BAD_REQUEST,
                 headers={"Cache-Control": "no-store"},
             )

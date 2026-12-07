@@ -44,6 +44,7 @@ from banyan.crypto import Cipher
 from banyan.db.base import Database
 from banyan.main import create_app
 from banyan.mcp import PROMPT_NAMES, RESOURCE_TEMPLATES, STATIC_RESOURCES, TOOL_SPECS, TOOLS_BY_NAME
+from banyan.mcp.protocol import ERR_INVALID_REQUEST, MAX_BATCH_SIZE
 from banyan.models import (
     AccountChannel,
     AgentRun,
@@ -277,6 +278,15 @@ class McpStdioSubprocess:
         assert line != "", f"Subprocess EOF while waiting for {method}; stderr={stderr_tail}"
         parsed: dict[str, Any] = json.loads(line)
         return parsed
+
+    def raw_request(self, payload: Any) -> Any:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        stderr_tail = self.proc.stderr.read() if (line == "" and self.proc.stderr) else ""
+        assert line != "", f"Subprocess EOF while waiting for raw payload; stderr={stderr_tail}"
+        return json.loads(line)
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         assert self.proc.stdin is not None
@@ -1986,13 +1996,102 @@ def test_resources_prompts_scopes_ratelimits_origin_and_upload_security(db: Data
             assert rl_daily["error"]["details"]["bucket"] == "confirm_daily"
             assert rl_daily["error"]["details"]["retry_after_s"] >= 1
 
-        # Verify stdio mid-session revocation + path traversal refusal
+        # Batch confirm_publish cannot bypass confirm_daily cap when used=1 and limit=2!
+        _, tok_batch_cap = _make_token(
+            admin, ["read", "write", "publish"], allow_agent_submit=True, name="batch-cap"
+        )
+        acc_x2 = admin.post(
+            "/api/v1/accounts",
+            json={"platform_code": "x", "handle": "rl_x_second", "display_name": "RL X 2"},
+            headers=h_csrf,
+        ).json()["id"]
+        with db.session() as session:
+            session.add(
+                AccountChannel(
+                    account_id=uuid.UUID(acc_x2),
+                    channel_id=api_ch.id,
+                    is_default_publish=True,
+                    capabilities=["publish:dynamic"],
+                )
+            )
+            session.commit()
+        c_batch = admin.post(
+            "/api/v1/contents",
+            json={"content_type": "dynamic", "title": "Batch Cap", "platforms": ["x"]},
+            headers=h_csrf,
+        ).json()["id"]
+        admin.put(
+            f"/api/v1/contents/{c_batch}/variants/x",
+            json={"body": "Batch daily cap test"},
+            headers={**h_csrf, "If-Match": "0"},
+        )
+        admin.post(f"/api/v1/contents/{c_batch}/variants/x/approve", headers={**h_csrf, "If-Match": "1"})
+        j_batch = admin.post(
+            "/api/v1/publish-jobs",
+            json={
+                "content_id": c_batch,
+                "targets": [
+                    {"platform": "x", "account_id": acc_a},
+                    {"platform": "x", "account_id": acc_x2},
+                ],
+            },
+            headers={**h_csrf, "Idempotency-Key": "daily-cap-batch"},
+        ).json()
+        _run_jobs(db)
+        batch_tids = [t["id"] for t in j_batch["targets"]]
+        assert len(batch_tids) == 2
+
+        app.state.token_rate_limiter.reset()
+        with McpHttpHelper(app, tok_batch_cap) as mcp_batch_cap:
+            # Consume 1 of 2 daily confirms with a single target (ready_tids[2] is still ready).
+            err, ok_one = mcp_batch_cap.call_tool(
+                "confirm_publish", {"target_id": ready_tids[2], "confirmed": True}
+            )
+            assert not err, ok_one
+            app.state.token_rate_limiter.reset()
+            # Attempting a 2-target batch (1 + 2 = 3 > 2) must be rejected and submit ZERO targets.
+            err, rl_batch = mcp_batch_cap.call_tool(
+                "confirm_publish",
+                {"job_id": j_batch["id"], "target_ids": batch_tids, "confirmed": True},
+            )
+            assert err and rl_batch["error"]["code"] == "RATE_LIMITED"
+            assert rl_batch["error"]["details"]["bucket"] == "confirm_daily"
+            assert rl_batch["error"]["details"]["used"] == 1
+            assert rl_batch["error"]["details"]["requested"] == 2
+        with db.read_session() as session:
+            for tid in batch_tids:
+                row = session.get(PublishTarget, uuid.UUID(tid))
+                assert row is not None and row.state == "ready"
+
+        # --- 4f. JSON-RPC batch size cap prevents amplification DoS on HTTP & stdio ---
+        oversized_batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(MAX_BATCH_SIZE + 1)]
+        with McpHttpHelper(app, tok_a_read) as mcp_batch:
+            r_big = mcp_batch.raw_post(oversized_batch)
+            assert r_big.status_code == 400
+            big_err = r_big.json()["error"]
+            assert big_err["code"] == ERR_INVALID_REQUEST
+            assert big_err["data"]["code"] == "BATCH_TOO_LARGE"
+            assert big_err["data"]["max_batch_size"] == MAX_BATCH_SIZE
+            # Valid small batch still works cleanly
+            r_small = mcp_batch.raw_post(
+                [
+                    {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                ]
+            )
+            assert r_small.status_code == 200
+            assert len(r_small.json()) == 2
+
+        # Verify stdio oversized batch rejection, mid-session revocation + path traversal refusal
         db_url = db.engine.url.render_as_string(hide_password=False)
         rev_tid2, tok_stdio_rev = _make_token(admin, ["read", "write"], name="stdio-rev")
         with McpStdioSubprocess(
             data_dir=tmp_path, database_url=db_url, token=tok_stdio_rev, keys=app.state.keys
         ) as stdio:
             assert stdio.request("ping")["result"] == {}
+            stdio_big = stdio.raw_request(oversized_batch)
+            assert stdio_big["error"]["code"] == ERR_INVALID_REQUEST
+            assert stdio_big["error"]["data"]["code"] == "BATCH_TOO_LARGE"
             err, trav = stdio.call_tool("upload_material", {"file_path": "../secret.png"})
             assert err and trav["error"]["code"] == "INVALID_FILE_PATH"
             # Revoke token while stdio subprocess is still running!

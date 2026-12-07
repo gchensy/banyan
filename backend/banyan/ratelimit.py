@@ -185,9 +185,12 @@ class TokenRateLimiter:
         self,
         token_id: uuid.UUID,
         *,
+        confirm_count: int = 1,
         db: Database | None,
         session: Session | None,
     ) -> None:
+        if confirm_count < 1:
+            raise ValueError("confirm_count must be a positive integer")
         if db is None and session is None:
             raise ValueError("confirm_daily rate limit check requires db or session")
         current = _aware(self._now_utc())
@@ -197,7 +200,7 @@ class TokenRateLimiter:
             assert db is not None
             with db.read_session() as read:
                 used = count_daily_confirms(read, token_id, now=current)
-        if used >= self.confirm_daily_limit:
+        if used + confirm_count > self.confirm_daily_limit:
             _, day_end = utc_day_bounds(current)
             retry_after = max(1, math.ceil((day_end - current).total_seconds()))
             raise ApiError(
@@ -210,6 +213,8 @@ class TokenRateLimiter:
                 {
                     "bucket": "confirm_daily",
                     "limit": self.confirm_daily_limit,
+                    "used": used,
+                    "requested": confirm_count,
                     "retry_after_s": retry_after,
                 },
             )
@@ -220,6 +225,7 @@ class TokenRateLimiter:
         *,
         scope: str = "read",
         is_confirm: bool = False,
+        confirm_count: int = 1,
         db: Database | None = None,
         session: Session | None = None,
     ) -> None:
@@ -243,7 +249,7 @@ class TokenRateLimiter:
             self._check_minute_buckets_locked(token_id, is_write=True, now=now)
 
         # DB-backed daily cap check runs outside self._lock so I/O never stalls other tokens.
-        self._check_confirm_daily(token_id, db=db, session=session)
+        self._check_confirm_daily(token_id, confirm_count=confirm_count, db=db, session=session)
 
         # Re-check and record atomically after DB validation passes.
         with self._lock:
@@ -258,6 +264,7 @@ class TokenRateLimiter:
         *,
         scope: str = "read",
         is_confirm: bool = False,
+        confirm_count: int = 1,
         db: Database | None = None,
         session: Session | None = None,
     ) -> None:
@@ -268,6 +275,7 @@ class TokenRateLimiter:
             actor.token_id,
             scope=scope,
             is_confirm=is_confirm,
+            confirm_count=confirm_count,
             db=db,
             session=session,
         )
