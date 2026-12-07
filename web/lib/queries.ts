@@ -15,7 +15,32 @@ export type Me = Schemas["MeOut"];
 export type Platform = Schemas["PlatformOut"];
 export type Account = Schemas["AccountOut"];
 export type AccountCheck = Schemas["AccountCheckOut"];
+export type AccountCollectOut = Schemas["AccountCollectOut"];
+export type AccountSnapshot = Schemas["AccountSnapshotOut"];
+export type AccountSnapshotIn = Schemas["AccountSnapshotIn"];
+export type MetricSource = AccountSnapshot["source"];
+export type AccountCard = Schemas["AccountCardOut"];
+export type AccountGrowthPoint = Schemas["AccountGrowthPoint"];
+export type AccountCadenceWeek = Schemas["AccountCadenceWeek"];
+export type AccountAlert = Schemas["AccountAlertOut"];
+export type AccountAnalyticsItem = Schemas["AccountAnalyticsItem"];
+export type AccountsAnalytics = Schemas["AccountsAnalyticsOut"];
+export type SingleAccountAnalytics = Schemas["SingleAccountAnalyticsOut"];
 export type CredentialKind = Schemas["AccountCredentialIn"]["kind"];
+export type MetricImport = Schemas["MetricImportOut"];
+export type ImportKind = MetricImport["kind"];
+export type ImportStatus = MetricImport["status"];
+export type CsvUploadOut = Schemas["CsvUploadOut"];
+export type ImportPreviewIn = Schemas["ImportPreviewIn"];
+export type ImportPreviewOut = Schemas["ImportPreviewOut"];
+export type ImportPreviewRow = Schemas["ImportPreviewRowOut"];
+export type ImportRowStatus = ImportPreviewRow["status"];
+export type ImportCommitOut = Schemas["ImportCommitOut"];
+export type ImportRollbackOut = Schemas["ImportRollbackOut"];
+
+export const METRIC_SOURCES: readonly MetricSource[] = ["api", "mcp", "import", "manual"];
+export const IMPORT_KINDS: readonly ImportKind[] = ["account_snapshots", "post_metrics"];
+export const IMPORT_STATUSES: readonly ImportStatus[] = ["pending", "previewed", "committed", "failed", "rolled_back"];
 export type Channel = Schemas["ChannelOut"];
 export type ChannelKind = Channel["kind"];
 export type ChannelHealth = Channel["health_status"];
@@ -132,6 +157,10 @@ export const keys = {
   setup: ["auth", "setup"] as const,
   platforms: ["platforms"] as const,
   accounts: ["accounts"] as const,
+  account: (id: string) => ["accounts", "one", id] as const,
+  accountSnapshotsAll: ["account-snapshots"] as const,
+  accountSnapshotsAccount: (accountId: string) => ["account-snapshots", accountId] as const,
+  accountSnapshots: (accountId: string, filter: AccountSnapshotFilter) => ["account-snapshots", accountId, filter] as const,
   channels: ["channels"] as const,
   channel: (id: string) => ["channels", "one", id] as const,
   accountChannelsAll: ["account-channels"] as const,
@@ -149,10 +178,17 @@ export const keys = {
   job: (id: string) => ["publish-jobs", "one", id] as const,
   calendarAll: ["calendar"] as const,
   calendar: (filter: CalendarFilter) => ["calendar", filter] as const,
+  metricsAll: ["metrics"] as const,
   metrics: (targetId: string) => ["metrics", targetId] as const,
   performance: (contentId: string, window: PerformanceWindow) => ["analytics", "performance", contentId, window] as const,
+  accountsAnalytics: (filter: AccountsAnalyticsFilter) => ["analytics", "accounts", filter] as const,
+  singleAccountAnalytics: (accountId: string, filter: SingleAccountAnalyticsFilter) =>
+    ["analytics", "account", accountId, filter] as const,
   analyticsAll: ["analytics"] as const,
   overview: ["analytics", "overview"] as const,
+  importsAll: ["imports"] as const,
+  imports: (filter: ImportListFilter) => ["imports", "list", filter] as const,
+  importOne: (id: string) => ["imports", "one", id] as const,
   ideas: (filter: IdeaFilter) => ["ideas", "list", filter] as const,
   ideasAll: ["ideas"] as const,
   bookmarks: (filter: BookmarkFilter) => ["bookmarks", "list", filter] as const,
@@ -480,6 +516,135 @@ export function useOverview() {
   return useQuery({
     queryKey: keys.overview,
     queryFn: ({ signal }) => api<Overview>("/analytics/overview", { signal }),
+  });
+}
+
+/** One account by id (`GET /api/v1/accounts/{id}`). */
+export function useAccount(id: string | null) {
+  return useQuery({
+    queryKey: keys.account(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => api<Account>(`/accounts/${encodeURIComponent(id ?? "")}`, { signal }),
+    retry: false,
+  });
+}
+
+export interface AccountSnapshotFilter {
+  since?: string | null;
+  until?: string | null;
+  source?: MetricSource | null;
+  limit: number;
+  offset: number;
+}
+
+/** Snapshot history for one account (`GET /api/v1/accounts/{id}/snapshots`). */
+export function useAccountSnapshots(accountId: string | null, filter: AccountSnapshotFilter) {
+  return useQuery({
+    queryKey: keys.accountSnapshots(accountId ?? "", filter),
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_AccountSnapshotOut_"]>(
+        `/accounts/${encodeURIComponent(accountId ?? "")}/snapshots${searchParams({
+          since: filter.since,
+          until: filter.until,
+          source: filter.source,
+          limit: filter.limit,
+          offset: filter.offset,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface AccountsAnalyticsFilter {
+  account_ids?: readonly string[] | null;
+  platform?: string | null;
+  days?: number;
+  since?: string | null;
+  until?: string | null;
+}
+
+/** Multi-account growth curves, comparison cards, weekly cadence, and anomaly alerts (`GET /api/v1/analytics/accounts`). */
+export function useAccountsAnalytics(
+  filter: AccountsAnalyticsFilter,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: keys.accountsAnalytics(filter),
+    enabled,
+    queryFn: ({ signal }) =>
+      api<AccountsAnalytics>(
+        `/analytics/accounts${searchParams({
+          account_ids: filter.account_ids && filter.account_ids.length > 0 ? filter.account_ids : null,
+          platform: filter.platform,
+          days: filter.since || filter.until ? null : filter.days,
+          since: filter.since,
+          until: filter.until,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface SingleAccountAnalyticsFilter {
+  days?: number;
+  since?: string | null;
+  until?: string | null;
+}
+
+/** Single-account growth curve, 30d card, weekly cadence, and anomaly alerts (`GET /api/v1/accounts/{id}/analytics`). */
+export function useSingleAccountAnalytics(accountId: string | null, filter: SingleAccountAnalyticsFilter) {
+  return useQuery({
+    queryKey: keys.singleAccountAnalytics(accountId ?? "", filter),
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      api<SingleAccountAnalytics>(
+        `/accounts/${encodeURIComponent(accountId ?? "")}/analytics${searchParams({
+          days: filter.since || filter.until ? null : filter.days,
+          since: filter.since,
+          until: filter.until,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export interface ImportListFilter {
+  kind: ImportKind | null;
+  status: ImportStatus | null;
+  account_id: string | null;
+  limit: number;
+  offset: number;
+}
+
+/** Paginated CSV import batch history (`GET /api/v1/imports`). */
+export function useImports(filter: ImportListFilter) {
+  return useQuery({
+    queryKey: keys.imports(filter),
+    queryFn: ({ signal }) =>
+      api<Schemas["Page_MetricImportOut_"]>(
+        `/imports${searchParams({
+          kind: filter.kind,
+          status: filter.status,
+          account_id: filter.account_id,
+          limit: filter.limit,
+          offset: filter.offset,
+        })}`,
+        { signal },
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One CSV import batch detail (`GET /api/v1/imports/{id}`). */
+export function useImport(importId: string | null) {
+  return useQuery({
+    queryKey: keys.importOne(importId ?? ""),
+    enabled: Boolean(importId),
+    queryFn: ({ signal }) => api<MetricImport>(`/imports/${encodeURIComponent(importId ?? "")}`, { signal }),
   });
 }
 

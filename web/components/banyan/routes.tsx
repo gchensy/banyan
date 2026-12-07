@@ -8,11 +8,14 @@ import { matchRoute, type RouteParams } from "@/lib/router";
 import { AppShell } from "./app-shell";
 import { AuthGate, PUBLIC_PATHS } from "./auth";
 import { AccountScreen } from "./screens/account";
+import { AccountAnalyticsScreen } from "./screens/account-analytics";
+import { AccountDetailScreen } from "./screens/account-detail";
 import { AccountsScreen } from "./screens/accounts";
 import { CalendarScreen } from "./screens/calendar";
 import { ChannelsScreen } from "./screens/channels";
 import { ContentEditorScreen } from "./screens/content-editor";
 import { ContentsScreen } from "./screens/contents";
+import { CsvImportsScreen } from "./screens/csv-imports";
 import { LoginScreen } from "./screens/login";
 import { MaterialsScreen } from "./screens/materials";
 import { NotFoundScreen } from "./screens/not-found";
@@ -50,9 +53,13 @@ export const ROUTES: readonly Route[] = [
   { path: "/calendar", screen: CalendarScreen },
   { path: "/publish", screen: PublishScreen },
   { path: "/publish/[jobId]", screen: PublishJobScreen },
+  { path: "/analytics", screen: AccountAnalyticsScreen },
+  { path: "/analytics/imports", screen: CsvImportsScreen },
+  { path: "/imports", screen: CsvImportsScreen },
   { path: "/ideas", screen: IdeasScreen },
   { path: "/bookmarks", screen: BookmarksScreen },
   { path: "/accounts", screen: AccountsScreen },
+  { path: "/accounts/[id]", screen: AccountDetailScreen },
   { path: "/materials", screen: MaterialsScreen },
   { path: "/settings/channels", screen: ChannelsScreen },
   { path: "/settings/webhooks", screen: WebhooksScreen },

@@ -18,6 +18,7 @@ export function Drawer({
   children,
   footer,
   wide = false,
+  dismissable = true,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -26,13 +27,16 @@ export function Drawer({
   footer?: ReactNode;
   /** A wider drawer for structured logs or JSON payloads. */
   wide?: boolean;
+  /** False keeps the drawer open on an outside click or Escape while a nested dialog is open. */
+  dismissable?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <ModalOverlay
       isOpen={isOpen}
       onOpenChange={(open) => !open && onClose()}
-      isDismissable
+      isDismissable={dismissable}
+      isKeyboardDismissDisabled={!dismissable}
       className="fixed inset-0 z-50 flex justify-end bg-black/30"
     >
       <AriaModal className={cx("flex h-full w-full p-2 outline-none sm:p-3", wide ? "max-w-[640px]" : "max-w-[480px]")}>
