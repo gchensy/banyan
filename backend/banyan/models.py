@@ -59,6 +59,7 @@ WEBHOOK_EVENTS = (
     "report.generated",
 )
 WEBHOOK_TEST_EVENT = "webhook.test"
+AGENT_RUN_STATUSES = ("ok", "error", "denied")
 
 # The built-in manual channel (docs/03 §4.B): created by migration 0003, shared, never deleted.
 MANUAL_CHANNEL_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -832,4 +833,35 @@ class Report(Base):
         UniqueConstraint("owner_id", "period_start"),
         Index("ix_reports_owner_id_period_start", "owner_id", "period_start"),
         Index("ix_reports_owner_id_created_at", "owner_id", "created_at"),
+    )
+
+
+class AgentRun(Base):
+    """Every MCP / agent tool invocation, kept for ``BANYAN_AGENT_RUNS_RETENTION_DAYS`` (docs/03 §4.F).
+
+    ``token_id`` and ``owner_id`` deliberately carry NO foreign keys (docs/03 §6): revoking or
+    removing a token/user must never cascade-delete agent execution traces.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    token_id: Mapped[uuid.UUID | None]
+    owner_id: Mapped[uuid.UUID | None]
+    mcp_session_id: Mapped[str | None] = mapped_column(String(128))
+    tool: Mapped[str] = mapped_column(String(128))
+    arguments: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    status: Mapped[str] = mapped_column(String(16))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    duration_ms: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint(_in("status", AGENT_RUN_STATUSES), name="status"),
+        CheckConstraint("duration_ms >= 0", name="duration_ms"),
+        Index("ix_agent_runs_created_at", "created_at"),
+        Index("ix_agent_runs_token_id_created_at", "token_id", "created_at"),
+        Index("ix_agent_runs_owner_id_created_at", "owner_id", "created_at"),
+        Index("ix_agent_runs_tool_created_at", "tool", "created_at"),
     )

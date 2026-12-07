@@ -13,11 +13,14 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 from ..actors import Actor
 from ..errors import not_found
 
-S = TypeVar("S", bound=Select[Any])
+S = TypeVar("S", bound=Select[*tuple[Any, ...]])
 M = TypeVar("M")
 
 
-def owned(stmt: S, owner_column: InstrumentedAttribute[uuid.UUID], actor: Actor) -> S:
+OwnerColumn = InstrumentedAttribute[uuid.UUID] | InstrumentedAttribute[uuid.UUID | None]
+
+
+def owned(stmt: S, owner_column: OwnerColumn, actor: Actor) -> S:
     """Restrict a select to rows the actor owns."""
     return stmt.where(owner_column == actor.user_id)
 
@@ -26,7 +29,7 @@ def get_owned(
     session: Session,
     model: type[M],
     row_id: uuid.UUID,
-    owner_column: InstrumentedAttribute[uuid.UUID],
+    owner_column: OwnerColumn,
     actor: Actor,
     *,
     what: str = "Resource",

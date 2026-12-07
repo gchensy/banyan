@@ -11,13 +11,15 @@ _data_dir = Path("data")
 _cipher: Cipher | None = None
 _allow_stdio_mcp_in_container = False
 _timezone = "Asia/Shanghai"
+_agent_runs_retention_days = 90
 
 
 def configure(settings: Settings, *, keys: Keys | None = None) -> None:
-    global _data_dir, _cipher, _allow_stdio_mcp_in_container, _timezone
+    global _data_dir, _cipher, _allow_stdio_mcp_in_container, _timezone, _agent_runs_retention_days
     _data_dir = settings.data_dir
     _allow_stdio_mcp_in_container = settings.allow_stdio_mcp_in_container
     _timezone = settings.timezone
+    _agent_runs_retention_days = settings.agent_runs_retention_days
     if keys is not None:
         _cipher = Cipher.from_keys(keys)
     elif settings.encryption_key:
@@ -40,6 +42,10 @@ def data_dir() -> Path:
 
 def timezone() -> str:
     return _timezone
+
+
+def agent_runs_retention_days() -> int:
+    return _agent_runs_retention_days
 
 
 def allow_stdio_mcp_in_container() -> bool:

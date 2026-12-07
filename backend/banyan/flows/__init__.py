@@ -3,7 +3,7 @@
 Importing registers job types and periodic ticks.
 """
 
-from . import channels, collection, publishing, reports, webhooks
+from . import agent_runs, channels, collection, publishing, reports, webhooks
 from .runtime import configure
 
-__all__ = ["channels", "collection", "configure", "publishing", "reports", "webhooks"]
+__all__ = ["agent_runs", "channels", "collection", "configure", "publishing", "reports", "webhooks"]

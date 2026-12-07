@@ -218,6 +218,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Agent Runs */
+        get: operations["list_agent_runs_api_v1_agent_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Run */
+        get: operations["get_agent_run_api_v1_agent_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platforms": {
         parameters: {
             query?: never;
@@ -1258,6 +1292,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ideas/topic-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Topic Context
+         * @description Read-only context bundle for agent topic ideation (docs/06 §5, docs/08 §3.2, docs/09 §2).
+         */
+        get: operations["get_topic_context_api_v1_ideas_topic_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ideas/suggest": {
         parameters: {
             query?: never;
@@ -2204,6 +2258,42 @@ export interface components {
             scopes: ("read" | "write" | "publish" | "admin")[];
             /** Via */
             via: string;
+        };
+        /** AgentRunOut */
+        AgentRunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Token Id */
+            token_id: string | null;
+            /** Owner Id */
+            owner_id: string | null;
+            /** Mcp Session Id */
+            mcp_session_id: string | null;
+            /** Tool */
+            tool: string;
+            /** Arguments */
+            arguments: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error" | "denied";
+            /** Error Code */
+            error_code: string | null;
+            /** Result Summary */
+            result_summary: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** AuditLogOut */
         AuditLogOut: {
@@ -4124,6 +4214,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[AgentRunOut] */
+        Page_AgentRunOut_: {
+            /** Items */
+            items: components["schemas"]["AgentRunOut"][];
+            /** Total */
+            total: number;
+        };
         /** Page[AuditLogOut] */
         Page_AuditLogOut_: {
             /** Items */
@@ -5194,6 +5291,197 @@ export interface components {
             /** Items */
             items: components["schemas"]["TopPostItem"][];
         };
+        /**
+         * TopicContextAccountOut
+         * @description Safe active account profile for agent topic ideation (never exposes credentials).
+         */
+        TopicContextAccountOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Handle */
+            handle: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "expiring" | "expired" | "disabled";
+            /** Positioning */
+            positioning: string;
+            /** Cadence */
+            cadence: string;
+            /** Notes */
+            notes: string | null;
+        };
+        /** TopicContextBookmarkOut */
+        TopicContextBookmarkOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Author */
+            author: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "inbox" | "analyzed" | "adapted";
+            /** Topics */
+            topics: string[];
+            /** Excerpt */
+            excerpt: string;
+            /** Hook */
+            hook: string;
+            /** Structure */
+            structure: string;
+            /** Takeaway */
+            takeaway: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** TopicContextIdeaOut */
+        TopicContextIdeaOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "inbox" | "researching" | "scheduled" | "writing" | "done" | "dropped";
+            /** Topics */
+            topics: string[];
+            /** Score */
+            score: number | null;
+            /** Scheduled For */
+            scheduled_for: string | null;
+            /** Note */
+            note: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TopicContextIdeasPoolOut */
+        TopicContextIdeasPoolOut: {
+            /** Total */
+            total: number;
+            /** Open Count */
+            open_count: number;
+            /** Counts By Status */
+            counts_by_status: {
+                [key: string]: number;
+            };
+            /** Open Ideas */
+            open_ideas: components["schemas"]["TopicContextIdeaOut"][];
+        };
+        /** TopicContextOut */
+        TopicContextOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "d1" | "d7" | "d30" | "latest";
+            /** Lookback Days */
+            lookback_days: number;
+            /** Baseline Median Er */
+            baseline_median_er: number | null;
+            /** Accounts */
+            accounts: components["schemas"]["TopicContextAccountOut"][];
+            /** Top Posts */
+            top_posts: components["schemas"]["TopicContextPostOut"][];
+            /** Bottom Posts */
+            bottom_posts: components["schemas"]["TopicContextPostOut"][];
+            ideas_pool: components["schemas"]["TopicContextIdeasPoolOut"];
+            /** Recent Bookmarks */
+            recent_bookmarks: components["schemas"]["TopicContextBookmarkOut"][];
+            /** High Performing Topics */
+            high_performing_topics: components["schemas"]["TopicContextTopicOut"][];
+        };
+        /** TopicContextPostOut */
+        TopicContextPostOut: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Topics */
+            topics: string[];
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            metrics: components["schemas"]["MetricsOut"];
+        };
+        /** TopicContextTopicOut */
+        TopicContextTopicOut: {
+            /** Topic */
+            topic: string;
+            /** Content Count */
+            content_count: number;
+            /** Post Count */
+            post_count: number;
+            /** Median Er */
+            median_er: number;
+            /** Best Platform */
+            best_platform: string | null;
+            /**
+             * Last Published At
+             * Format: date-time
+             */
+            last_published_at: string;
+            /** Days Since Last Covered */
+            days_since_last_covered: number;
+        };
         /** TopicDimensionOut */
         TopicDimensionOut: {
             /** Topics */
@@ -6187,6 +6475,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_AuditLogOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_runs_api_v1_agent_runs_get: {
+        parameters: {
+            query?: {
+                owner_id?: string | null;
+                token_id?: string | null;
+                mcp_session_id?: string | null;
+                tool?: string | null;
+                status?: ("ok" | "error" | "denied") | null;
+                /** @description Inclusive lower bound on created_at (ISO 8601) */
+                since?: string | null;
+                /** @description Inclusive upper bound on created_at (ISO 8601) */
+                until?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentRunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_run_api_v1_agent_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
                 };
             };
             /** @description Validation Error */
@@ -8585,6 +8945,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_topic_context_api_v1_ideas_topic_context_get: {
+        parameters: {
+            query?: {
+                /** @description Preferred metric snapshot window (falls back to latest) */
+                window?: "d1" | "d7" | "d30" | "latest";
+                /** @description Lookback window in days for top/bottom posts */
+                days?: number;
+                /** @description Maximum recent open ideas to include */
+                ideas_limit?: number;
+                /** @description Maximum recent bookmarks to include */
+                bookmarks_limit?: number;
+                /** @description Maximum high-performing topics to include */
+                topics_limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicContextOut"];
                 };
             };
             /** @description Validation Error */
