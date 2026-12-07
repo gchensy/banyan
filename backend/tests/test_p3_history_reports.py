@@ -382,6 +382,18 @@ def test_time_dimension_heatmap_sample_guard_trends_and_anomalies(client: TestCl
     assert anomalies[high_tid]["kind"] == "high" and anomalies[high_tid]["ratio"] == pytest.approx(5.0)
     assert anomalies[low_tid]["kind"] == "low" and anomalies[low_tid]["ratio"] == pytest.approx(0.2)
 
+    # Future `until` (e.g. end of current month/year) must clamp baseline ref_end to `now`,
+    # never shifting the 90-day baseline into the future and suppressing anomalies.
+    h_future_until = client.get(
+        "/api/v1/analytics/history",
+        params={
+            "dimension": "time",
+            "window": "latest",
+            "until": (today_local + timedelta(days=120)).isoformat(),
+        },
+    ).json()
+    assert {a["target_id"] for a in h_future_until["by_time"]["anomalies"]} == {high_tid, low_tid}
+
     # Monthly granularity works cleanly
     h_month = client.get(
         "/api/v1/analytics/history", params={"dimension": "time", "window": "latest", "granularity": "month"}
@@ -669,15 +681,39 @@ def test_weekly_report_generation_upsert_markdown_webhook_and_privacy(
     t_worst = published(client, db, c_worst, "bilibili", "rep-worst", t_worst_time)
     record(client, t_worst, views=1000, likes=40, captured_at=t_worst_time + timedelta(hours=25))
 
-    # Next week plan: 1 scheduled idea + 1 scheduled publish target in next week
+    # Next week plan: mixed unscored + scored scheduled ideas on the same date (and undated)
+    # to verify identical NULLS-LAST ordering across SQLite and PostgreSQL, plus 1 scheduled target.
+    same_day = (next_mon + timedelta(days=1)).isoformat()
+    client.post(
+        "/api/v1/ideas",
+        json={
+            "title": "下周未评分选题",
+            "status": "scheduled",
+            "topics": ["ai|ops"],
+            "score": None,
+            "scheduled_for": same_day,
+        },
+        headers=h,
+    )
     client.post(
         "/api/v1/ideas",
         json={
             "title": "下周重点选题",
             "status": "scheduled",
             "topics": ["ai"],
-            "scheduled_for": (next_mon + timedelta(days=1)).isoformat(),
+            "score": 88,
+            "scheduled_for": same_day,
         },
+        headers=h,
+    )
+    client.post(
+        "/api/v1/ideas",
+        json={"title": "待定日期未评分", "status": "scheduled", "score": None},
+        headers=h,
+    )
+    client.post(
+        "/api/v1/ideas",
+        json={"title": "待定日期高分", "status": "scheduled", "score": 75},
         headers=h,
     )
     c_next = _make_content(client, title="Next Week Scheduled Post", variants={"x": {"body": "scheduled"}})
@@ -729,7 +765,12 @@ def test_weekly_report_generation_upsert_markdown_webhook_and_privacy(
     assert len(data["highlights"]["best"]["reasons"]) >= 1
     assert data["highlights"]["worst"]["target_id"] == t_worst
     assert any(a["target_id"] == t_best and a["kind"] == "high" for a in data["observations"]["er_anomalies"])
-    assert any(i["title"] == "下周重点选题" for i in data["next_week_plan"]["scheduled_ideas"])
+    assert [i["title"] for i in data["next_week_plan"]["scheduled_ideas"]] == [
+        "下周重点选题",
+        "下周未评分选题",
+        "待定日期高分",
+        "待定日期未评分",
+    ]
     assert len(data["next_week_plan"]["scheduled_targets"]) == 1
 
     # Check Markdown download endpoint & all 5 headings + pipe escaping
@@ -747,6 +788,8 @@ def test_weekly_report_generation_upsert_markdown_webhook_and_privacy(
     ):
         assert heading in md
     assert "Weekly Winner \\| Special" in md
+    assert "ai\\|ops" in md
+    assert report_service._safe_md_link("https://example.com/a|b\nc") == "[查看](https://example.com/a%7Cbc)"
     assert "+120" in md and "+250" in md
 
     # Check webhook.deliver job for report.generated AND audit log!

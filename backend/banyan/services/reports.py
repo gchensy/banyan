@@ -327,10 +327,10 @@ def _fmt_er(value: float | None) -> str:
 def _safe_md_link(url: str | None) -> str:
     if not url:
         return "—"
-    cleaned = url.strip()
+    cleaned = url.replace("\r", "").replace("\n", "").strip()
     if not cleaned.startswith(("http://", "https://")):
         return _md_cell(cleaned)
-    safe = cleaned.replace(")", "%29").replace(" ", "%20")
+    safe = cleaned.replace("|", "%7C").replace(")", "%29").replace(" ", "%20")
     return f"[查看]({safe})"
 
 
@@ -444,7 +444,8 @@ def render_markdown(period_start: date, period_end: date, data: dict[str, Any]) 
             lines.append("### 已排期选题")
             for idea in ideas_list:
                 when_str = idea["scheduled_for"] or "未定日期"
-                topics_str = f" [{', '.join(idea['topics'])}]" if idea["topics"] else ""
+                cleaned_topics = [_md_cell(t) for t in idea["topics"]]
+                topics_str = f" [{', '.join(cleaned_topics)}]" if cleaned_topics else ""
                 lines.append(f"- `{when_str}` {_md_cell(idea['title'])}{topics_str}")
             lines.append("")
         if targets_list:
@@ -579,9 +580,11 @@ def build_report_payload(
         hist_platform_ers[hpost.target.variant.platform_code].append(hderived.er)
         local_dt = hpost.published_at.astimezone(tz)
         hist_slot_ers[(local_dt.weekday(), local_dt.hour)].append(hderived.er)
+        seen_topics: set[str] = set()
         for raw_topic in hpost.target.variant.content.topics:
             key = raw_topic.strip().lower()
-            if key:
+            if key and key not in seen_topics:
+                seen_topics.add(key)
                 hist_topic_ers[key].append(hderived.er)
 
     overall_median_er = statistics.median(hist_ers_all) if hist_ers_all else None
@@ -726,7 +729,11 @@ def build_report_payload(
                 actor,
             )
             .order_by(
-                Idea.scheduled_for.is_(None), Idea.scheduled_for.asc(), Idea.score.desc(), Idea.id.asc()
+                Idea.scheduled_for.is_(None),
+                Idea.scheduled_for.asc(),
+                Idea.score.is_(None),
+                Idea.score.desc(),
+                Idea.id.asc(),
             )
             .limit(PLAN_LIST_LIMIT)
         ).all()

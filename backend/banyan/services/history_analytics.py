@@ -888,7 +888,7 @@ def history_analytics(
 
     by_time: dict[str, Any] | None = None
     if want_all or dimension == "time":
-        ref_end = end_utc if end_utc is not None else now
+        ref_end = min(end_utc, now) if end_utc is not None else now
         by_time = {
             "granularity": granularity,
             "trend": build_time_trend(posts, resolved, timezone=timezone, granularity=granularity),
