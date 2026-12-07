@@ -416,7 +416,7 @@ function TimeTrendSection({
 function WeekdayHourHeatmapSection({ heatmap }: { heatmap: WeekdayHourHeatmapOut }) {
   const { t, locale } = useI18n();
   const [view, setView] = useState<"chart" | "table">("chart");
-  const [activeCell, setActiveCell] = useState<WeekdayHourCell | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
 
   const grid = useMemo(() => {
     const map = new Map<string, WeekdayHourCell>();
@@ -430,6 +430,8 @@ function WeekdayHourHeatmapSection({ heatmap }: { heatmap: WeekdayHourHeatmapOut
     );
     return { map, maxEr, bestSet };
   }, [heatmap]);
+
+  const activeCell = activeKey ? grid.map.get(activeKey) ?? null : null;
 
   return (
     <div className="flex flex-col gap-3 border-t border-separator-border pt-4">
@@ -505,13 +507,14 @@ function WeekdayHourHeatmapSection({ heatmap }: { heatmap: WeekdayHourHeatmapOut
                 ))}
               </div>
               {/* 7 weekday rows */}
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1" onMouseLeave={() => setActiveKey(null)}>
                 {WEEKDAY_KEYS.map((dayKey, wd) => (
                   <div key={wd} className="grid grid-cols-[52px_repeat(24,minmax(0,1fr))] items-center gap-1">
                     <span className="pe-1 text-caption-1-medium text-text-secondary">{t(dayKey)}</span>
                     {HOURS.map((hour) => {
-                      const cell = grid.map.get(`${wd}-${hour}`);
-                      const isBest = grid.bestSet.has(`${wd}-${hour}`);
+                      const key = `${wd}-${hour}`;
+                      const cell = grid.map.get(key);
+                      const isBest = grid.bestSet.has(key);
                       const level = cell ? sequentialLevel(cell.median_er, grid.maxEr) : 0;
                       const label = cell
                         ? t("historyAnalytics.heatmap.cellAria", {
@@ -531,8 +534,8 @@ function WeekdayHourHeatmapSection({ heatmap }: { heatmap: WeekdayHourHeatmapOut
                           type="button"
                           aria-label={label}
                           title={label}
-                          onMouseEnter={() => setActiveCell(cell ?? null)}
-                          onFocus={() => setActiveCell(cell ?? null)}
+                          onMouseEnter={() => setActiveKey(cell ? key : null)}
+                          onFocus={() => setActiveKey(cell ? key : null)}
                           style={cell ? sequentialStyle(level) : undefined}
                           className={cx(
                             "flex h-7 items-center justify-center rounded-sm text-[10px] font-medium tabular-nums outline-none transition-transform focus-visible:ring-2 focus-visible:ring-border-focus-ring",

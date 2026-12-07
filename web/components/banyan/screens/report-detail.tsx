@@ -288,7 +288,9 @@ export function ReportDetailScreen({ params }: ScreenProps) {
             />
             <SummaryTile
               label={t("reports.detail.kpi.nextWeek")}
-              value={String(parsed.summary.scheduled_ideas_count + parsed.summary.scheduled_targets_count)}
+              value={(
+                parsed.summary.scheduled_ideas_count + parsed.summary.scheduled_targets_count
+              ).toLocaleString(locale)}
             />
           </div>
 
