@@ -37,6 +37,12 @@ MAX_COLLECTION_ITEMS = 100
 
 _CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
 _SPLIT_RE = re.compile(r"[^a-z0-9]+")
+_INLINE_BEARER_RE = re.compile(r"(?i)\bbearer\s+[^\s,;'\"`)\]\}]+")
+# Matches Banyan API tokens (banyan_…), extension credentials (banyan_ext_…), and webhook secrets
+# (whsec_…) of 20+ token chars without falsely flagging short names like @banyan_demo or banyan_test.
+_INLINE_SECRET_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:banyan_(?:ext_)?|whsec_)[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+)
 
 _SAFE_KEY_EXCEPTIONS = frozenset({"token_id"})
 _SENSITIVE_SEGMENTS = frozenset(
@@ -63,6 +69,8 @@ _SENSITIVE_SUBSTRINGS = (
     "config_enc",
     "private_key",
     "access_key",
+    "encryption_key",
+    "consumer_key",
     "signing_key",
     "client_secret",
     "auth_header",
@@ -115,6 +123,15 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _scrub_inline_secrets(value: str) -> str:
+    """Scrub embedded Bearer tokens and Banyan/webhook secret tokens from arbitrary strings."""
+    stripped = value.strip()
+    if stripped[:7].lower() == "bearer " and len(stripped) > 7:
+        return REDACTED
+    scrubbed = _INLINE_BEARER_RE.sub(f"Bearer {REDACTED}", value)
+    return _INLINE_SECRET_TOKEN_RE.sub(REDACTED, scrubbed)
+
+
 def _sanitize_string(
     value: str,
     *,
@@ -122,14 +139,14 @@ def _sanitize_string(
     max_str_len: int,
     max_text_len: int,
 ) -> Any:
-    stripped = value.strip()
-    if stripped[:7].lower() == "bearer " and len(stripped) > 7:
+    scrubbed = _scrub_inline_secrets(value)
+    if scrubbed == REDACTED:
         return REDACTED
     if in_text_field and len(value) > max_text_len:
         return {"length": len(value), "sha256": _sha256_text(value)}
-    if len(value) > max_str_len:
-        return f"{value[:max_str_len]}... [truncated, length={len(value)}]"
-    return value
+    if len(scrubbed) > max_str_len:
+        return f"{scrubbed[:max_str_len]}... [truncated, length={len(scrubbed)}]"
+    return scrubbed
 
 
 def _sanitize_value(
@@ -245,9 +262,7 @@ def sanitize_arguments(
 
 
 def _sanitize_summary(summary: str) -> str:
-    text = summary.strip()
-    if text[:7].lower() == "bearer " and len(text) > 7:
-        return REDACTED
+    text = _scrub_inline_secrets(summary.strip())
     if len(text) > MAX_SUMMARY_LEN:
         return f"{text[:MAX_SUMMARY_LEN]}... [truncated]"
     return text
@@ -428,9 +443,10 @@ def prune_expired(
             )
             if not ids:
                 break
-            session.execute(delete(AgentRun).where(AgentRun.id.in_(ids)))
+            res = session.execute(delete(AgentRun).where(AgentRun.id.in_(ids)))
             session.commit()
-            deleted += len(ids)
+            rowcount = getattr(res, "rowcount", None)
+            deleted += int(rowcount) if isinstance(rowcount, int) and rowcount >= 0 else len(ids)
             if len(ids) < batch_size:
                 break
     return deleted

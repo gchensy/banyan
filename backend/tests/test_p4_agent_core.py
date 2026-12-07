@@ -125,12 +125,18 @@ def test_sanitize_arguments_redacts_secrets_and_bounds_bodies() -> None:
     long_tweet = "T" * 240
     raw_bytes = b"\x89PNG\r\n\x1a\nsecret-image-bytes"
     sample_id = new_id()
+    raw_api_tok = "banyan_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-"
+    raw_ext_tok = "banyan_ext_0123456789abcdefghijKLMNOPQRSTUV"
+    raw_wh_sec = "whsec_9876543210zyxwvutsrqponmlkjihgfedcba"
 
     sanitized = agent_runs_service.sanitize_arguments(
         {
             "content_id": sample_id,
             "token_id": sample_id,
             "platform": "xiaohongshu",
+            "handle": "@banyan_demo",
+            "db_name": "banyan_test",
+            "session_label": "banyan_session",
             "token": "banyan_plain_secret",
             "secret": "my-secret",
             "password": "my-password-123",
@@ -140,10 +146,17 @@ def test_sanitize_arguments_redacts_secrets_and_bounds_bodies() -> None:
             "credentials": {"oauth_token": "x-token", "refresh": "r"},
             "secret_enc": "gAAAAABencrypted",
             "config_enc": "gAAAAABconfig",
+            "encryption_key": "fernet-master-key-value",
+            "BANYAN_ENCRYPTION_KEY": "fernet-env-key-value",
+            "consumer_key": "x-oauth1-consumer-key-value",
             "nested": {
                 "apiKey": "nested-camel-key",
                 "X-Api-Key": "header-key",
                 "header_val": "Bearer inline-bearer-token",
+                "embedded_msg": (
+                    f"Authorization: Bearer embedded-jwt-999; "
+                    f"api={raw_api_tok}; ext={raw_ext_tok}; hook={raw_wh_sec}; handle=@banyan_demo"
+                ),
                 "list_items": [
                     {"password_hash": "argon2$...", "ok": True},
                 ],
@@ -160,6 +173,9 @@ def test_sanitize_arguments_redacts_secrets_and_bounds_bodies() -> None:
     assert sanitized["content_id"] == str(sample_id)
     assert sanitized["token_id"] == str(sample_id)
     assert sanitized["platform"] == "xiaohongshu"
+    assert sanitized["handle"] == "@banyan_demo"
+    assert sanitized["db_name"] == "banyan_test"
+    assert sanitized["session_label"] == "banyan_session"
     assert sanitized["short_body"] == "short ok body"
 
     for secret_key in (
@@ -172,12 +188,19 @@ def test_sanitize_arguments_redacts_secrets_and_bounds_bodies() -> None:
         "credentials",
         "secret_enc",
         "config_enc",
+        "encryption_key",
+        "BANYAN_ENCRYPTION_KEY",
+        "consumer_key",
     ):
         assert sanitized[secret_key] == "[REDACTED]", f"{secret_key} was not redacted"
 
     assert sanitized["nested"]["apiKey"] == "[REDACTED]"
     assert sanitized["nested"]["X-Api-Key"] == "[REDACTED]"
     assert sanitized["nested"]["header_val"] == "[REDACTED]"
+    assert sanitized["nested"]["embedded_msg"] == (
+        "Authorization: Bearer [REDACTED]; "
+        "api=[REDACTED]; ext=[REDACTED]; hook=[REDACTED]; handle=@banyan_demo"
+    )
     assert sanitized["nested"]["list_items"][0] == {"password_hash": "[REDACTED]", "ok": True}
 
     # Long body/excerpt/thread items are hashed + measured (never logged verbatim)
@@ -219,13 +242,38 @@ def test_sanitize_arguments_redacts_secrets_and_bounds_bodies() -> None:
         "x-token",
         "gAAAAABencrypted",
         "gAAAAABconfig",
+        "fernet-master-key-value",
+        "fernet-env-key-value",
+        "x-oauth1-consumer-key-value",
         "nested-camel-key",
         "header-key",
         "inline-bearer-token",
+        "embedded-jwt-999",
+        raw_api_tok,
+        raw_ext_tok,
+        raw_wh_sec,
         "argon2$",
         "长正文内容",
     ):
         assert forbidden_str not in dumped
+
+    # Verify result_summary inline secret scrubbing (Bearer, banyan_*, banyan_ext_*, whsec_*)
+    # while keeping benign @banyan_demo / banyan_test untouched.
+    built = agent_runs_service.build_agent_run(
+        tool="check_channel_health",
+        status="error",
+        error_code="CHANNEL_DOWN",
+        result_summary=(
+            f"Upstream 401: Authorization: Bearer {raw_api_tok} "
+            f"(ext={raw_ext_tok}, wh={raw_wh_sec}) for @banyan_demo on banyan_test"
+        ),
+    )
+    assert raw_api_tok not in built.result_summary
+    assert raw_ext_tok not in built.result_summary
+    assert raw_wh_sec not in built.result_summary
+    assert "Bearer [REDACTED]" in built.result_summary
+    assert "@banyan_demo" in built.result_summary
+    assert "banyan_test" in built.result_summary
 
 
 def test_record_agent_run_survives_caller_transaction_rollback(db: Database) -> None:
