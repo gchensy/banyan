@@ -60,7 +60,9 @@ expect "$(status /_next/static/chunks/missing.js)" 404 "a missing asset is 404, 
 expect "$(status /favicon.ico)" 404 "a missing file with an extension is 404"
 expect "$(header /api/v1/nope content-type)" application/json "unknown /api paths keep the JSON 404"
 expect "$(status /api/v1/nope)" 404 "unknown /api paths are 404"
-expect "$(status /mcp)" 404 "/mcp never falls back"
+expect "$(header /mcp content-type)" application/json "/mcp returns JSON, never HTML"
+expect "$(status /mcp)" 401 "/mcp requires Bearer auth"
+expect "$(status /mcp/nope)" 404 "unknown /mcp paths never fall back"
 
 logs=$(docker logs "$name" 2>&1)
 [[ $logs == *"one-time setup code"* ]] || fail "no setup code in the log"
