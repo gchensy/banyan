@@ -4,7 +4,7 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Query, Request, Response, status
 
 from ..crypto import Cipher
 from ..deps import (
@@ -39,6 +39,7 @@ from ..schemas.library import (
     AccountUpdateIn,
 )
 from ..services import account_analytics, accounts
+from ._cache import respond_cached_model
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -244,14 +245,16 @@ def delete_account_snapshot(
 def get_account_analytics(
     account_id: uuid.UUID,
     actor: Reader,
+    request: Request,
+    response: Response,
     session: ReadSession,
     settings: SettingsDep,
     days: int = Query(default=90, ge=7, le=365),
     since: date | None = None,
     until: date | None = None,
-) -> SingleAccountAnalyticsOut:
+) -> SingleAccountAnalyticsOut | Response:
     """Single-account growth curve, 30d card, weekly cadence, and anomaly alerts (docs/04 §6)."""
-    return SingleAccountAnalyticsOut.model_validate(
+    model = SingleAccountAnalyticsOut.model_validate(
         account_analytics.single_account_analytics(
             session,
             actor,
@@ -262,6 +265,7 @@ def get_account_analytics(
             until=until,
         )
     )
+    return respond_cached_model(request, response, owner_id=actor.user_id, model=model)
 
 
 @router.post("/{account_id}/collect", response_model=AccountCollectOut)

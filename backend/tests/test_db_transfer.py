@@ -36,6 +36,7 @@ from banyan.models import (
     PostMetricSnapshot,
     PublishJob,
     PublishTarget,
+    Report,
     User,
     UserSession,
     VariantMedia,
@@ -420,6 +421,17 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             )
         )
 
+        report = Report(
+            id=new_id(),
+            owner_id=admin.id,
+            period_start=date(2026, 11, 30),
+            period_end=date(2026, 12, 6),
+            body_md="# 周报（2026-11-30 ~ 2026-12-06）\n\n本周发布 1 篇内容。",
+            data={"published_count": 1, "platforms": [{"platform_code": "x", "posts": 1}]},
+            created_at=now,
+        )
+        session.add(report)
+
         session.add(
             Job(
                 type="demo.noop",
@@ -454,6 +466,7 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             "metric_import_id": metric_import.id,
             "acc_snap_id": acc_snap.id,
             "post_snap_id": post_snap.id,
+            "report_id": report.id,
             "webhook_id": webhook.id,
             "account_secret": account_secret,
             "channel_secret": channel_secret,
@@ -508,6 +521,11 @@ def _assert_dataset_intact(db: Database, seeded: dict[str, Any], enc_key: str) -
 
         post_snap = session.get_one(PostMetricSnapshot, seeded["post_snap_id"])
         assert post_snap.import_id == seeded["metric_import_id"]
+
+        rep = session.get_one(Report, seeded["report_id"])
+        assert rep.period_start == date(2026, 11, 30) and rep.period_end == date(2026, 12, 6)
+        assert "周报" in rep.body_md and rep.data["published_count"] == 1
+        assert rep.created_at == seeded["now"] and rep.created_at.tzinfo == UTC
 
         # FTS queries (English, Chinese/CJK, mixed, literal %) work identically on target DB
         for q, expected in [

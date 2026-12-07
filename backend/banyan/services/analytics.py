@@ -229,7 +229,11 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
             }
         )
 
+    from .history_analytics import build_topic_series
+
     due, missed = _collection(posts, now)
+    d7_resolved = {post.target.id: post.metrics("d7") for post in posts}
+    series = build_topic_series(posts, d7_resolved)
     week_rows = []
     for post in sorted(this_week, key=lambda p: p.published_at, reverse=True):
         snapshot, derived = post.metrics("latest")
@@ -245,6 +249,7 @@ def overview(session: Session, actor: Actor, timezone: str) -> dict[str, Any]:
             "bottom": bottom,
             "ranked_posts": len(ranked),
             "best_platform": best_platform,
+            "series": series,
             "cadence": cadence,
             "metrics_due": len(due),
             "metrics_missed": len(missed),

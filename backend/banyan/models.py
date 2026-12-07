@@ -809,3 +809,27 @@ class WebhookDelivery(Base):
         Index("ix_webhook_deliveries_webhook_created", "webhook_id", "created_at"),
         Index("ix_webhook_deliveries_delivery_id", "delivery_id"),
     )
+
+
+class Report(Base):
+    """Weekly analytics report for one user (docs/03 §4.E, docs/06 §6).
+
+    Upserted on ``(owner_id, period_start)`` where ``period_start`` is the Monday date in
+    ``BANYAN_TIMEZONE`` and ``period_end`` is the Sunday six days later.
+    """
+
+    __tablename__ = "reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    period_start: Mapped[date]
+    period_end: Mapped[date]
+    body_md: Mapped[str] = mapped_column(Text, default="")
+    data: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "period_start"),
+        Index("ix_reports_owner_id_period_start", "owner_id", "period_start"),
+        Index("ix_reports_owner_id_created_at", "owner_id", "created_at"),
+    )

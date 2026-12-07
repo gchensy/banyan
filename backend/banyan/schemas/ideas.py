@@ -6,11 +6,14 @@ from typing import Literal
 
 from pydantic import Field
 
+from .analytics import Window
 from .common import Model
 from .contents import ContentType
 
 IdeaStatus = Literal["inbox", "researching", "scheduled", "writing", "done", "dropped"]
 BookmarkStatus = Literal["inbox", "analyzed", "adapted"]
+SuggestMatchReason = Literal["profile", "platform"]
+SuggestSkipReason = Literal["duplicate_open_idea", "no_matching_account"]
 
 
 class IdeaOut(Model):
@@ -49,6 +52,56 @@ class IdeaUpdateIn(Model):
 class ToContentIn(Model):
     content_type: ContentType
     platforms: list[str] = Field(default_factory=list, max_length=10)
+
+
+class TopicSuggestIn(Model):
+    limit: int = Field(default=5, ge=1, le=20)
+    lookback_days: int = Field(
+        default=60,
+        ge=1,
+        le=365,
+        description="Only suggest high-ER topics not published in the last N days (default 60)",
+    )
+    window: Window = Field(
+        default="d7", description="Preferred metric snapshot window (falls back to latest)"
+    )
+    dry_run: bool = Field(default=False, description="Preview suggestions without writing to the inbox")
+
+
+class MatchedAccountOut(Model):
+    account_id: uuid.UUID
+    platform_code: str
+    display_name: str
+    match_reasons: list[SuggestMatchReason]
+
+
+class SuggestedTopicOut(Model):
+    idea: IdeaOut | None = Field(description="Created inbox idea (null when dry_run=true)")
+    topic: str
+    title: str
+    reason: str
+    score: int
+    median_er: float
+    baseline_median_er: float
+    er_lift: float
+    content_count: int
+    days_since_last_published: int
+    last_published_at: datetime
+    best_platform: str | None
+    matched_accounts: list[MatchedAccountOut]
+
+
+class SkippedTopicOut(Model):
+    topic: str
+    reason: SuggestSkipReason
+
+
+class TopicSuggestOut(Model):
+    baseline_median_er: float | None
+    lookback_days: int
+    window: Window
+    created: list[SuggestedTopicOut]
+    skipped: list[SkippedTopicOut]
 
 
 class BookmarkMetrics(Model):

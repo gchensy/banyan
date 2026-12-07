@@ -67,13 +67,13 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 发布 | `POST /publish-targets/{id}/manual-done` | 手动通道回填：body `{"post_url": "…", "published_at": "…"}`，`published_at` 可省略，默认当前时刻，不能在未来（`422 PUBLISHED_IN_FUTURE`）；链接必须是 http(s)（`422 INVALID_POST_URL`）；**只接受人的会话** | write |
 | 发布 | `POST /publish-targets/{id}/reconcile` | 立即对 `unknown` 目标调用通道 `reconcile()` 对账（异步、不占库事务）：确认 `published` 则转 `success`（写 `post_url` / `external_id` / `published_at` 及 `publish.success` 审计与 Webhook）；`not_found` / `still_unknown` 记录 `reconcile` 日志并保持 `unknown` 等人工 `resolve`，绝不自动重发；非 `unknown` 状态返回 `409 INVALID_STATE` | write |
 | 发布 | `POST /publish-targets/{id}/resolve` | 为 `unknown` 的目标给出结果：body `{"outcome": "success", "post_url": "…"}` 或 `{"outcome": "failed"}`；**只接受人的会话** | write |
-| 分析 | `GET /analytics/overview` | 总览：`cards`（Top / Bottom 5、本周最佳平台、近 4 周节奏、待采集数）、`this_week`（本周发布与最新读数）、`todo`（待确认、待手动发布并回填、结果未知、近 14 天失败、需要重新登录的账号、该填 / 错过的读数）。周按 `BANYAN_TIMEZONE` 从周一开始，响应带 `timezone` 与 `week_start_date`（那个周一的日期，`cadence[]` 每周也有），界面不必猜服务端的时区；每条帖子都带 `job_id`，能直接链到发布任务 | read |
-| 分析 | `GET /analytics/accounts` | 多账号增长与对比视图（支持 `account_ids`、`platform`、`days` / `since` / `until` 过滤，走只读会话）：返回各账号对比卡、按可信度择优的增长曲线、按周发布节奏与汇总异常提示 | read |
-| 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比：每个已发出的目标一行，`window = d7`（默认）\| `d1` \| `d30` \| `latest`；只比比率（ER、点赞率、评论率、收藏率），`best` 标出每个比率的最佳目标（至少两个平台有数才评） | read |
-| 分析 | `GET /analytics/history` | `dimension = platform \| topic \| type \| time`，可带时间范围（P3） | read |
-| 分析 | `GET /analytics/top` | `metric`、`window_kind`、`limit`（P3） | read |
-| 分析 | `GET /analytics/export.csv` | 导出 | read |
-| 周报 | `GET /reports` · `GET /reports/{id}` · `POST /reports/generate` | read / write |
+| 分析 | `GET /analytics/overview` | 总览：`cards`（Top / Bottom 5、本周最佳平台、话题 `≥ 3` 篇的系列表现 `series`、近 4 周节奏、待采集数）、`this_week`（本周发布与最新读数）、`todo`（待确认、待手动发布并回填、结果未知、近 14 天失败、需要重新登录的账号、该填 / 错过的读数）。周按 `BANYAN_TIMEZONE` 从周一开始，响应带 `timezone` 与 `week_start_date`；返回弱 `ETag` 与 `Cache-Control: private, max-age=60, must-revalidate`（支持 `If-None-Match` → `304`） | read |
+| 分析 | `GET /analytics/accounts` | 多账号增长与对比视图（支持 `account_ids`、`platform`、`days` / `since` / `until` 过滤，走只读会话，带 `private` 弱 `ETag` 缓存头）：返回各账号对比卡、按可信度择优的增长曲线、按周发布节奏与汇总异常提示 | read |
+| 分析 | `GET /analytics/contents/{id}/performance` | 一篇内容的跨平台对比：每个已发出的目标一行，`window = d7`（默认）\| `d1` \| `d30` \| `latest`；只比比率（ER、点赞率、评论率、收藏率），`best` 标出每个比率的最佳目标（至少两个平台有数才评）；带 `private` 弱 `ETag` 缓存头 | read |
+| 分析 | `GET /analytics/history` | 五维历史分析（走只读会话，带 `private` 弱 `ETag` 缓存头）：`dimension = all`（默认返回全部五维）\| `content` \| `platform` \| `topic` \| `format` \| `type` \| `time`，`window = d7`（默认）\| `d1` \| `d30` \| `latest`，`granularity = week` \| `month`，可按 `platform`、`account_id`、`since` / `until` / `days` 过滤。含按内容跨平台对比、按平台总量/均值/中位数/箱线图、按话题/标签/系列表现（`≥ 3` 篇）、按形式（含 `x_thread`）平台×形式热力图、按时间周/月环比趋势、星期×小时热力图（`< 20` 样本守卫）与 3×/0.3× 异常检测 | read |
+| 分析 | `GET /analytics/top` | Top / Bottom N 帖子排行（走只读会话，带 `private` 弱 `ETag` 缓存头）：`metric`（默认 `er`，可选 `like_rate` / `comment_rate` / `save_rate` / `views` / `likes` / `comments` / `shares` / `saves`）、`window_kind`（默认 `d7`）、`order`（`top` \| `bottom`）、`platform`、`since`、`until`、`limit`（默认 10，最大 50），排除缺失指标（不补零） | read |
+| 分析 | `GET /analytics/export.csv` | 导出（UTF-8 BOM + 防公式注入，带 `private` 弱 `ETag` 缓存头） | read |
+| 周报 | `GET /reports` · `GET /reports/{id}` · `GET /reports/{id}/markdown` · `POST /reports/generate` | 周报分页列表（走只读会话，支持 `since` / `until`）、详情（含 `body_md` 与五块结构化 `data`）、Markdown 附件下载（`text/markdown; charset=utf-8`，`Content-Disposition: attachment; filename="banyan-report-YYYY-MM-DD.md"`）、手动生成/重算（可选传周一日期 `period_start`，默认上一完整自然周，按 `(owner_id, period_start)` 走 `upsert()`，写 `report.generated` 审计并入队 `report.generated` Webhook；每周一由 `report.generate` 调度 tick 自动生成） | read / write |
 | 指标 | `GET /posts/{target_id}/metrics` · `POST /posts/{target_id}/metrics` · `DELETE /posts/{target_id}/metrics/{snapshot_id}` | 帖子快照查询 / 回填 / 删除录错的手动读数。只有 `success` 的目标能回填（否则 `409 NOT_PUBLISHED`）；缺的数不填（不补零），至少填一个（`422 NO_METRICS`）；`captured_at` 默认当前时刻，决定归入哪个窗口（`CAPTURED_BEFORE_PUBLISH` / `CAPTURED_IN_FUTURE`）；只能删 `manual` 读数（`409 NOT_MANUAL`） | read / write |
 | 导入 | `GET /imports` · `GET /imports/{id}` | 查询本人的 CSV 导入批次列表（支持 `kind` / `status` / `account_id` 过滤，走只读会话）与批次详情 | read |
 | 导入 | `POST /imports/csv`（multipart，≤ 10 MiB）→ `POST /imports/{id}/preview` → `POST /imports/{id}/commit` | CSV 导入三步：上传自动探测编码（UTF-8 BOM/UTF-8/UTF-16/GB18030）与分隔符并猜测中英文列映射、暂存至 `data_dir/imports/{id}.csv` → 预览校验全量行并标出 `create` / `overwrite` / `error`（返回前 10 行与计数）→ 事务内提交写入（`source = 'import'`）、删除暂存文件并写 `import.committed` 审计 | write |
@@ -81,7 +81,7 @@ REST 与 MCP 共用同一套 `services/`，参数名保持一致，方便前端�
 | 素材 | `GET /materials` · `POST /materials`（multipart 上传文件）· `POST /materials/text`（JSON：钩子、标签组、模板、笔记）· `GET /materials/{id}` · `PATCH /materials/{id}` · `DELETE /materials/{id}` | CRUD；`GET` 的过滤参数：`kind` `tag` `q` `ratio`（如 `3:4`）`min_width` `min_height` `max_duration_s` `license` `source_material_id`。同一文件再传返回已有素材（`200`，`deduplicated: true`），新建是 `201`。响应带 `source_material_id` 与 `crop_meta` | read / write |
 | 素材 | `GET /materials/crop-presets` · `POST /materials/{id}/crop` | 平台比例裁切预设列表（可选 `platform` 过滤，未知平台 `422 UNKNOWN_PLATFORM`）；对静态光栅图（JPEG / PNG / WebP）按预设、自定义比例（可选 `focal_x` / `focal_y`）或显式裁切框（`box`，支持 `px` / `normalized`）生成派生素材，返回 `{material, deduplicated}`（新建 `201`，同哈希去重 `200`）。错误码：`NOT_AN_IMAGE`、`UNSUPPORTED_IMAGE_FORMAT`、`INVALID_IMAGE`、`IMAGE_TOO_LARGE`、`INVALID_CROP_REQUEST`、`UNKNOWN_PRESET`、`UNKNOWN_PLATFORM`、`INVALID_RATIO`、`INVALID_CROP_BOX`、`TOO_MANY_TAGS`（均为 `422`）及 `FILE_TOO_LARGE`（`413`） | read / write |
 | 素材 | `GET /materials/{id}/file` · `GET /materials/{id}/usages` | 下载 / 使用记录 | read |
-| 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` | 列表按 `status` `topic` `q` 过滤，分数高的在前（未评分在后），默认一页 100 条给看板用；状态可任意改；`to-content` 的 body 是 `{content_type, platforms[]}`，返回新内容（[07 §7](07-素材库与选题.md#7-选题池)） | read / write |
+| 选题 | `GET /ideas` · `POST /ideas` · `GET /ideas/{id}` · `PATCH /ideas/{id}` · `DELETE /ideas/{id}` · `POST /ideas/{id}/to-content` · `POST /ideas/suggest` | 列表按 `status` `topic` `q` 过滤，分数高的在前（未评分在后），默认一页 100 条给看板用；状态可任意改；`to-content` 的 body 是 `{content_type, platforms[]}`，返回新内容（[07 §7](07-素材库与选题.md#7-选题池)）；`suggest` 运行纯规则选题引擎（高 ER 话题 × 近 `lookback_days`（默认 60）天未覆盖 × 活跃账号档案/平台匹配），去重已有未完成选题后写入 `inbox`（不自动排期）、记录 `idea.suggested` 审计，可选 `dry_run: true` 预览（[06 §5](06-历史分析.md#5-洞察卡片总览页)） | read / write |
 | 对标 | `GET /bookmarks` · `POST /bookmarks` · `GET /bookmarks/{id}` · `PATCH /bookmarks/{id}` · `DELETE /bookmarks/{id}` · `POST /bookmarks/{id}/to-idea` | 列表按 `status` `platform` `topic` `q` 过滤；同一链接重复收藏 `409 BOOKMARK_EXISTS`；摘录超过 2000 字 `422 EXCERPT_TOO_LONG`；填拆解自动转 `analyzed`；`to-idea` 幂等（[07 §8](07-素材库与选题.md#8-对标库)） | read / write |
 | 词表 | `GET /wordlists/{list}` · `PUT /wordlists/{list}` | `list` 为 `sensitive` 或 `commercial`；`PUT` 整表替换（body：`terms[]`，去首尾空白、不分大小写去重，每个 ≤ 100 字、每表 ≤ 2000 个）；响应 `{name, terms}` | read / write |
 | Webhook | `GET /webhooks` · `POST /webhooks` · `GET /webhooks/{id}` · `PATCH /webhooks/{id}` · `DELETE /webhooks/{id}` · `POST /webhooks/{id}/rotate-secret` · `POST /webhooks/{id}/test` · `GET /webhooks/{id}/deliveries` | 实例级出站 Webhook 管理（仅管理员）。`POST` 未传 `secret` 时自动生成（`whsec_…`），明文仅在创建与 `rotate-secret` 时返回一次，列表与详情只返回 `has_secret: true`；`url` 在写入与每次发送前都过 SSRF 校验（`422 INVALID_WEBHOOK_URL` / `WEBHOOK_URL_BLOCKED`）；`test` 走 `flows/` 立即发送 `webhook.test`（不占库事务），写入投递记录并返回结果；`deliveries` 走只读会话分页查询（可按 `event`、`success` 过滤）；删除级联清理投递记录 | admin |
@@ -210,7 +210,7 @@ Webhook 为实例级配置，仅管理员（`admin` 角色且 token 具备 `admi
 | `publish.unknown` | 目标进入 `unknown`（提交超时或中断，结果未知，需要人核实） |
 | `account.expired` | 账号健康检查失败从非 `expired` 转入 `expired` 时触发；`data` 含 `account_id`、`platform`、`handle`、`display_name`、`status`、`previous_status`、`channel_id`、`channel_kind`、`error`（不含密钥） |
 | `metrics.collected` | 一轮自动或手动数据采集完成（`metrics.collect_account` 或 `metrics.collect_post`）；`data` 含 `scope`（`account` \| `post`）、`account_id`、`platform`、`source`、`metrics` 及对应日期/窗口/目标标识，不含密钥或帖子正文 |
-| `report.generated` | 周报生成（P3 周报上线后触发） |
+| `report.generated` | 周报生成完成（手动 `POST /reports/generate` 或周一 `report.generate` 自动任务）；`data` 含 `report_id`、`owner_id`、`period_start`、`period_end`、`created_at` 与结构化 `summary`（发布数、平台数、异常数、待采集数、下周计划数、最佳内容摘要），不含密钥或帖子正文 |
 
 另保留 `webhook.test` 专供 `POST /api/v1/webhooks/{id}/test` 使用（不在 `events` 订阅白名单里，且即使 Webhook 处于 `enabled = false` 也可发起测试）。
 
@@ -260,4 +260,4 @@ Webhook 为实例级配置，仅管理员（`admin` 角色且 token 具备 `admi
 ## 7. 已定事项
 
 - **批量操作端点**：v1 只有批量确认；其他批量操作搁置，按需再加
-- **分析接口缓存头**：v1 不加，搁置到阶段 P3 视性能再定
+- **分析接口缓存头**：阶段 P3 已落地——全部用户态分析只读接口（`/analytics/*` 与 `/accounts/{id}/analytics`）返回弱 `ETag`、`Cache-Control: private, max-age=60, must-revalidate`、`Vary: Cookie, Authorization`，匹配 `If-None-Match` 返回 `304 Not Modified`；严格使用 `private` 防止跨用户共享代理缓存

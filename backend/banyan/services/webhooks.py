@@ -27,6 +27,7 @@ from ..models import (
     Account,
     Channel,
     PublishTarget,
+    Report,
     Webhook,
     WebhookDelivery,
 )
@@ -440,6 +441,23 @@ def emit_metrics_collected_event(
     if window_kind is not None:
         data["window_kind"] = window_kind
     return emit_event(session, "metrics.collected", data)
+
+
+def emit_report_generated_event(session: Session, report: Report) -> list[uuid.UUID]:
+    """Emit a ``report.generated`` webhook event with structured summary JSON (docs/06 §6, docs/09 §6)."""
+    if not _matching_webhook_ids(session, "report.generated"):
+        return []
+    raw_data = report.data if isinstance(report.data, dict) else {}
+    summary = raw_data.get("summary") if isinstance(raw_data.get("summary"), dict) else {}
+    data: dict[str, Any] = {
+        "report_id": str(report.id),
+        "owner_id": str(report.owner_id),
+        "period_start": report.period_start.isoformat(),
+        "period_end": report.period_end.isoformat(),
+        "created_at": report.created_at.isoformat(),
+        "summary": summary,
+    }
+    return emit_event(session, "report.generated", data)
 
 
 # --- worker / flow helpers (short transactions bracketing outbound HTTP) -------------------------
