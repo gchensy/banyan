@@ -219,23 +219,24 @@ def test_seed_demo(db: Database, tmp_path: Path) -> None:
     result = demo.seed(db, settings, "demo-password-123")
     assert result.counts == {
         "accounts": 4,
+        "account_snapshots": 24,
         "materials": 7,
         "ideas": 10,
-        "contents": 2,
-        "published": 4,
+        "contents": 5,
+        "published": 12,
         "bookmarks": 3,
     }
     with db.read_session() as session:
         states = dict(
             session.execute(select(PublishTarget.state, func.count()).group_by(PublishTarget.state)).all()
         )
-        assert states == {"success": 4, "awaiting_manual": 1}
+        assert states == {"success": 12, "awaiting_manual": 1}
         windows = dict(
             session.execute(
                 select(PostMetricSnapshot.window_kind, func.count()).group_by(PostMetricSnapshot.window_kind)
             ).all()
         )
-        assert windows == {"d1": 4, "d7": 2}
+        assert windows == {"d1": 12, "d7": 7}
         assert session.scalar(select(func.count()).select_from(Idea).where(Idea.status == "done")) == 3
 
     with pytest.raises(demo.AlreadySeeded):
@@ -247,7 +248,8 @@ def test_seed_demo(db: Database, tmp_path: Path) -> None:
         assert signed_in.status_code == 200
         overview = c.get("/api/v1/analytics/overview").json()
         assert [t["platform_code"] for t in overview["todo"]["publish_manually"]] == ["xiaohongshu"]
-        assert overview["cards"]["ranked_posts"] == 2
+        assert overview["cards"]["ranked_posts"] == 7
+        assert any(s["topic"] == "一稿多发" and s["content_count"] == 3 for s in overview["cards"]["series"])
 
 
 def test_seed_demo_refuses_a_database_in_use(db: Database, tmp_path: Path) -> None:
@@ -255,7 +257,7 @@ def test_seed_demo_refuses_a_database_in_use(db: Database, tmp_path: Path) -> No
     settings = Settings(data_dir=tmp_path, run_worker=False)
     with pytest.raises(demo.NotEmpty):
         demo.seed(db, settings, "demo-password-123")
-    assert demo.seed(db, settings, "demo-password-123", force=True).counts["contents"] == 2
+    assert demo.seed(db, settings, "demo-password-123", force=True).counts["contents"] == 5
 
 
 def test_the_same_link_twice_at_once_is_one_bookmark(

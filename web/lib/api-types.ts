@@ -1112,6 +1112,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History
+         * @description 5-dimension history analytics: content, platform, topic/tag/series, format, and time/anomalies.
+         */
+        get: operations["history_api_v1_analytics_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Top Posts
+         * @description Top or bottom N published posts ranked by the chosen metric and window (docs/09 §2).
+         */
+        get: operations["top_posts_api_v1_analytics_top_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/export.csv": {
         parameters: {
             query?: never;
@@ -1121,6 +1161,77 @@ export interface paths {
         };
         /** Export Csv */
         get: operations["export_csv_api_v1_analytics_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Reports */
+        get: operations["list_reports_api_v1_reports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Report
+         * @description Generate (or regenerate via upsert) a Mon-Sun weekly report and emit ``report.generated``.
+         */
+        post: operations["generate_report_api_v1_reports_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Report */
+        get: operations["get_report_api_v1_reports__report_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{report_id}/markdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Report Markdown */
+        get: operations["download_report_markdown_api_v1_reports__report_id__markdown_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1141,6 +1252,26 @@ export interface paths {
         put?: never;
         /** Create Idea */
         post: operations["create_idea_api_v1_ideas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ideas/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Topics
+         * @description Rule-based topic suggestions written to the ideas inbox (docs/06 §5, docs/09 §2).
+         */
+        post: operations["suggest_topics_api_v1_ideas_suggest_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2303,6 +2434,21 @@ export interface components {
             /** Status */
             status?: ("inbox" | "analyzed" | "adapted") | null;
         };
+        /** BoxplotStats */
+        BoxplotStats: {
+            /** Count */
+            count: number;
+            /** Min */
+            min: number;
+            /** Q1 */
+            q1: number;
+            /** Median */
+            median: number;
+            /** Q3 */
+            q3: number;
+            /** Max */
+            max: number;
+        };
         /** CadenceWeek */
         CadenceWeek: {
             /**
@@ -2463,6 +2609,11 @@ export interface components {
             ranked_posts: number;
             /** @description Null until two platforms have numbers this week */
             best_platform: components["schemas"]["BestPlatform"] | null;
+            /**
+             * Series
+             * @description ER progression for topics with >= 3 published contents (docs/06 §5)
+             */
+            series?: components["schemas"]["TopicSeriesItem"][];
             /** Cadence */
             cadence: components["schemas"]["CadenceWeek"][];
             /** Metrics Due */
@@ -2657,6 +2808,42 @@ export interface components {
              */
             confirmed: boolean;
         };
+        /** ContentComparisonItem */
+        ContentComparisonItem: {
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "dynamic" | "article" | "video";
+            /** Topics */
+            topics: string[];
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Platforms */
+            platforms: components["schemas"]["ContentPlatformCell"][];
+            /**
+             * Winner Target Id
+             * @description Target with the highest non-null ER among this content's targets (requires >= 2)
+             */
+            winner_target_id: string | null;
+            /** Winner Platform */
+            winner_platform: string | null;
+            /**
+             * Incomplete
+             * @description True when any target lacks a full snapshot or valid ER
+             */
+            incomplete: boolean;
+        };
         /** ContentCreateIn */
         ContentCreateIn: {
             /**
@@ -2780,6 +2967,43 @@ export interface components {
             body_md: string;
             /** Variants */
             variants: components["schemas"]["VariantOut"][];
+        };
+        /** ContentPlatformCell */
+        ContentPlatformCell: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            metrics: components["schemas"]["MetricsOut"] | null;
         };
         /** ContentRulesOut */
         ContentRulesOut: {
@@ -3054,6 +3278,65 @@ export interface components {
              */
             closes_at: string;
         };
+        /** ErAnomalyItem */
+        ErAnomalyItem: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "high" | "low";
+            /** Er */
+            er: number;
+            /** Baseline Median Er */
+            baseline_median_er: number;
+            /** Baseline Sample Size */
+            baseline_sample_size: number;
+            /** Ratio */
+            ratio: number;
+            /**
+             * Window Kind
+             * @enum {string}
+             */
+            window_kind: "d1" | "d7" | "d30" | "custom";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "api" | "mcp" | "import" | "manual";
+        };
         /**
          * ExtensionTaskOut
          * @description One page to fill. ``payload`` is the frozen post (``title``, ``body``, ``tags``, ``media``…), plus
@@ -3106,6 +3389,31 @@ export interface components {
             /** Tab Url */
             tab_url?: string | null;
         };
+        /** FormatDimensionOut */
+        FormatDimensionOut: {
+            /** Formats */
+            formats: components["schemas"]["FormatSummaryItem"][];
+            /** Heatmap */
+            heatmap: components["schemas"]["PlatformFormatCell"][];
+        };
+        /** FormatSummaryItem */
+        FormatSummaryItem: {
+            /**
+             * Format Code
+             * @enum {string}
+             */
+            format_code: "dynamic" | "article" | "video" | "x_thread";
+            /** Posts */
+            posts: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Median Er */
+            median_er: number | null;
+            /** Mean Er */
+            mean_er: number | null;
+            /** Incomplete */
+            incomplete: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3119,6 +3427,45 @@ export interface components {
             version: string;
             /** Database */
             database: string;
+        };
+        /** HistoryAnalyticsOut */
+        HistoryAnalyticsOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "all" | "content" | "platform" | "topic" | "format" | "type" | "time";
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "d1" | "d7" | "d30" | "latest";
+            /** Since */
+            since: string | null;
+            /** Until */
+            until: string | null;
+            /** Platform */
+            platform: string | null;
+            /** Account Id */
+            account_id: string | null;
+            /** Total Posts */
+            total_posts: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** By Content */
+            by_content?: components["schemas"]["ContentComparisonItem"][] | null;
+            /** By Platform */
+            by_platform?: components["schemas"]["PlatformSummaryItem"][] | null;
+            by_topic?: components["schemas"]["TopicDimensionOut"] | null;
+            by_format?: components["schemas"]["FormatDimensionOut"] | null;
+            by_time?: components["schemas"]["TimeDimensionOut"] | null;
         };
         /** IdeaIn */
         IdeaIn: {
@@ -3505,6 +3852,20 @@ export interface components {
              */
             published_at?: string | null;
         };
+        /** MatchedAccountOut */
+        MatchedAccountOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Platform Code */
+            platform_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Match Reasons */
+            match_reasons: ("profile" | "platform")[];
+        };
         /** MaterialCropIn */
         MaterialCropIn: {
             /** Preset */
@@ -3812,6 +4173,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[ReportListItemOut] */
+        Page_ReportListItemOut_: {
+            /** Items */
+            items: components["schemas"]["ReportListItemOut"][];
+            /** Total */
+            total: number;
+        };
         /** Page[UserOut] */
         Page_UserOut_: {
             /** Items */
@@ -3942,6 +4310,26 @@ export interface components {
             /** Snapshots */
             snapshots: number;
         };
+        /** PlatformFormatCell */
+        PlatformFormatCell: {
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Format Code
+             * @enum {string}
+             */
+            format_code: "dynamic" | "article" | "video" | "x_thread";
+            /** Posts */
+            posts: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Median Er */
+            median_er: number | null;
+            /** Mean Er */
+            mean_er: number | null;
+            /** Incomplete */
+            incomplete: boolean;
+        };
         /** PlatformOut */
         PlatformOut: {
             /** Code */
@@ -3975,6 +4363,49 @@ export interface components {
              * @description Recommended aspect-ratio crop presets for this platform
              */
             crop_presets?: components["schemas"]["CropPresetOut"][];
+        };
+        /** PlatformSummaryItem */
+        PlatformSummaryItem: {
+            /** Platform Code */
+            platform_code: string;
+            /** Posts */
+            posts: number;
+            /** Posts With Metrics */
+            posts_with_metrics: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Total Views */
+            total_views: number | null;
+            /** Total Likes */
+            total_likes: number | null;
+            /** Total Comments */
+            total_comments: number | null;
+            /** Total Shares */
+            total_shares: number | null;
+            /** Total Saves */
+            total_saves: number | null;
+            /** Total Engagement */
+            total_engagement: number | null;
+            /**
+             * Median Er
+             * @description Primary engagement rate view (robust to viral outliers)
+             */
+            median_er: number | null;
+            /**
+             * Mean Er
+             * @description Reference arithmetic mean ER
+             */
+            mean_er: number | null;
+            /** Median Like Rate */
+            median_like_rate: number | null;
+            /** Median Comment Rate */
+            median_comment_rate: number | null;
+            /** Median Save Rate */
+            median_save_rate: number | null;
+            /** @description ER quartiles excluding posts missing views */
+            boxplot: components["schemas"]["BoxplotStats"] | null;
+            /** Incomplete */
+            incomplete: boolean;
         };
         /** PostMetrics */
         PostMetrics: {
@@ -4029,6 +4460,116 @@ export interface components {
         PublishedIn: {
             /** Post Url */
             post_url: string;
+        };
+        /** ReportGenerateIn */
+        ReportGenerateIn: {
+            /**
+             * Period Start
+             * @description Monday date (YYYY-MM-DD) in BANYAN_TIMEZONE; defaults to last completed Mon-Sun week
+             */
+            period_start?: string | null;
+        };
+        /** ReportListItemOut */
+        ReportListItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            summary: components["schemas"]["ReportSummaryOut"];
+        };
+        /** ReportOut */
+        ReportOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Body Md */
+            body_md: string;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** ReportSummaryOut */
+        ReportSummaryOut: {
+            /**
+             * Published Count
+             * @default 0
+             */
+            published_count: number;
+            /**
+             * Platforms Count
+             * @default 0
+             */
+            platforms_count: number;
+            /**
+             * Anomalies Count
+             * @default 0
+             */
+            anomalies_count: number;
+            /**
+             * Metrics Due Count
+             * @default 0
+             */
+            metrics_due_count: number;
+            /**
+             * Metrics Missed Count
+             * @default 0
+             */
+            metrics_missed_count: number;
+            /**
+             * Account Alerts Count
+             * @default 0
+             */
+            account_alerts_count: number;
+            /**
+             * Scheduled Ideas Count
+             * @default 0
+             */
+            scheduled_ideas_count: number;
+            /**
+             * Scheduled Targets Count
+             * @default 0
+             */
+            scheduled_targets_count: number;
+            /** Best Content Title */
+            best_content_title?: string | null;
+            /** Best Platform */
+            best_platform?: string | null;
+            /** Best Er */
+            best_er?: number | null;
         };
         /** ResolveIn */
         ResolveIn: {
@@ -4128,6 +4669,16 @@ export interface components {
             /** Alerts */
             alerts: components["schemas"]["AccountAlertOut"][];
         };
+        /** SkippedTopicOut */
+        SkippedTopicOut: {
+            /** Topic */
+            topic: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "duplicate_open_idea" | "no_matching_account";
+        };
         /**
          * SnapshotIn
          * @description Leave a number out (or null) when the platform does not show it: missing is not zero.
@@ -4206,6 +4757,53 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** SuggestedTopicOut */
+        SuggestedTopicOut: {
+            /** @description Created inbox idea (null when dry_run=true) */
+            idea: components["schemas"]["IdeaOut"] | null;
+            /** Topic */
+            topic: string;
+            /** Title */
+            title: string;
+            /** Reason */
+            reason: string;
+            /** Score */
+            score: number;
+            /** Median Er */
+            median_er: number;
+            /** Baseline Median Er */
+            baseline_median_er: number;
+            /** Er Lift */
+            er_lift: number;
+            /** Content Count */
+            content_count: number;
+            /** Days Since Last Published */
+            days_since_last_published: number;
+            /**
+             * Last Published At
+             * Format: date-time
+             */
+            last_published_at: string;
+            /** Best Platform */
+            best_platform: string | null;
+            /** Matched Accounts */
+            matched_accounts: components["schemas"]["MatchedAccountOut"][];
+        };
+        /** TagStatsItem */
+        TagStatsItem: {
+            /** Tag */
+            tag: string;
+            /** Count */
+            count: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Median Er */
+            median_er: number | null;
+            /** Mean Er */
+            mean_er: number | null;
+            /** Platforms */
+            platforms: string[];
         };
         /** TargetOut */
         TargetOut: {
@@ -4391,6 +4989,54 @@ export interface components {
             /** Source Url */
             source_url?: string | null;
         };
+        /** TimeDimensionOut */
+        TimeDimensionOut: {
+            /**
+             * Granularity
+             * @enum {string}
+             */
+            granularity: "week" | "month";
+            /** Trend */
+            trend: components["schemas"]["TimeTrendBucket"][];
+            heatmap: components["schemas"]["WeekdayHourHeatmapOut"];
+            /** Anomalies */
+            anomalies: components["schemas"]["ErAnomalyItem"][];
+        };
+        /** TimeTrendBucket */
+        TimeTrendBucket: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Posts */
+            posts: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Total Engagement */
+            total_engagement: number | null;
+            /** Median Er */
+            median_er: number | null;
+            /** Posts Delta */
+            posts_delta: number | null;
+            /** Posts Change Pct */
+            posts_change_pct: number | null;
+            /** Engagement Delta */
+            engagement_delta: number | null;
+            /** Engagement Change Pct */
+            engagement_change_pct: number | null;
+            /** Median Er Delta */
+            median_er_delta: number | null;
+            /** Median Er Change Pct */
+            median_er_change_pct: number | null;
+            /** Incomplete */
+            incomplete: boolean;
+        };
         /** ToContentIn */
         ToContentIn: {
             /**
@@ -4477,6 +5123,196 @@ export interface components {
             name?: string | null;
             /** Allow Agent Submit */
             allow_agent_submit?: boolean | null;
+        };
+        /** TopPostItem */
+        TopPostItem: {
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /** Platform Code */
+            platform_code: string;
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Account Name */
+            account_name: string;
+            /** Post Url */
+            post_url: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            metrics: components["schemas"]["MetricsOut"] | null;
+            /** Metric Value */
+            metric_value: number;
+        };
+        /** TopPostsOut */
+        TopPostsOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "er" | "like_rate" | "comment_rate" | "save_rate" | "views" | "likes" | "comments" | "shares" | "saves";
+            /**
+             * Window Kind
+             * @enum {string}
+             */
+            window_kind: "d1" | "d7" | "d30" | "latest";
+            /**
+             * Order
+             * @enum {string}
+             */
+            order: "top" | "bottom";
+            /** Platform */
+            platform: string | null;
+            /** Since */
+            since: string | null;
+            /** Until */
+            until: string | null;
+            /** Items */
+            items: components["schemas"]["TopPostItem"][];
+        };
+        /** TopicDimensionOut */
+        TopicDimensionOut: {
+            /** Topics */
+            topics: components["schemas"]["TopicStatsItem"][];
+            /** Tags */
+            tags: components["schemas"]["TagStatsItem"][];
+            /**
+             * Series
+             * @description ER progression for topics with >= 3 contents
+             */
+            series: components["schemas"]["TopicSeriesItem"][];
+        };
+        /** TopicSeriesItem */
+        TopicSeriesItem: {
+            /** Topic */
+            topic: string;
+            /** Content Count */
+            content_count: number;
+            /** Median Er */
+            median_er: number | null;
+            /**
+             * Trend Direction
+             * @enum {string}
+             */
+            trend_direction: "up" | "down" | "flat" | "insufficient";
+            /** Points */
+            points: components["schemas"]["TopicSeriesPoint"][];
+        };
+        /** TopicSeriesPoint */
+        TopicSeriesPoint: {
+            /**
+             * Content Id
+             * Format: uuid
+             */
+            content_id: string;
+            /** Content Title */
+            content_title: string;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Post Count */
+            post_count: number;
+            /** Median Er */
+            median_er: number | null;
+            /** Best Platform */
+            best_platform: string | null;
+            /** Best Er */
+            best_er: number | null;
+        };
+        /** TopicStatsItem */
+        TopicStatsItem: {
+            /** Topic */
+            topic: string;
+            /** Content Count */
+            content_count: number;
+            /** Post Count */
+            post_count: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Median Er */
+            median_er: number | null;
+            /** Mean Er */
+            mean_er: number | null;
+            /** Best Platform */
+            best_platform: string | null;
+            /** Best Platform Median Er */
+            best_platform_median_er: number | null;
+            /**
+             * Last Published At
+             * Format: date-time
+             */
+            last_published_at: string;
+            /** Incomplete */
+            incomplete: boolean;
+        };
+        /** TopicSuggestIn */
+        TopicSuggestIn: {
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number;
+            /**
+             * Lookback Days
+             * @description Only suggest high-ER topics not published in the last N days (default 60)
+             * @default 60
+             */
+            lookback_days: number;
+            /**
+             * Window
+             * @description Preferred metric snapshot window (falls back to latest)
+             * @default d7
+             * @enum {string}
+             */
+            window: "d1" | "d7" | "d30" | "latest";
+            /**
+             * Dry Run
+             * @description Preview suggestions without writing to the inbox
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /** TopicSuggestOut */
+        TopicSuggestOut: {
+            /** Baseline Median Er */
+            baseline_median_er: number | null;
+            /** Lookback Days */
+            lookback_days: number;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "d1" | "d7" | "d30" | "latest";
+            /** Created */
+            created: components["schemas"]["SuggestedTopicOut"][];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedTopicOut"][];
         };
         /** UserCreateIn */
         UserCreateIn: {
@@ -4812,6 +5648,51 @@ export interface components {
             events?: ("publish.ready" | "publish.success" | "publish.failed" | "publish.unknown" | "account.expired" | "metrics.collected" | "report.generated")[] | null;
             /** Enabled */
             enabled?: boolean | null;
+        };
+        /** WeekdayHourCell */
+        WeekdayHourCell: {
+            /**
+             * Weekday
+             * @description 0=Monday .. 6=Sunday in BANYAN_TIMEZONE
+             */
+            weekday: number;
+            /**
+             * Hour
+             * @description 0..23 in BANYAN_TIMEZONE
+             */
+            hour: number;
+            /** Posts */
+            posts: number;
+            /** Posts With Er */
+            posts_with_er: number;
+            /** Median Er */
+            median_er: number | null;
+        };
+        /** WeekdayHourHeatmapOut */
+        WeekdayHourHeatmapOut: {
+            /** Timezone */
+            timezone: string;
+            /** Total Posts */
+            total_posts: number;
+            /**
+             * Sample Size
+             * @description Published posts with valid ER contributing to slot rankings
+             */
+            sample_size: number;
+            /**
+             * Min Sample Size
+             * @default 20
+             */
+            min_sample_size: number;
+            /**
+             * Sufficient Sample
+             * @description False when sample_size < 20: raw distribution shown, best_slots stays empty
+             */
+            sufficient_sample: boolean;
+            /** Cells */
+            cells: components["schemas"]["WeekdayHourCell"][];
+            /** Best Slots */
+            best_slots: components["schemas"]["WeekdayHourCell"][];
         };
         /** WordlistIn */
         WordlistIn: {
@@ -7426,6 +8307,84 @@ export interface operations {
             };
         };
     };
+    history_api_v1_analytics_history_get: {
+        parameters: {
+            query?: {
+                /** @description all returns all 5 dimensions; pass content|platform|topic|format|type|time for one */
+                dimension?: "all" | "content" | "platform" | "topic" | "format" | "type" | "time";
+                /** @description d7 is the default ranking window */
+                window?: "d1" | "d7" | "d30" | "latest";
+                /** @description Trend bucket granularity: week|month */
+                granularity?: "week" | "month";
+                platform?: string | null;
+                account_id?: string | null;
+                since?: string | null;
+                until?: string | null;
+                days?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryAnalyticsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    top_posts_api_v1_analytics_top_get: {
+        parameters: {
+            query?: {
+                metric?: "er" | "like_rate" | "comment_rate" | "save_rate" | "views" | "likes" | "comments" | "shares" | "saves";
+                window_kind?: "d1" | "d7" | "d30" | "latest";
+                order?: "top" | "bottom";
+                platform?: string | null;
+                since?: string | null;
+                until?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopPostsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_csv_api_v1_analytics_export_csv_get: {
         parameters: {
             query?: never;
@@ -7441,6 +8400,133 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_reports_api_v1_reports_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                until?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ReportListItemOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_report_api_v1_reports_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportGenerateIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_v1_reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_report_markdown_api_v1_reports__report_id__markdown_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -7499,6 +8585,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdeaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_topics_api_v1_ideas_suggest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TopicSuggestIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicSuggestOut"];
                 };
             };
             /** @description Validation Error */

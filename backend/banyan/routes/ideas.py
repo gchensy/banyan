@@ -18,8 +18,10 @@ from ..schemas.ideas import (
     IdeaStatus,
     IdeaUpdateIn,
     ToContentIn,
+    TopicSuggestIn,
+    TopicSuggestOut,
 )
-from ..services import ideas
+from ..services import ideas, topic_suggestions
 from .contents import content_out
 
 ideas_router = APIRouter(prefix="/ideas", tags=["ideas"])
@@ -50,6 +52,29 @@ def create_idea(body: IdeaIn, actor: Writer, request: Request, session: WriteSes
     idea = ideas.create_idea(session, actor, **body.model_dump(), ip=client_ip(request))
     session.commit()
     return idea
+
+
+@ideas_router.post("/suggest", response_model=TopicSuggestOut)
+def suggest_topics(
+    actor: Writer,
+    request: Request,
+    session: WriteSession,
+    body: TopicSuggestIn | None = None,
+) -> TopicSuggestOut:
+    """Rule-based topic suggestions written to the ideas inbox (docs/06 §5, docs/09 §2)."""
+    params = body or TopicSuggestIn()
+    result = topic_suggestions.suggest_topics(
+        session,
+        actor,
+        limit=params.limit,
+        lookback_days=params.lookback_days,
+        window=params.window,
+        dry_run=params.dry_run,
+        ip=client_ip(request),
+    )
+    if not params.dry_run:
+        session.commit()
+    return TopicSuggestOut.model_validate(result)
 
 
 @ideas_router.get("/{idea_id}", response_model=IdeaOut)

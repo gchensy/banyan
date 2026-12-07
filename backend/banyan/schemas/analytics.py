@@ -10,6 +10,7 @@ from .common import Model
 
 WindowKind = Literal["d1", "d7", "d30", "custom"]
 Window = Literal["d1", "d7", "d30", "latest"]
+TrendDirection = Literal["up", "down", "flat", "insufficient"]
 
 
 class SnapshotOut(Model):
@@ -100,11 +101,33 @@ class CadenceWeek(Model):
     contents: int
 
 
+class TopicSeriesPoint(Model):
+    content_id: uuid.UUID
+    content_title: str
+    published_at: datetime
+    post_count: int
+    median_er: float | None
+    best_platform: str | None
+    best_er: float | None
+
+
+class TopicSeriesItem(Model):
+    topic: str
+    content_count: int
+    median_er: float | None
+    trend_direction: TrendDirection
+    points: list[TopicSeriesPoint]
+
+
 class Cards(Model):
     top: list[PostMetrics]
     bottom: list[PostMetrics]
     ranked_posts: int = Field(description="Posts at least 7 days old with a D+7 ER")
     best_platform: BestPlatform | None = Field(description="Null until two platforms have numbers this week")
+    series: list[TopicSeriesItem] = Field(
+        default_factory=list,
+        description="ER progression for topics with >= 3 published contents (docs/06 §5)",
+    )
     cadence: list[CadenceWeek]
     metrics_due: int
     metrics_missed: int
