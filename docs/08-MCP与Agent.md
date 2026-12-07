@@ -43,7 +43,7 @@ flowchart LR
 | `publish` | 有资格调用 `confirm_publish`；实际能否提交还要看 token 是否开启 `allow_agent_submit`（默认关）和平台风险等级，见 §4 |
 | `admin` | 经 REST 做管理类操作：用户、通道（stdio 类 MCP 通道与扩展配对除外）、Webhook、审计查询。MCP 不提供管理类工具；创建令牌、开启代提交只接受人的会话，任何 scope 都做不到 |
 
-每次调用写一行 `agent_runs`（工具名、脱敏后的参数、耗时、结果摘要）；**改变状态**的动作另写 `audit_logs`（`actor_type = agent`）。
+每次调用以独立短事务写一行 `agent_runs`（`token_id`、`owner_id`、`mcp_session_id`、工具名、脱敏后的参数、状态 `ok`/`error`/`denied`、`error_code`、耗时、结果摘要，可通过 `GET /api/v1/agent-runs` 查询）；**改变状态**的动作另写 `audit_logs`（`actor_type = agent`）。
 
 ### 3.2 工具清单
 
@@ -68,11 +68,11 @@ flowchart LR
 | 数据 | `get_content_performance` | read | 否 | 一篇内容各平台指标 |
 | 数据 | `get_history_analytics` · `get_top_contents` | read | 否 | 各维度分析、Top N |
 | 数据 | `record_post_metrics` | write | 是 | 手动回填帖子指标 |
-| 数据 | `get_topic_context` | read | 否 | 选题上下文包：账号档案、Top / Bottom、选题池现状、对标库。agent 据此自己想选题，再用 `add_idea` 写入 |
+| 数据 | `get_topic_context` | read | 否 | 选题上下文包（对应 `GET /api/v1/ideas/topic-context`）：活跃账号档案（不含凭据）、Top 5 / Bottom 5 帖子与指标、选题池统计与未完成选题、近期对标库、高表现话题。agent 据此自己想选题，再用 `add_idea` 写入 |
 | 数据 | `suggest_topics` | write | 是 | 跑服务端的规则版选题建议，结果写入 `inbox` |
 | 数据 | `list_reports` · `get_report` | read | 否 | 周报 |
 | 数据 | `generate_report` | write | 是 | 立即生成本周周报 |
-| 素材 | `list_materials` · `get_material` · `list_tagsets` · `list_hooks` | read | 否 | |
+| 素材 | `list_materials` · `get_material` · `list_tagsets` · `list_hooks` | read | 否 | `list_tagsets` / `list_hooks` 复用 `services/materials.py` 按 `kind = tagset / hook` 读取文本素材 |
 | 素材 | `upload_material` · `update_material` | write | 是 | 本地路径上传或写入文本素材；修改标题、标签、版权 |
 | 选题 / 对标 | `list_ideas` · `add_idea` · `update_idea` | read / write | 写入时是 | |
 | 选题 / 对标 | `list_bookmarks` · `add_bookmark` · `update_bookmark` | read / write | 写入时是 | `update_bookmark` 用于填拆解（`hook` / `structure` / `takeaway`） |
@@ -223,11 +223,11 @@ agent 的动作：`list_ideas` → `create_content` → `get_platform_capabiliti
 
 | 项 | 规则 |
 | --- | --- |
-| 调用频率 | 每 token 每分钟 ≤ 60 次；超限返回 `RATE_LIMITED` |
-| `write` 类 | 每 token 每分钟 ≤ 20 次 |
-| `confirm_publish` | 每 token 每日上限可配（默认 50） |
+| 调用频率 | 每 token 滑动 60 秒窗口 ≤ `BANYAN_MCP_RATE_LIMIT_PER_MIN`（默认 60 次）；超限返回 `429 RATE_LIMITED`（`details: {bucket: "total", limit, retry_after_s}`） |
+| `write` 类 | `write` / `publish` 调用每 token 滑动 60 秒窗口 ≤ `BANYAN_MCP_WRITE_LIMIT_PER_MIN`（默认 20 次）；超限返回 `429 RATE_LIMITED`（`details: {bucket: "write", limit, retry_after_s}`），不消耗 `total` 配额 |
+| `confirm_publish` | 每 token 每 UTC 自然日上限 `BANYAN_MCP_CONFIRM_DAILY_LIMIT`（默认 50 次），由只读会话查询库中当日 `agent_runs`（`tool = 'confirm_publish', status = 'ok'`）与 `audit_logs`（`actor_type = 'agent', action = 'publish.confirm'`）的最大值判定，进程重启不会重置计数；超限返回 `429 RATE_LIMITED`（`details: {bucket: "confirm_daily", limit, retry_after_s}`） |
 | 外部 MCP 调用 | 每通道并发 ≤ 2，单次超时默认 120 秒 |
-| 留存 | `agent_runs` 保留 90 天；`audit_logs` 永久 |
+| 留存 | `agent_runs` 保留 `BANYAN_AGENT_RUNS_RETENTION_DAYS` 天（默认 90 天），由 `flows/agent_runs.py` 周期清理 tick 执行（先只读预检，空闲不占 SQLite 写锁）；`audit_logs` 永久 |
 
 ## 9. 已定事项
 

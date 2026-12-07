@@ -23,6 +23,7 @@ from banyan.models import (
     AccountChannel,
     AccountCredential,
     AccountSnapshot,
+    AgentRun,
     ApiToken,
     Bookmark,
     Channel,
@@ -75,16 +76,16 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
                 user_agent="BanyanTest/1.0",
             )
         )
-        session.add(
-            ApiToken(
-                user_id=admin.id,
-                name="agent-reader",
-                token_hash=digest("api-token-1"),
-                scopes=["read", "write"],
-                allow_agent_submit=False,
-                created_at=now,
-            )
+        api_token = ApiToken(
+            user_id=admin.id,
+            name="agent-reader",
+            token_hash=digest("api-token-1"),
+            scopes=["read", "write"],
+            allow_agent_submit=False,
+            created_at=now,
         )
+        session.add(api_token)
+        session.flush()
 
         x_acc = accounts.create_account(
             session,
@@ -432,6 +433,35 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
         )
         session.add(report)
 
+        orphan_token_id = new_id()
+        agent_run_ok = AgentRun(
+            id=new_id(),
+            token_id=api_token.id,
+            owner_id=admin.id,
+            mcp_session_id="mcp-sess-001",
+            tool="get_topic_context",
+            arguments={"window": "d7", "days": 90},
+            status="ok",
+            error_code=None,
+            result_summary="Returned 2 accounts and 1 top post",
+            duration_ms=27,
+            created_at=now,
+        )
+        agent_run_denied = AgentRun(
+            id=new_id(),
+            token_id=orphan_token_id,
+            owner_id=member.id,
+            mcp_session_id=None,
+            tool="confirm_publish",
+            arguments={"target_id": str(ptarget.id), "token": "[REDACTED]"},
+            status="denied",
+            error_code="HIGH_RISK_REQUIRES_UI",
+            result_summary="Denied on high-risk platform",
+            duration_ms=4,
+            created_at=now + timedelta(seconds=3),
+        )
+        session.add_all([agent_run_ok, agent_run_denied])
+
         session.add(
             Job(
                 type="demo.noop",
@@ -467,6 +497,9 @@ def _seed_rich_dataset(db: Database, enc_key: str) -> dict[str, Any]:
             "acc_snap_id": acc_snap.id,
             "post_snap_id": post_snap.id,
             "report_id": report.id,
+            "agent_run_ok_id": agent_run_ok.id,
+            "agent_run_denied_id": agent_run_denied.id,
+            "orphan_token_id": orphan_token_id,
             "webhook_id": webhook.id,
             "account_secret": account_secret,
             "channel_secret": channel_secret,
@@ -526,6 +559,18 @@ def _assert_dataset_intact(db: Database, seeded: dict[str, Any], enc_key: str) -
         assert rep.period_start == date(2026, 11, 30) and rep.period_end == date(2026, 12, 6)
         assert "周报" in rep.body_md and rep.data["published_count"] == 1
         assert rep.created_at == seeded["now"] and rep.created_at.tzinfo == UTC
+
+        run_ok = session.get_one(AgentRun, seeded["agent_run_ok_id"])
+        assert run_ok.tool == "get_topic_context" and run_ok.status == "ok"
+        assert run_ok.mcp_session_id == "mcp-sess-001"
+        assert run_ok.arguments == {"window": "d7", "days": 90}
+        assert run_ok.duration_ms == 27 and run_ok.created_at == seeded["now"]
+        assert run_ok.created_at.tzinfo == UTC
+
+        run_denied = session.get_one(AgentRun, seeded["agent_run_denied_id"])
+        assert run_denied.status == "denied" and run_denied.error_code == "HIGH_RISK_REQUIRES_UI"
+        assert run_denied.token_id == seeded["orphan_token_id"]
+        assert run_denied.arguments["token"] == "[REDACTED]"
 
         # FTS queries (English, Chinese/CJK, mixed, literal %) work identically on target DB
         for q, expected in [

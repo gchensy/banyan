@@ -12,8 +12,10 @@ from .db.base import Database
 from .errors import install_error_handlers
 from .keys import load_keys
 from .middleware import RequestGuardMiddleware
+from .ratelimit import TokenRateLimiter
 from .routes import (
     accounts,
+    agent_runs,
     analytics,
     audit_logs,
     auth,
@@ -87,6 +89,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.setup_gate = setup.SetupGate()
     app.state.login_throttle = identity.LoginThrottle()
     app.state.pairing_throttle = FailureLimiter(limit=10, window=15 * 60)
+    app.state.token_rate_limiter = TokenRateLimiter.from_settings(settings)
     install_error_handlers(app)
     if settings.desktop:
         # Added first, so it runs inside RequestGuardMiddleware: Host and Origin are checked before it.
@@ -98,6 +101,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         users.router,
         tokens.router,
         audit_logs.router,
+        agent_runs.router,
         platforms.router,
         accounts.router,
         channels.router,

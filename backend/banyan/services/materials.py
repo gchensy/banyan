@@ -285,6 +285,47 @@ def list_materials(session: Session, actor: Actor, flt: MaterialFilter) -> tuple
     return list(rows), total
 
 
+def parse_tagset_items(material: Material) -> list[str]:
+    """Return the cleaned tag words stored in a ``tagset`` material's body (one per line)."""
+    if not material.body:
+        return []
+    return clean_tags(material.body.splitlines())
+
+
+def list_tagsets(
+    session: Session,
+    actor: Actor,
+    *,
+    tag: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[Material], int]:
+    """List the actor's non-deleted ``tagset`` text materials (docs/07 §6, docs/08 §3.2)."""
+    return list_materials(
+        session,
+        actor,
+        MaterialFilter(kind="tagset", tag=tag, q=q, limit=limit, offset=offset),
+    )
+
+
+def list_hooks(
+    session: Session,
+    actor: Actor,
+    *,
+    tag: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[Material], int]:
+    """List the actor's non-deleted ``hook`` text materials (docs/07 §6, docs/08 §3.2)."""
+    return list_materials(
+        session,
+        actor,
+        MaterialFilter(kind="hook", tag=tag, q=q, limit=limit, offset=offset),
+    )
+
+
 def update_material(
     session: Session,
     actor: Actor,

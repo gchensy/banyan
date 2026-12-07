@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, Request, status
 
 from ..deps import Reader, ReadSession, Writer, WriteSession, client_ip
 from ..models import Bookmark, Idea
+from ..schemas.analytics import Window
 from ..schemas.common import Page
 from ..schemas.contents import ContentOut
 from ..schemas.ideas import (
@@ -21,7 +22,8 @@ from ..schemas.ideas import (
     TopicSuggestIn,
     TopicSuggestOut,
 )
-from ..services import ideas, topic_suggestions
+from ..schemas.topic_context import TopicContextOut
+from ..services import ideas, topic_context, topic_suggestions
 from .contents import content_out
 
 ideas_router = APIRouter(prefix="/ideas", tags=["ideas"])
@@ -52,6 +54,33 @@ def create_idea(body: IdeaIn, actor: Writer, request: Request, session: WriteSes
     idea = ideas.create_idea(session, actor, **body.model_dump(), ip=client_ip(request))
     session.commit()
     return idea
+
+
+@ideas_router.get("/topic-context", response_model=TopicContextOut)
+def get_topic_context(
+    actor: Reader,
+    session: ReadSession,
+    window: Window = Query(
+        default="d7", description="Preferred metric snapshot window (falls back to latest)"
+    ),
+    days: int = Query(default=90, ge=1, le=365, description="Lookback window in days for top/bottom posts"),
+    ideas_limit: int = Query(default=30, ge=1, le=100, description="Maximum recent open ideas to include"),
+    bookmarks_limit: int = Query(default=20, ge=1, le=50, description="Maximum recent bookmarks to include"),
+    topics_limit: int = Query(
+        default=10, ge=1, le=30, description="Maximum high-performing topics to include"
+    ),
+) -> TopicContextOut:
+    """Read-only context bundle for agent topic ideation (docs/06 §5, docs/08 §3.2, docs/09 §2)."""
+    result = topic_context.get_topic_context(
+        session,
+        actor,
+        window=window,
+        days=days,
+        ideas_limit=ideas_limit,
+        bookmarks_limit=bookmarks_limit,
+        topics_limit=topics_limit,
+    )
+    return TopicContextOut.model_validate(result)
 
 
 @ideas_router.post("/suggest", response_model=TopicSuggestOut)

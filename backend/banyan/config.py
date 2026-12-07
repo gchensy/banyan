@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     run_worker: bool = True
     timezone: str = "Asia/Shanghai"
     mcp_http_enabled: bool = True
+    # Per-token MCP rate limits and agent_runs retention (docs/08 §8).
+    mcp_rate_limit_per_min: int = Field(default=60, ge=1, le=100_000)
+    mcp_write_limit_per_min: int = Field(default=20, ge=1, le=100_000)
+    mcp_confirm_daily_limit: int = Field(default=50, ge=1, le=100_000)
+    agent_runs_retention_days: int = Field(default=90, ge=1, le=3650)
     # Explicitly allow spawning stdio MCP subprocesses even when container detection triggers (docs/13 §5).
     allow_stdio_mcp_in_container: bool = False
     max_upload_mb: int = Field(default=200, ge=1)
