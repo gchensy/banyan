@@ -381,16 +381,23 @@ def create_job(
                 ContentVariant.content_id == content.id, ContentVariant.platform_code == spec.platform
             )
         )
-        if variant is None or variant.status != "approved":
+        if variant is None:
             raise _refuse(
                 "VALIDATION_FAILED",
                 "Only approved variants can be published",
                 spec.platform,
-                status=variant.status if variant else None,
+                status=None,
             )
         if variant.agent_modified_at is not None:
             raise _refuse(
                 "AGENT_EDITS_UNREVIEWED", "An agent changed this variant since it was reviewed", spec.platform
+            )
+        if variant.status != "approved":
+            raise _refuse(
+                "VALIDATION_FAILED",
+                "Only approved variants can be published",
+                spec.platform,
+                status=variant.status,
             )
         account = _pick_account(session, actor, spec)
         channel = _pick_channel(session, actor, account, spec, capability.risk_level)

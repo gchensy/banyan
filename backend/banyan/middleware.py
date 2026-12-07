@@ -8,6 +8,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # The browser extension's API sends ``Origin: chrome-extension://…``. Nothing there honours a cookie:
 # it takes the pairing code or the extension's own credential only, so a cross-site post gains nothing.
 NO_ORIGIN_CHECK = "/api/v1/extension/"
+# MCP Streamable HTTP validates Origin on EVERY method (including GET) to block DNS rebinding
+# from browser pages while still allowing non-browser clients that omit Origin (docs/11 §3).
+MCP_PATH = "/mcp"
 
 
 def host_name(header: str) -> str:
@@ -52,11 +55,13 @@ class RequestGuardMiddleware:
                 await self._reject(scope, send, 400, "INVALID_HOST", "Host header is not allowed")
                 return
             origin = headers.get(b"origin")
+            path = scope.get("path", "")
+            is_mcp = scope["type"] == "http" and (path == MCP_PATH or path.startswith(MCP_PATH + "/"))
             unsafe = scope["type"] == "websocket" or scope.get("method", "GET") not in SAFE_METHODS
             if (
                 origin is not None
-                and unsafe
-                and not (scope["type"] == "http" and scope.get("path", "").startswith(NO_ORIGIN_CHECK))
+                and (unsafe or is_mcp)
+                and not (scope["type"] == "http" and path.startswith(NO_ORIGIN_CHECK))
                 and origin_host(origin.decode("latin-1")) not in self.allowed
             ):
                 await self._reject(scope, send, 403, "CROSS_ORIGIN", "Cross-origin request refused")

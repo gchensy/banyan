@@ -119,10 +119,26 @@ def test_paths_cannot_leave_the_export(client: TestClient, path: str) -> None:
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "DELETE"])
-@pytest.mark.parametrize("path", ["/api", "/api/", "/api/v1/nope", "/api/v2/health", "/mcp", "/mcp/x"])
+@pytest.mark.parametrize("path", ["/api", "/api/", "/api/v1/nope", "/api/v2/health", "/mcp/x"])
 def test_api_and_mcp_never_fall_back(client: TestClient, method: str, path: str) -> None:
     response = client.request(method, path)
     assert response.status_code == 404 and response.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize("method", ["GET", "POST", "DELETE"])
+def test_mcp_endpoint_never_falls_back_to_ui(
+    client: TestClient, db: Database, tmp_path: Path, export: Path, method: str
+) -> None:
+    # Mounted Streamable HTTP /mcp rejects unauthenticated calls with JSON 401, never index.html.
+    response = client.request(method, "/mcp")
+    assert response.status_code == 401 and response.json()["error"]["code"] == "UNAUTHENTICATED"
+    assert not response.headers["content-type"].startswith("text/html")
+
+    # Even when Streamable HTTP MCP is disabled, /mcp returns JSON 404, never index.html.
+    with _client(db, tmp_path, web_dir=export, mcp_http_enabled=False) as disabled:
+        off = disabled.request(method, "/mcp")
+        assert off.status_code == 404 and off.json()["error"]["code"] == "MCP_HTTP_DISABLED"
+        assert not off.headers["content-type"].startswith("text/html")
 
 
 def test_api_routes_behave_as_before(client: TestClient) -> None:

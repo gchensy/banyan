@@ -1,7 +1,6 @@
-"""Command line: ``banyan serve | worker | create-admin | seed-demo | db ... | key rotate``.
+"""Command line: ``banyan serve | worker | mcp | create-admin | seed-demo | db ... | key rotate``.
 
 ``db`` subcommands: ``upgrade | check | backup | restore | export | import``.
-More commands (``mcp``, ...) arrive with their features.
 """
 
 import argparse
@@ -79,6 +78,38 @@ def worker(args: argparse.Namespace) -> int:
     finally:
         db.dispose()
     return 0
+
+
+def mcp(args: argparse.Namespace) -> int:
+    """MCP server over stdio: reads BANYAN_TOKEN from env (never argv) and keeps stdout pure JSON-RPC."""
+    from . import flows
+    from .db.base import Database
+    from .keys import load_keys
+    from .mcp import McpServer, configure_stderr_logging, serve_stdio
+    from .ratelimit import TokenRateLimiter
+
+    configure_stderr_logging()
+    raw_token = os.environ.get("BANYAN_TOKEN", "").strip()
+    if not raw_token:
+        print(
+            "BANYAN_TOKEN environment variable is required for `banyan mcp` "
+            "(never pass API tokens on the command line)",
+            file=sys.stderr,
+        )
+        return 2
+
+    settings = _settings(args)
+    keys = load_keys(settings)
+    flows.configure(settings, keys=keys)
+    db = Database.from_settings(settings)
+    rate_limiter = TokenRateLimiter.from_settings(settings)
+    server = McpServer(db=db, settings=settings, keys=keys, rate_limiter=rate_limiter)
+    try:
+        return asyncio.run(serve_stdio(server, raw_token=raw_token))
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        db.dispose()
 
 
 def seed_demo(args: argparse.Namespace) -> int:
@@ -376,6 +407,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("worker", help="run the job worker as its own process")
     common(p)
     p.set_defaults(func=worker)
+
+    p = commands.add_parser("mcp", help="run the MCP server over stdio (reads BANYAN_TOKEN from environment)")
+    common(p)
+    p.set_defaults(func=mcp)
 
     p = commands.add_parser(
         "create-admin", help="create an administrator (password from BANYAN_ADMIN_PASSWORD or a prompt)"

@@ -59,6 +59,9 @@ HEALTH_PATH = "/api/v1/health"
 # pairing code in its body (no header at all), the rest with the ``Bearer banyan_ext_…`` credential,
 # which is not an API token (docs/09 §2). No route there accepts a cookie or the launch secret.
 EXTENSION_PREFIX = "/api/v1/extension/"
+# Streamable HTTP MCP accepts ONLY a valid Bearer API token — never the desktop window secret or
+# anonymous loopback access, and never mints a session cookie on /mcp (docs/08 §3.1, docs/11 §3).
+MCP_PATH = "/mcp"
 LOCAL_USERNAME = "admin"
 LOCAL_EMAIL = "admin@localhost"
 # The window's own requests are same-origin, or "none" for the shell's first navigation. Anything
@@ -145,15 +148,20 @@ class DesktopGate:
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        if self._from_window(headers):
-            if scope["type"] == "http":
-                await self._window(scope, receive, send, headers)
-            else:
+        if scope["type"] == "http" and (path == MCP_PATH or path.startswith(MCP_PATH + "/")):
+            if await self._token_ok(scope, headers):
                 await self.app(scope, receive, send)
-            return
-        if await self._token_ok(scope, headers):
-            await self.app(scope, receive, send)
-            return
+                return
+        else:
+            if self._from_window(headers):
+                if scope["type"] == "http":
+                    await self._window(scope, receive, send, headers)
+                else:
+                    await self.app(scope, receive, send)
+                return
+            if await self._token_ok(scope, headers):
+                await self.app(scope, receive, send)
+                return
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return

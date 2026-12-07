@@ -10,6 +10,8 @@ import asyncio
 import contextlib
 import uuid
 
+from sqlalchemy import select, update
+
 from .. import jobs
 from ..actors import Actor
 from ..channels import (
@@ -25,11 +27,14 @@ from ..channels import (
     XValidationError,
     get_publisher,
 )
+from ..clock import utcnow
 from ..crypto import Cipher
+from ..db import queue
 from ..db.base import Database
 from ..db.queue import ClaimedJob
 from ..errors import not_found
-from ..models import PublishTarget
+from ..ids import new_id
+from ..models import Job, PublishTarget
 from ..services import extension, publishing
 from . import channels as channel_flows
 from .runtime import cipher_optional, data_dir
@@ -171,6 +176,61 @@ async def dispatch(db: Database, job: ClaimedJob) -> None:
             await asyncio.wait_for(publisher.cancel(result.handle), publisher.timeout_s)
     finally:
         await _close_if_owned(publisher, owned)
+
+
+def _claim_dispatch_job(
+    db: Database, target_id: uuid.UUID, attempts: int, worker_id: str
+) -> ClaimedJob | None:
+    """Atomically claim a queued, due ``publish.dispatch`` job for one target (portable SQL)."""
+    key = f"publish.dispatch:{target_id}:{attempts}"
+    now = utcnow()
+    with db.read_session() as read:
+        candidate = read.scalar(
+            select(Job.id).where(Job.idempotency_key == key, Job.state == "queued", Job.run_after <= now)
+        )
+        if candidate is None:
+            return None
+    with db.session() as session:
+        result = session.execute(
+            update(Job)
+            .where(Job.id == candidate, Job.state == "queued", Job.run_after <= now)
+            .values(
+                state="running",
+                worker_id=worker_id,
+                started_at=now,
+                heartbeat_at=now,
+                attempts=Job.attempts + 1,
+            )
+        )
+        if not getattr(result, "rowcount", 0):
+            session.rollback()
+            return None
+        row = session.execute(
+            select(Job.id, Job.type, Job.payload, Job.attempts, Job.max_attempts).where(Job.id == candidate)
+        ).one()
+        session.commit()
+        return ClaimedJob(row.id, row.type, row.payload, row.attempts, row.max_attempts)
+
+
+async def dispatch_target_now(db: Database, target_id: uuid.UUID, attempts: int) -> bool:
+    """Run immediate prefill for a newly queued due target without holding a DB session during I/O.
+
+    Safe to call even when an in-process worker is running: only one caller wins the atomic claim.
+    Never calls ``submit()`` — targets stop at ``ready`` / ``awaiting_manual`` / ``filling``.
+    """
+    worker_id = f"mcp-prefill-{new_id()}"
+    claimed = await asyncio.to_thread(_claim_dispatch_job, db, target_id, attempts, worker_id)
+    if claimed is None:
+        return False
+    try:
+        await dispatch(db, claimed)
+    except Exception as error:  # noqa: BLE001
+        state = await asyncio.to_thread(queue.fail, db, claimed.id, worker_id, _describe(error))
+        if state == "dead":
+            await asyncio.to_thread(_dispatch_dead, db, claimed)
+        return True
+    await asyncio.to_thread(queue.complete, db, claimed.id, worker_id)
+    return True
 
 
 def _submit_dead(db: Database, job: ClaimedJob) -> None:
