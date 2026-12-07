@@ -10,7 +10,7 @@ import { IconButton } from "@/components/base/buttons/icon-button";
 import { Input } from "@/components/base/input/input";
 import { Pagination } from "@/components/base/pagination/pagination";
 import { api, errorMessage } from "@/lib/api";
-import { formatDay, localDayKey } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   keys,
@@ -74,8 +74,8 @@ export function ManualSnapshotForm({
   const { t } = useI18n();
   const client = useQueryClient();
   const notify = useNotice();
-  const today = useMemo(() => localDayKey(new Date()), []);
-  const [capturedOn, setCapturedOn] = useState(today);
+  // Leave blank by default so the server resolves "today" in BANYAN_TIMEZONE without cross-TZ drift.
+  const [capturedOn, setCapturedOn] = useState("");
   const [fields, setFields] = useState<MetricInputs>(EMPTY_INPUTS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,12 +83,6 @@ export function ManualSnapshotForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-
-    const currentToday = localDayKey(new Date());
-    if (capturedOn && capturedOn > currentToday) {
-      setError(t("errors.CAPTURED_IN_FUTURE"));
-      return;
-    }
 
     const payload: Record<AccountMetricField, number | null> = {
       followers: null,
@@ -202,9 +196,11 @@ export function ManualSnapshotForm({
 export function AccountSnapshotHistory({
   accountId,
   onRequestDelete,
+  hideTitle = false,
 }: {
   accountId: string;
   onRequestDelete: (snapshot: AccountSnapshot) => void;
+  hideTitle?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [source, setSource] = useState<MetricSource | null>(null);
@@ -231,7 +227,9 @@ export function AccountSnapshotHistory({
     <section className="flex flex-col gap-3" aria-label={t("accounts.snapshots.historyTitle")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h3 className="text-body-semibold text-text-primary">{t("accounts.snapshots.historyTitle")}</h3>
+          {!hideTitle && (
+            <h3 className="text-body-semibold text-text-primary">{t("accounts.snapshots.historyTitle")}</h3>
+          )}
           {query.data && (
             <span className="text-caption-1-regular text-text-tertiary">
               {t("accounts.snapshots.historyCount", { count: query.data.total })}

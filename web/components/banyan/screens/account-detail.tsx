@@ -367,7 +367,7 @@ function AccountDetailBody({
             onCancel={() => setShowBackfill(false)}
           />
         )}
-        <AccountSnapshotHistory accountId={account.id} onRequestDelete={setDeletingSnapshot} />
+        <AccountSnapshotHistory accountId={account.id} onRequestDelete={setDeletingSnapshot} hideTitle />
       </Panel>
 
       {editing && (

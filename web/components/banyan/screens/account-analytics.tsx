@@ -124,18 +124,20 @@ export function AccountAnalyticsScreen() {
     return null;
   }, [rangeMode, since, until, t]);
 
-  const queryFilter = useMemo(() => {
-    const isCustomValid = rangeMode === "custom" && !rangeError && Boolean(since) && Boolean(until);
-    return {
+  const customReady = rangeMode !== "custom" || (!rangeError && Boolean(since) && Boolean(until));
+
+  const queryFilter = useMemo(
+    () => ({
       account_ids: effectiveSelectedIds.length > 0 ? effectiveSelectedIds : null,
       platform,
-      days: isCustomValid ? undefined : Number(rangeMode === "custom" ? "90" : rangeMode),
-      since: isCustomValid ? since : null,
-      until: isCustomValid ? until : null,
-    };
-  }, [effectiveSelectedIds, platform, rangeMode, rangeError, since, until]);
+      days: rangeMode === "custom" ? undefined : Number(rangeMode),
+      since: rangeMode === "custom" ? since || null : null,
+      until: rangeMode === "custom" ? until || null : null,
+    }),
+    [effectiveSelectedIds, platform, rangeMode, since, until],
+  );
 
-  const analytics = useAccountsAnalytics(queryFilter);
+  const analytics = useAccountsAnalytics(queryFilter, { enabled: customReady });
 
   const platformOptions = useMemo(
     () => [
@@ -282,7 +284,7 @@ export function AccountAnalyticsScreen() {
         )}
       </Panel>
 
-      {analytics.isPending || platforms.isPending ? (
+      {(analytics.isPending && customReady) || platforms.isPending ? (
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             <Skeleton className="h-[180px]" />
@@ -299,7 +301,7 @@ export function AccountAnalyticsScreen() {
             void platforms.refetch();
           }}
         />
-      ) : analytics.data.accounts.length === 0 ? (
+      ) : !analytics.data ? null : analytics.data.accounts.length === 0 ? (
         <EmptyState
           icon={RiUserAddLine}
           title={t("accountAnalytics.emptyTitle")}
@@ -311,7 +313,7 @@ export function AccountAnalyticsScreen() {
           }
         />
       ) : (
-        <div className={cx("flex flex-col gap-4", analytics.isPlaceholderData && "opacity-75")}>
+        <div className={cx("flex flex-col gap-4", (analytics.isPlaceholderData || !customReady) && "opacity-60")}>
           {analytics.data.alerts.length > 0 && (
             <AccountAlertsPanel
               alerts={analytics.data.alerts}

@@ -123,10 +123,20 @@ export function GrowthCurveChart({
   const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(() => new Set());
   const [activeDay, setActiveDay] = useState<string | null>(null);
 
-  const visibleItems = useMemo(() => {
-    const filtered = items.filter((item) => !hiddenIds.has(item.card.account_id));
-    return filtered.length > 0 ? filtered : [...items];
+  const effectiveHiddenIds = useMemo(() => {
+    const present = new Set(items.map((item) => item.card.account_id));
+    const filtered = new Set<string>();
+    for (const id of hiddenIds) {
+      if (present.has(id)) filtered.add(id);
+    }
+    // Never hide every visible series at once after upstream filters narrow `items`.
+    return filtered.size >= items.length ? new Set<string>() : filtered;
   }, [items, hiddenIds]);
+
+  const visibleItems = useMemo(
+    () => items.filter((item) => !effectiveHiddenIds.has(item.card.account_id)),
+    [items, effectiveHiddenIds],
+  );
 
   const chart = useMemo(() => {
     const allDaysSet = new Set<string>();
@@ -241,15 +251,13 @@ export function GrowthCurveChart({
     activeDay && chart.allDays.includes(activeDay) ? activeDay : null;
 
   function toggleSeries(accountId: string) {
-    setHiddenIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(accountId)) {
-        next.delete(accountId);
-      } else if (items.length - next.size > 1) {
-        next.add(accountId);
-      }
-      return next;
-    });
+    const next = new Set(effectiveHiddenIds);
+    if (next.has(accountId)) {
+      next.delete(accountId);
+    } else if (next.size + 1 < items.length) {
+      next.add(accountId);
+    }
+    setHiddenIds(next);
   }
 
   const metricLabel = t(`accountAnalytics.curve.metric.${metric}`);
@@ -294,7 +302,7 @@ export function GrowthCurveChart({
         {items.length > 1 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {items.map((item, idx) => {
-              const hidden = hiddenIds.has(item.card.account_id);
+              const hidden = effectiveHiddenIds.has(item.card.account_id);
               const color = SERIES_COLORS[idx % SERIES_COLORS.length];
               return (
                 <button

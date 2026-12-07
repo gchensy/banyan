@@ -392,6 +392,20 @@ export function CsvImportsScreen() {
     }
   }
 
+  async function executeRollback(batch: MetricImport) {
+    const result = await api<ImportRollbackOut>(
+      `/imports/${encodeURIComponent(batch.id)}/rollback`,
+      { method: "POST" },
+    );
+    if (commitResult && commitResult.id === result.id) {
+      setCommitResult((prev) =>
+        prev ? { ...prev, status: result.status, rolled_back_at: result.rolled_back_at } : null,
+      );
+    }
+    await invalidateAfterWrite(result.id);
+    notify(t("imports.history.rolledBackNotice", { count: result.rows_deleted }));
+  }
+
   const headerActions = (
     <>
       <ButtonLink size="small" variant="secondary" leadingIcon={RiArrowLeftLine} {...appLink("/analytics")}>
@@ -861,49 +875,57 @@ export function CsvImportsScreen() {
         onRequestRollback={setRollbackTarget}
       />
 
-      {/* --- Batch Detail Drawer (`GET /api/v1/imports/{id}`) ----------------------------------- */}
+      {/* --- Batch Detail Drawer (`GET /api/v1/imports/{id}`) with nested rollback ConfirmDelete -- */}
       <ImportDetailDrawer
         importId={detailId}
         accounts={accountList}
         platforms={platformList}
-        dismissable={rollbackTarget === null}
         onClose={() => setDetailId(null)}
-        onRequestRollback={(batch) => setRollbackTarget(batch)}
+        onConfirmRollback={executeRollback}
       />
 
-      {/* --- Rollback Confirmation (`POST /api/v1/imports/{id}/rollback`) ----------------------- */}
-      <ConfirmDelete
-        isOpen={rollbackTarget !== null}
+      {/* --- Page-level Rollback Confirmation (from table row or Step 3) ------------------------ */}
+      <RollbackConfirmModal
+        batch={rollbackTarget}
         onClose={() => setRollbackTarget(null)}
-        icon={RiArrowGoBackLine}
-        title={t("imports.history.rollbackTitle", { file: rollbackTarget?.file_name ?? "" })}
-        description={
-          rollbackTarget && rollbackTarget.rows_updated > 0
-            ? t("imports.history.rollbackBody", {
-                created: rollbackTarget.rows_created,
-                updated: rollbackTarget.rows_updated,
-              })
-            : t("imports.history.rollbackBodyCreatedOnly", {
-                created: rollbackTarget?.rows_created ?? 0,
-              })
-        }
-        confirmLabel={t("imports.history.rollbackConfirm")}
-        onConfirm={async () => {
-          if (!rollbackTarget) return;
-          const result = await api<ImportRollbackOut>(
-            `/imports/${encodeURIComponent(rollbackTarget.id)}/rollback`,
-            { method: "POST" },
-          );
-          if (commitResult && commitResult.id === result.id) {
-            setCommitResult((prev) =>
-              prev ? { ...prev, status: result.status, rolled_back_at: result.rolled_back_at } : null,
-            );
-          }
-          await invalidateAfterWrite(result.id);
-          notify(t("imports.history.rolledBackNotice", { count: result.rows_deleted }));
-        }}
+        onConfirmRollback={executeRollback}
       />
     </>
+  );
+}
+
+function RollbackConfirmModal({
+  batch,
+  onClose,
+  onConfirmRollback,
+}: {
+  batch: MetricImport | null;
+  onClose: () => void;
+  onConfirmRollback: (batch: MetricImport) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  return (
+    <ConfirmDelete
+      isOpen={batch !== null}
+      onClose={onClose}
+      icon={RiArrowGoBackLine}
+      title={t("imports.history.rollbackTitle", { file: batch?.file_name ?? "" })}
+      description={
+        batch && batch.rows_updated > 0
+          ? t("imports.history.rollbackBody", {
+              created: batch.rows_created,
+              updated: batch.rows_updated,
+            })
+          : t("imports.history.rollbackBodyCreatedOnly", {
+              created: batch?.rows_created ?? 0,
+            })
+      }
+      confirmLabel={t("imports.history.rollbackConfirm")}
+      onConfirm={async () => {
+        if (!batch) return;
+        await onConfirmRollback(batch);
+      }}
+    />
   );
 }
 
@@ -1182,18 +1204,17 @@ function ImportDetailDrawer({
   importId,
   accounts,
   platforms,
-  dismissable,
   onClose,
-  onRequestRollback,
+  onConfirmRollback,
 }: {
   importId: string | null;
   accounts: readonly Account[];
   platforms: readonly Platform[];
-  dismissable: boolean;
   onClose: () => void;
-  onRequestRollback: (batch: MetricImport) => void;
+  onConfirmRollback: (batch: MetricImport) => Promise<void>;
 }) {
   const { t, locale } = useI18n();
+  const [confirmingRollback, setConfirmingRollback] = useState(false);
   const detail = useImport(importId);
   const batch = detail.data;
   const linkedAccount = batch?.account_id ? accounts.find((a) => a.id === batch.account_id) : undefined;
@@ -1203,8 +1224,11 @@ function ImportDetailDrawer({
   return (
     <Drawer
       isOpen={importId !== null}
-      onClose={onClose}
-      dismissable={dismissable}
+      onClose={() => {
+        setConfirmingRollback(false);
+        onClose();
+      }}
+      dismissable={!confirmingRollback}
       title={t("imports.history.drawerTitle")}
       wide
       footer={
@@ -1213,7 +1237,7 @@ function ImportDetailDrawer({
             variant="danger"
             size="small"
             leadingIcon={RiArrowGoBackLine}
-            onClick={() => onRequestRollback(batch)}
+            onClick={() => setConfirmingRollback(true)}
           >
             {t("imports.history.rollback")}
           </Button>
@@ -1313,6 +1337,12 @@ function ImportDetailDrawer({
               </dl>
             )}
           </section>
+
+          <RollbackConfirmModal
+            batch={confirmingRollback ? batch : null}
+            onClose={() => setConfirmingRollback(false)}
+            onConfirmRollback={onConfirmRollback}
+          />
         </>
       ) : null}
     </Drawer>

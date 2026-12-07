@@ -566,9 +566,13 @@ export interface AccountsAnalyticsFilter {
 }
 
 /** Multi-account growth curves, comparison cards, weekly cadence, and anomaly alerts (`GET /api/v1/analytics/accounts`). */
-export function useAccountsAnalytics(filter: AccountsAnalyticsFilter) {
+export function useAccountsAnalytics(
+  filter: AccountsAnalyticsFilter,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: keys.accountsAnalytics(filter),
+    enabled,
     queryFn: ({ signal }) =>
       api<AccountsAnalytics>(
         `/analytics/accounts${searchParams({
