@@ -12,15 +12,15 @@ docs are the source of truth for names, states and boundaries.
 
 ## Status
 
-Roadmap P1 is done and accepted; **P2 and P3 code implementation & dual-DB verification are complete**
-(see `docs/12-路线图.md`). **Read `docs/交接.md` first**: it records every merged PR, current test/CI
-baselines, settled design decisions, and remaining real-environment acceptance checks.
+Roadmap P1 is done and accepted; **P2, P3, and P4 code implementation & dual-DB automated acceptance
+are complete** (see `docs/12-路线图.md`). **Read `docs/交接.md` first**: it records every merged PR,
+current test/CI baselines, settled design decisions, and remaining real-environment acceptance checks.
 
-- **Shipped across P2** (migrations through `0013`): Electron desktop shell & PyInstaller sidecar
-  (`desktop/`, 4-OS CI matrix green in `.github/workflows/desktop.yml`), Chromium MV3 browser-extension
-  channel (`extension/`, pure DOM fillers + 51 Vitest tests + CI), channels & publish-center UX,
-  calendar & scheduling, material aspect-ratio cropping, change password, outbound webhooks, and audit
-  log filters with publish `meta.job_id` cross-linking.
+- **Shipped across P2** (migrations through `0013`, #25–#41): Electron desktop shell & PyInstaller
+  sidecar (`desktop/`, 4-OS CI matrix green in `.github/workflows/desktop.yml`), Chromium MV3
+  browser-extension channel (`extension/`, pure DOM fillers + 51 Vitest tests + CI), channels &
+  publish-center UX, calendar & scheduling, material aspect-ratio cropping, change password, outbound
+  webhooks, and audit log filters with publish `meta.job_id` cross-linking.
 - **Shipped across P3** (migrations `0014`–`0017`, #42–#49): PostgreSQL production support with
   connection pooling, SQLite FTS5 + PostgreSQL `tsvector` full-text search (`0014`),
   `banyan db export` / `import` / `restore` and `banyan key rotate`, X Official API v2 & external
@@ -29,12 +29,21 @@ baselines, settled design decisions, and remaining real-environment acceptance c
   import/rollback (`0016`), 5-dimension history analytics with private weak-ETag caching, rule-based
   topic suggestions, weekly reports (`0017`) with Monday scheduling & Markdown export, plus full web UI
   and SQLite/PostgreSQL `seed-demo` parity.
+- **Shipped across P4** (migration `0018`, #50–#53): Banyan MCP server over `stdio` (`banyan mcp`,
+  `BANYAN_TOKEN` env-only) and Streamable HTTP (`/mcp`, Bearer-only + `Origin` guard + token-bound
+  `Mcp-Session-Id`), all 42 tools, 5 `banyan://` resources, and 2 prompts (`docs/08-MCP与Agent.md`),
+  `agent_runs` audit tracing (`0018`) with argument redaction & 90-day retention, per-token
+  sliding-window + DB-backed daily `confirm_publish` rate limiter (including batch count enforcement),
+  `get_topic_context` & `list_tagsets`/`list_hooks`, bundled `skills/banyan-ops` skill, Web Agent Runs
+  audit UI & MCP connection setup guide (`web/`), plus all 4 P4 dual-DB acceptance suites (REST/MCP
+  route parity, E2E `stdio` + HTTP operational loop, REST/MCP/Desktop permission-gate equivalence
+  matrix, and resources/prompts/rate-limit/security tests).
 - **Remaining manual / real-environment checks**: live Chrome/Edge extension verification on X/Bilibili
   (plus logged-in Chrome probe for Xiaohongshu/Zhihu), real-machine signed/notarized desktop release,
-  and live X API / community MCP server smoke tests.
-- **Next milestone: P4** (Banyan MCP server over stdio & Streamable HTTP, full tools & resources,
-  `agent_runs`, rate limits, `skills/banyan-ops`, and agent-assisted topic suggestions). Commands marked
-  *(planned)* arrive with their features.
+  live X API / community MCP server smoke tests, and live external MCP client (Claude Code / Codex /
+  Hermes) smoke runs with `skills/banyan-ops`.
+- **Next milestone: P5** (on-demand extensions per `docs/12-路线图.md`: additional platforms, team
+  collaboration, media helpers, and community skill packs).
 
 ## Commands
 
@@ -49,7 +58,7 @@ uv run banyan db export · db import      # portable SQLite ↔ PostgreSQL full-
 uv run banyan key rotate                 # re-encrypt stored secrets & credentials under a new key
 uv run banyan create-admin --username … --email …  # first admin without the setup code (BANYAN_ADMIN_PASSWORD or prompt)
 BANYAN_DEMO_PASSWORD=… uv run banyan seed-demo   # demo users demo/demo2, accounts, contents, ideas, numbers
-BANYAN_TOKEN=… uv run banyan mcp         # (planned, P4) MCP over stdio for agents (token via env, not argv)
+BANYAN_TOKEN=… uv run banyan mcp         # MCP over stdio for agents (token via env, not argv)
 uv run alembic revision --autogenerate --rev-id 0002 -m "…"   # next number; keeps 0001, 0002, … in order
 
 # Optional PostgreSQL on 127.0.0.1:5434 (prints the URLs to export)
