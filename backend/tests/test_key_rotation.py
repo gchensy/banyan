@@ -251,7 +251,7 @@ def test_key_rotate_cli_write_secrets_and_safety_guards(
 
     # Explicit --new-key without --write-secrets rotates DB and warns operator to update env
     explicit_key = keys.new_encryption_key()
-    assert cli(["key", "rotate", "--data-dir", str(data_dir), "--new-key", explicit_key]) == 0
+    assert cli(["key", "rotate", "--data-dir", str(data_dir), f"--new-key={explicit_key}"]) == 0
     captured2 = capsys.readouterr()
     assert "rotated 1 encrypted rows" in captured2.out
     assert explicit_key not in captured2.out + captured2.err

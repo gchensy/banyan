@@ -1,4 +1,4 @@
-"""The FastAPI application: REST under /api/v1, the exported UI, and (later) MCP, on one port."""
+"""The FastAPI application: REST under /api/v1, the exported UI, and MCP at /mcp, on one port."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -11,6 +11,7 @@ from .config import Settings, get_settings
 from .db.base import Database
 from .errors import install_error_handlers
 from .keys import load_keys
+from .mcp import McpServer, McpSessionStore
 from .middleware import RequestGuardMiddleware
 from .ratelimit import TokenRateLimiter
 from .routes import (
@@ -27,6 +28,7 @@ from .routes import (
     ideas,
     imports,
     materials,
+    mcp,
     metrics,
     platforms,
     publishing,
@@ -46,6 +48,7 @@ MIB = 1024 * 1024
 # configured file limit plus room for the multipart envelope and form fields (docs/11 §8).
 JSON_BODY_LIMIT = MIB
 CSV_UPLOAD_LIMIT = 10 * MIB
+MCP_MAX_BODY_LIMIT = 16 * MIB
 MULTIPART_OVERHEAD = 64 * 1024
 
 
@@ -60,6 +63,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database = db or Database.from_settings(settings)
         app.state.db = database
+        app.state.mcp_server = McpServer(
+            db=database,
+            settings=settings,
+            keys=keys,
+            rate_limiter=app.state.token_rate_limiter,
+        )
         if settings.desktop:
             desktop.ensure_local_user(database)  # before the check below: desktop mode has no setup page
         with database.read_session() as session:
@@ -90,6 +99,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.state.login_throttle = identity.LoginThrottle()
     app.state.pairing_throttle = FailureLimiter(limit=10, window=15 * 60)
     app.state.token_rate_limiter = TokenRateLimiter.from_settings(settings)
+    app.state.mcp_sessions = McpSessionStore()
     install_error_handlers(app)
     if settings.desktop:
         # Added first, so it runs inside RequestGuardMiddleware: Host and Origin are checked before it.
@@ -131,6 +141,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         imports.router,
         prefix=API_PREFIX,
         max_body_size=CSV_UPLOAD_LIMIT + MULTIPART_OVERHEAD,
+    )
+    app.include_router(
+        mcp.router,
+        max_body_size=min(settings.max_upload_mb * MIB * 4 // 3 + MULTIPART_OVERHEAD, MCP_MAX_BODY_LIMIT),
     )
     # Paths no route claims fall through to the exported UI, on the same port (docs/10 §10).
     webui.install(app, settings)

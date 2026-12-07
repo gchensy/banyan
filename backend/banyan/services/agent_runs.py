@@ -93,6 +93,7 @@ _TEXT_BODY_KEYS = frozenset(
         "html",
         "text",
         "thread",
+        "content_base64",
     }
 )
 

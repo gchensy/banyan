@@ -30,9 +30,9 @@ flowchart LR
 
 | 传输 | 地址 | 适用 |
 | --- | --- | --- |
-| stdio | `banyan mcp`，令牌从环境变量 `BANYAN_TOKEN` 读取 | 本机 agent：Claude Code、Codex、Hermes、ZCode |
+| stdio | `banyan mcp`，令牌从环境变量 `BANYAN_TOKEN` 读取（缺失时退出码 `2`；绝不提供 `--token` 参数；日志全部写 `stderr`，`stdout` 保持纯 JSON-RPC） | 本机 agent：Claude Code、Codex、Hermes、ZCode |
 | stdio（Docker） | `docker exec -i -e BANYAN_TOKEN banyan banyan mcp` | 宿主机上的 agent 连容器里的实例 |
-| Streamable HTTP | `http://127.0.0.1:8010/mcp` | 远程或容器内的 agent；远程访问经 SSH 隧道或带 HTTPS 的反向代理，**不要直接暴露到公网** |
+| Streamable HTTP | `http://127.0.0.1:8010/mcp`（仅认 `Authorization: Bearer <token>`，永不接受 Cookie 或桌面启动凭据；所有方法校验 `Origin`；支持 `Mcp-Session-Id` 会话生命周期，`DELETE /mcp` 销毁会话，`GET /mcp` 返回 `405`；受 `BANYAN_MCP_HTTP_ENABLED` 开关控制） | 远程或容器内的 agent；远程访问经 SSH 隧道或带 HTTPS 的反向代理，**不要直接暴露到公网** |
 
 令牌不放在命令行参数里，因为命令行会出现在进程列表中。令牌在"设置 → API 令牌"创建，只显示一次，库中只存哈希。`scopes`（实际权限还要和令牌所属用户的角色取交集，见 [03 §8](03-数据模型.md#8-多用户与权限)）：
 
@@ -60,7 +60,7 @@ flowchart LR
 | 内容 | `create_content` · `update_content` | write | 是 | 从母稿 / 选题创建内容；修改母稿 |
 | 内容 | `write_variant` | write | 是 | 写入某平台变体并自动校验。必须带读到的 `expected_version`，对不上返回 `VERSION_CONFLICT`，不会覆盖人刚改过的内容 |
 | 内容 | `validate_variant` | read | 否 | 只跑校验 |
-| 发布 | `prepare_publish` | write | 是 | 创建任务并预填，停在 `ready` |
+| 发布 | `prepare_publish` | write | 是 | 创建任务并立即触发到期目标预填，停在 `ready` / `awaiting_manual` / `filling`（绝不提交） |
 | 发布 | `confirm_publish` | **publish** | 是 | 提交；默认拒绝，需 `allow_agent_submit`，受 §4 约束 |
 | 发布 | `cancel_publish` · `retry_publish` | write | 是 | 取消目标；重试 `failed` 的目标（重新预填，之后仍要确认） |
 | 发布 | `reschedule_publish` | write | 是 | 改任务或目标的 `scheduled_at`（只对还没开始预填的目标生效） |
@@ -73,7 +73,7 @@ flowchart LR
 | 数据 | `list_reports` · `get_report` | read | 否 | 周报 |
 | 数据 | `generate_report` | write | 是 | 立即生成本周周报 |
 | 素材 | `list_materials` · `get_material` · `list_tagsets` · `list_hooks` | read | 否 | `list_tagsets` / `list_hooks` 复用 `services/materials.py` 按 `kind = tagset / hook` 读取文本素材 |
-| 素材 | `upload_material` · `update_material` | write | 是 | 本地路径上传或写入文本素材；修改标题、标签、版权 |
+| 素材 | `upload_material` · `update_material` | write | 是 | 写入文本素材、`content_base64` 上传（HTTP / stdio 均支持），或本机 `file_path` 上传（**仅限本机 `stdio` 传输**，HTTP 传 `file_path` 一律 `FORBIDDEN` 以防服务端文件读取）；修改标题、标签、版权 |
 | 选题 / 对标 | `list_ideas` · `add_idea` · `update_idea` | read / write | 写入时是 | |
 | 选题 / 对标 | `list_bookmarks` · `add_bookmark` · `update_bookmark` | read / write | 写入时是 | `update_bookmark` 用于填拆解（`hook` / `structure` / `takeaway`） |
 | 系统 | `check_channel_health` | read | 否 | 读取通道最近一次健康检查的结果（不触发检查；触发检查是 admin 的 REST 操作 `POST /channels/{id}/check`） |
@@ -105,8 +105,9 @@ flowchart LR
 
 | `code` | 含义 | agent 该怎么办 |
 | --- | --- | --- |
-| `VALIDATION_FAILED` | 变体校验不通过，`details` 带问题列表 | 改稿后重试 |
-| `CONFIRM_REQUIRED` | 没有 `publish` scope、token 未开启 `allow_agent_submit`，或未带 `confirmed = true` | 告诉用户去界面确认 |
+| `VALIDATION_FAILED` | 变体校验不通过或工具入参不合法，`details` 带问题列表 | 改稿或修正参数后重试 |
+| `FORBIDDEN` | 缺少对应 scope（`read` / `write` / `publish`），或在 HTTP 传输上尝试 `file_path` 上传 | 检查令牌 scope 或改用合规入参 |
+| `CONFIRM_REQUIRED` | token 未开启 `allow_agent_submit`，或未带 `confirmed = true` | 告诉用户去界面确认 |
 | `HIGH_RISK_REQUIRES_UI` | 高风险平台只能由人在界面提交（REST 与 MCP 同样适用） | 停下，告知用户 |
 | `HUMAN_ONLY` | 该操作只接受人的会话：审批变体、创建 / 修改 stdio 类 MCP 通道、配对浏览器扩展、创建 token、开启 `allow_agent_submit`、勾选自动提交、核实结果未知的目标、手动通道回填已发出（§4.1） | 停下，告知用户去界面操作 |
 | `STALE_PAYLOAD` | 目标预填之后内容已变，确认作废 | 等变体重新人审、重新预填，再等人确认 |
