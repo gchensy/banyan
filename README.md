@@ -69,6 +69,7 @@ FastAPI · Pydantic v2 · SQLAlchemy 2 · SQLite (default) or PostgreSQL · Next
 ## Documentation
 
 Start at [`docs/README.md`](docs/README.md).
+For MCP client setup (Claude Code, Codex, Hermes, OpenClaw, Docker) and the bundled `banyan-ops` agent skill, see [`skills/banyan-ops/README.md`](skills/banyan-ops/README.md).
 
 ## License
 
