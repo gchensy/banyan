@@ -160,11 +160,19 @@ export function apiUpload<T>(
   });
 }
 
-/** `?a=1&b=x` from the values that are set; empty strings, null and undefined are left out. */
-export function searchParams(values: Record<string, string | number | boolean | null | undefined>): string {
+/** `?a=1&b=x` from the values that are set; empty strings, null and undefined are left out. Arrays repeat the key. */
+export function searchParams(
+  values: Record<string, string | number | boolean | readonly string[] | null | undefined>,
+): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(values)) {
     if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== "") params.append(name, item);
+      }
+      continue;
+    }
     params.set(name, String(value));
   }
   const text = params.toString();
@@ -222,5 +230,6 @@ function detailVars(details: unknown): Record<string, string | number> {
   }
   if (typeof vars.max_bytes === "number") vars.max_mb = Math.round(vars.max_bytes / (1024 * 1024));
   if (typeof vars.retry_after === "number") vars.minutes = Math.max(1, Math.ceil(vars.retry_after / 60));
+  if (typeof vars.retry_after_s === "number") vars.minutes = Math.max(1, Math.ceil(vars.retry_after_s / 60));
   return vars;
 }

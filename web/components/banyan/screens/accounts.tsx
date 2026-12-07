@@ -3,9 +3,12 @@
 import {
   RiAddLine,
   RiAlertFill,
+  RiBarChartBoxLine,
   RiDeleteBinLine,
+  RiDownloadCloud2Line,
   RiExternalLinkLine,
   RiKey2Line,
+  RiLineChartLine,
   RiLoader4Line,
   RiMore2Fill,
   RiPauseCircleLine,
@@ -14,6 +17,7 @@ import {
   RiPlugLine,
   RiPulseLine,
   RiStarLine,
+  RiUploadCloud2Line,
   RiUserAddLine,
 } from "@remixicon/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,7 +26,7 @@ import { useMemo, useState } from "react";
 import { Avatar } from "@/components/base/avatar/avatar";
 import { Badge } from "@/components/base/badges/badge";
 import { Chip } from "@/components/base/badges/chip";
-import { Button } from "@/components/base/buttons/button";
+import { Button, ButtonLink } from "@/components/base/buttons/button";
 import {
   Dropdown,
   DropdownDivider,
@@ -49,9 +53,16 @@ import {
 import { cx } from "@/utils/cx";
 
 import { AccountForm } from "../account-form";
+import {
+  AccountCollectButton,
+  AccountCollectFeedback,
+  canCollectAccount,
+  useAccountCollect,
+} from "../accounts/account-collect-control";
 import { AccountCredentialsModal, credentialExpiryState } from "../accounts/account-credentials-modal";
+import { AccountSnapshotsModal } from "../accounts/account-snapshots-modal";
 import { channelDisplayName } from "../channels/labels";
-import { AppLink } from "../link";
+import { AppLink, appLink, navigate } from "../link";
 import { PageHeader, Panel } from "../page";
 import { PlatformMark } from "../platform-mark";
 import { ConfirmDelete } from "../ui/confirm";
@@ -73,6 +84,7 @@ export function AccountsScreen() {
   const links = useAllAccountChannels(accounts.data);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const [credentialsAccountId, setCredentialsAccountId] = useState<string | null>(null);
+  const [snapshotsAccountId, setSnapshotsAccountId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Account | null>(null);
   const client = useQueryClient();
   const notify = useNotice();
@@ -80,6 +92,10 @@ export function AccountsScreen() {
   const credentialsAccount = useMemo(
     () => (credentialsAccountId ? (accounts.data ?? []).find((a) => a.id === credentialsAccountId) ?? null : null),
     [accounts.data, credentialsAccountId],
+  );
+  const snapshotsAccount = useMemo(
+    () => (snapshotsAccountId ? (accounts.data ?? []).find((a) => a.id === snapshotsAccountId) ?? null : null),
+    [accounts.data, snapshotsAccountId],
   );
 
   const expiredCount = useMemo(
@@ -107,16 +123,24 @@ export function AccountsScreen() {
       }));
   }, [accounts.data, platforms.data]);
 
-  const addButton = (
-    // The form's platform list comes from the registry, so it opens once that has loaded.
-    <Button size="small" leadingIcon={RiAddLine} disabled={!platforms.data} onClick={() => setEditing("new")}>
-      {t("accounts.add")}
-    </Button>
+  const headerActions = (
+    <>
+      <ButtonLink size="small" variant="secondary" leadingIcon={RiLineChartLine} {...appLink("/analytics")}>
+        {t("accounts.analyticsLink")}
+      </ButtonLink>
+      <ButtonLink size="small" variant="secondary" leadingIcon={RiUploadCloud2Line} {...appLink("/analytics/imports")}>
+        {t("accounts.importCsvLink")}
+      </ButtonLink>
+      {/* The form's platform list comes from the registry, so it opens once that has loaded. */}
+      <Button size="small" leadingIcon={RiAddLine} disabled={!platforms.data} onClick={() => setEditing("new")}>
+        {t("accounts.add")}
+      </Button>
+    </>
   );
 
   return (
     <>
-      <PageHeader title={t("accounts.title")} subtitle={t("accounts.subtitle")} actions={addButton} />
+      <PageHeader title={t("accounts.title")} subtitle={t("accounts.subtitle")} actions={headerActions} />
 
       {expiredCount > 0 && (
         <div
@@ -184,6 +208,7 @@ export function AccountsScreen() {
             linksByAccount={links.byAccount}
             onEdit={setEditing}
             onCredentials={(account) => setCredentialsAccountId(account.id)}
+            onSnapshots={(account) => setSnapshotsAccountId(account.id)}
             onDelete={setDeleting}
           />
         ))
@@ -199,6 +224,10 @@ export function AccountsScreen() {
 
       {credentialsAccount && (
         <AccountCredentialsModal account={credentialsAccount} onClose={() => setCredentialsAccountId(null)} />
+      )}
+
+      {snapshotsAccount && (
+        <AccountSnapshotsModal account={snapshotsAccount} onClose={() => setSnapshotsAccountId(null)} />
       )}
 
       <ConfirmDelete
@@ -227,6 +256,7 @@ function PlatformGroup({
   linksByAccount,
   onEdit,
   onCredentials,
+  onSnapshots,
   onDelete,
 }: {
   code: string;
@@ -235,6 +265,7 @@ function PlatformGroup({
   linksByAccount: ReadonlyMap<string, readonly AccountChannel[]>;
   onEdit: (account: Account) => void;
   onCredentials: (account: Account) => void;
+  onSnapshots: (account: Account) => void;
   onDelete: (account: Account) => void;
 }) {
   const { t, locale } = useI18n();
@@ -256,6 +287,7 @@ function PlatformGroup({
             accountLinks={linksByAccount.get(account.id) ?? []}
             onEdit={onEdit}
             onCredentials={onCredentials}
+            onSnapshots={onSnapshots}
             onDelete={onDelete}
           />
         ))}
@@ -272,17 +304,20 @@ function AccountRow({
   accountLinks,
   onEdit,
   onCredentials,
+  onSnapshots,
   onDelete,
 }: {
   account: Account;
   accountLinks: readonly AccountChannel[];
   onEdit: (account: Account) => void;
   onCredentials: (account: Account) => void;
+  onSnapshots: (account: Account) => void;
   onDelete: (account: Account) => void;
 }) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const notify = useNotice();
+  const collect = useAccountCollect(account);
   const [menuOpen, setMenuOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -299,6 +334,7 @@ function AccountRow({
   const hasApiLink = accountLinks.some((link) => link.channel.kind === "api");
   const isApiCapable = account.platform_code === "x" || hasApiLink || account.has_credentials;
   const canCheckHealth = !disabled && (hasEnabledAutoChannel || (account.platform_code === "x" && account.has_credentials));
+  const canCollect = canCollectAccount(account, accountLinks);
 
   const expiryState = credentialExpiryState(account.credential_expires_at);
   const authMode = account.credential_meta?.auth_mode;
@@ -396,7 +432,12 @@ function AccountRow({
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="truncate text-body-semibold text-text-primary">{account.display_name}</span>
+            <AppLink
+              href={`/accounts/${encodeURIComponent(account.id)}`}
+              className="truncate rounded-sm text-body-semibold text-text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+            >
+              {account.display_name}
+            </AppLink>
             {account.handle && (
               <span className="truncate text-body-2-regular text-text-tertiary">
                 @{account.handle.replace(/^@/, "")}
@@ -469,6 +510,20 @@ function AccountRow({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {canCollect && (
+            <AccountCollectButton
+              collecting={collect.collecting}
+              onCollect={() => void collect.collectNow(false)}
+            />
+          )}
+          <Button
+            size="small"
+            variant="secondary"
+            leadingIcon={RiBarChartBoxLine}
+            onClick={() => onSnapshots(account)}
+          >
+            {t("accounts.snapshots.button")}
+          </Button>
           {isApiCapable && (
             <Button
               size="small"
@@ -498,6 +553,35 @@ function AccountRow({
               <RiMore2Fill className="size-4" aria-hidden />
             </DropdownTrigger>
             <DropdownPopover aria-label={t("accounts.actions", { name: account.display_name })} placement="bottom end">
+              <DropdownItem
+                onSelect={() => {
+                  setMenuOpen(false);
+                  navigate(`/accounts/${encodeURIComponent(account.id)}`);
+                }}
+              >
+                <RiLineChartLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+                {t("accounts.viewDetail")}
+              </DropdownItem>
+              <DropdownItem
+                onSelect={() => {
+                  setMenuOpen(false);
+                  onSnapshots(account);
+                }}
+              >
+                <RiBarChartBoxLine className="size-5 text-foreground-icon-secondary" aria-hidden />
+                {t("accounts.snapshots.button")}
+              </DropdownItem>
+              {canCollect && (
+                <DropdownItem
+                  onSelect={() => {
+                    setMenuOpen(false);
+                    void collect.collectNow(false);
+                  }}
+                >
+                  <RiDownloadCloud2Line className="size-5 text-foreground-icon-secondary" aria-hidden />
+                  {t("accounts.collect.button")}
+                </DropdownItem>
+              )}
               <DropdownItem
                 onSelect={() => {
                   setMenuOpen(false);
@@ -589,6 +673,14 @@ function AccountRow({
           {checkError}
         </p>
       )}
+
+      <AccountCollectFeedback
+        cooldown={collect.cooldown}
+        error={collect.collectError}
+        collecting={collect.collecting}
+        onForceCollect={() => void collect.collectNow(true)}
+        onDismissCooldown={collect.dismissCooldown}
+      />
 
       {error && (
         <p role="alert" className="text-caption-1-medium text-text-error-primary">

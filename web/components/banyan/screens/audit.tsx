@@ -776,6 +776,11 @@ function useDescribe(lookup: Lookup) {
       return { name: typeLabel, sub: person ? `@${person.username}` : short(id) };
     }
     if (type === "api_token") return { name: typeLabel, sub: lookup.tokens.get(id)?.name ?? short(id) };
+    if (type === "account") return { name: typeLabel, sub: short(id), href: `/accounts/${encodeURIComponent(id)}` };
+    if (type === "metric_import") {
+      const fileName = typeof meta.file_name === "string" && meta.file_name ? meta.file_name : short(id);
+      return { name: typeLabel, sub: fileName, href: "/analytics/imports" };
+    }
     if (type === "content") return { name: typeLabel, sub: short(id), href: `/contents/${id}` };
     if (type === "publish_job") return { name: typeLabel, sub: short(id), href: `/publish/${id}` };
     if (type === "content_variant") {
@@ -849,9 +854,25 @@ function useDescribe(lookup: Lookup) {
           ? "channels.kind"
           : entry.target_type === "account"
             ? "accounts.credentials.kind"
-            : "materials.kind";
+            : entry.target_type === "metric_import"
+              ? "imports.kind"
+              : "materials.kind";
       out.push(labelOr(t, `${prefix}.${meta.kind}`, meta.kind));
     }
+    if (typeof meta.captured_on === "string" && meta.captured_on) {
+      out.push(t("audit.meta.capturedOn", { date: meta.captured_on }));
+    }
+    if (
+      typeof meta.source === "string" &&
+      (meta.source === "api" || meta.source === "mcp" || meta.source === "import" || meta.source === "manual")
+    ) {
+      out.push(t("audit.meta.source", { source: t(`metrics.source.${meta.source}`) }));
+    }
+    if (typeof meta.rows_created === "number") out.push(t("audit.meta.rowsCreated", { count: meta.rows_created }));
+    if (typeof meta.rows_updated === "number" && meta.rows_updated > 0) {
+      out.push(t("audit.meta.rowsUpdated", { count: meta.rows_updated }));
+    }
+    if (typeof meta.rows_deleted === "number") out.push(t("audit.meta.rowsDeleted", { count: meta.rows_deleted }));
     if (Array.isArray(meta.fields)) {
       const names = meta.fields.map((field) => labelOr(t, `fields.${String(field)}`, String(field)));
       out.push(t("audit.meta.fields", { fields: names.join(t("common.listSeparator")) }));
@@ -893,7 +914,10 @@ function AuditRow({ entry, lookup }: { entry: AuditLog; lookup: Lookup }) {
   const details = describe.details(entry);
   const jobId = auditJobId(entry);
   const via = typeof entry.meta.via === "string" ? VIA[entry.meta.via] : undefined;
-  const isErrorAction = entry.action === "auth.login_failed" || entry.action === "publish.failed";
+  const isErrorAction =
+    entry.action === "auth.login_failed" ||
+    entry.action === "publish.failed" ||
+    entry.action === "metrics.account_collect_failed";
   return (
     <TableRow id={entry.id} className="cursor-pointer hover:bg-background-secondary-hover">
       <TableCell>
