@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  RiBarChart2Line,
+  RiFileChartLine,
   RiLineChartLine,
   RiUploadCloud2Line,
   RiUserAddLine,
@@ -46,39 +48,48 @@ function daysBetween(since: string, until: string): number {
   return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86_400_000);
 }
 
-/** Shared top tab bar connecting Account Growth Analytics (`/analytics`) and CSV Imports (`/analytics/imports`). */
-export function AnalyticsSubNav({ active }: { active: "accounts" | "imports" }) {
+/** Shared top tab bar connecting Account Growth, History Analytics, CSV Imports, and Weekly Reports. */
+export function AnalyticsSubNav({ active }: { active: "accounts" | "history" | "imports" | "reports" }) {
   const { t } = useI18n();
+  const tabClass = (isActive: boolean) =>
+    cx(
+      "inline-flex items-center gap-1.5 rounded-2lg px-3 py-1.5 text-body-2-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+      isActive
+        ? "bg-background-primary-default text-text-primary shadow-xs"
+        : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
+    );
   return (
     <nav
       aria-label={t("accountAnalytics.tabs.navAria")}
       className="flex flex-wrap items-center gap-1.5 px-1"
     >
-      <AppLink
-        href="/analytics"
-        aria-current={active === "accounts" ? "page" : undefined}
-        className={cx(
-          "inline-flex items-center gap-1.5 rounded-2lg px-3 py-1.5 text-body-2-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-          active === "accounts"
-            ? "bg-background-primary-default text-text-primary shadow-xs"
-            : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
-        )}
-      >
+      <AppLink href="/analytics" aria-current={active === "accounts" ? "page" : undefined} className={tabClass(active === "accounts")}>
         <RiLineChartLine className="size-4" aria-hidden />
         {t("accountAnalytics.tabs.accounts")}
       </AppLink>
       <AppLink
+        href="/analytics/history"
+        aria-current={active === "history" ? "page" : undefined}
+        className={tabClass(active === "history")}
+      >
+        <RiBarChart2Line className="size-4" aria-hidden />
+        {t("accountAnalytics.tabs.history")}
+      </AppLink>
+      <AppLink
         href="/analytics/imports"
         aria-current={active === "imports" ? "page" : undefined}
-        className={cx(
-          "inline-flex items-center gap-1.5 rounded-2lg px-3 py-1.5 text-body-2-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-          active === "imports"
-            ? "bg-background-primary-default text-text-primary shadow-xs"
-            : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
-        )}
+        className={tabClass(active === "imports")}
       >
         <RiUploadCloud2Line className="size-4" aria-hidden />
         {t("accountAnalytics.tabs.imports")}
+      </AppLink>
+      <AppLink
+        href="/reports"
+        aria-current={active === "reports" ? "page" : undefined}
+        className={tabClass(active === "reports")}
+      >
+        <RiFileChartLine className="size-4" aria-hidden />
+        {t("accountAnalytics.tabs.reports")}
       </AppLink>
     </nav>
   );

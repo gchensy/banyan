@@ -180,6 +180,54 @@ export function searchParams(
 }
 
 /**
+ * Download an authenticated file (e.g. weekly report Markdown or analytics CSV) via fetch + Blob
+ * with `credentials: "include"`, so cookies work cleanly in both Web and Electron Desktop without
+ * navigating the document away on error.
+ */
+export async function apiDownload(
+  path: string,
+  fallbackFilename: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "GET",
+      credentials: "include",
+      signal,
+    });
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
+    throw new ApiError(0, "NETWORK", "Network error");
+  }
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const error = parseError(response.status, response.statusText, payload);
+    if (error.code === "UNAUTHENTICATED") unauthenticatedListeners.forEach((listener) => listener());
+    throw error;
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="([^"]+)"/i) ?? disposition.match(/filename=([^;\s]+)/i);
+  const rawName = (match?.[1] ? match[1].trim() : "").replace(/^["']|["']$/g, "");
+  const filename = rawName && !/[\\/]/.test(rawName) ? rawName : fallbackFilename;
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  return filename;
+}
+
+/**
  * Same-origin URL of a stored file, for `<img>`, `<video>` and download links. The session cookie
  * goes along like on any same-origin request, so there is no public link (docs/09 §4).
  */

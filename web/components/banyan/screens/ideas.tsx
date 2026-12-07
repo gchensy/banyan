@@ -8,6 +8,7 @@ import {
   RiFileAddLine,
   RiFileTextLine,
   RiLightbulbLine,
+  RiMagicLine,
   RiMore2Fill,
   RiPencilLine,
   RiSearchLine,
@@ -41,6 +42,7 @@ import { CreateContent } from "../contents/create-content";
 import { ContentStatusChip } from "../contents/labels";
 import { IdeaForm } from "../ideas/idea-form";
 import { IDEA_STATUS, ScoreChip } from "../ideas/labels";
+import { TopicSuggestionsModal } from "../ideas/topic-suggestions-modal";
 import { AppLink } from "../link";
 import { PageHeader } from "../page";
 import { useNotice } from "../ui/notice";
@@ -64,6 +66,7 @@ export function IdeasScreen() {
   const [showDropped, setShowDropped] = useState(false);
   const [editing, setEditing] = useState<{ idea: Idea | null; status: IdeaStatus } | null>(null);
   const [converting, setConverting] = useState<Idea | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
   const [over, setOver] = useState<IdeaStatus | null>(null);
   const filter: IdeaFilter = { status: null, q: useDebounced(q.trim()), topic: useDebounced(topic.trim().replace(/^#+/, "")) };
   const ideas = useIdeas(filter);
@@ -112,9 +115,14 @@ export function IdeasScreen() {
         title={t("ideas.title")}
         subtitle={t("ideas.subtitle")}
         actions={
-          <Button size="small" leadingIcon={RiAddLine} onClick={() => setEditing({ idea: null, status: "inbox" })}>
-            {t("ideas.add")}
-          </Button>
+          <>
+            <Button size="small" variant="secondary" leadingIcon={RiMagicLine} onClick={() => setSuggestOpen(true)}>
+              {t("topicSuggestions.trigger")}
+            </Button>
+            <Button size="small" leadingIcon={RiAddLine} onClick={() => setEditing({ idea: null, status: "inbox" })}>
+              {t("ideas.add")}
+            </Button>
+          </>
         }
       />
       <section aria-label={t("materials.filters")} className="flex flex-wrap items-center gap-3 px-1">
@@ -244,6 +252,7 @@ export function IdeasScreen() {
       {converting && platforms.data && (
         <CreateContent platforms={platforms.data} idea={converting} onClose={() => setConverting(null)} />
       )}
+      {suggestOpen && <TopicSuggestionsModal isOpen onClose={() => setSuggestOpen(false)} />}
     </>
   );
 }

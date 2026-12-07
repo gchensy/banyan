@@ -783,6 +783,10 @@ function useDescribe(lookup: Lookup) {
     }
     if (type === "content") return { name: typeLabel, sub: short(id), href: `/contents/${id}` };
     if (type === "publish_job") return { name: typeLabel, sub: short(id), href: `/publish/${id}` };
+    if (type === "report") {
+      const periodStart = typeof meta.period_start === "string" && meta.period_start ? meta.period_start : short(id);
+      return { name: typeLabel, sub: periodStart, href: `/reports/${encodeURIComponent(id)}` };
+    }
     if (type === "content_variant") {
       const content = typeof meta.content_id === "string" ? meta.content_id : null;
       const code = typeof meta.platform === "string" ? meta.platform : null;
@@ -873,6 +877,21 @@ function useDescribe(lookup: Lookup) {
       out.push(t("audit.meta.rowsUpdated", { count: meta.rows_updated }));
     }
     if (typeof meta.rows_deleted === "number") out.push(t("audit.meta.rowsDeleted", { count: meta.rows_deleted }));
+    if (typeof meta.topic === "string" && meta.topic) {
+      out.push(t("audit.meta.topic", { topic: meta.topic }));
+    }
+    if (typeof meta.er_lift === "number") {
+      out.push(t("audit.meta.erLift", { ratio: meta.er_lift.toFixed(2) }));
+    }
+    if (typeof meta.period_start === "string" && typeof meta.period_end === "string") {
+      out.push(t("audit.meta.reportPeriod", { start: meta.period_start, end: meta.period_end }));
+    }
+    if (typeof meta.published_count === "number") {
+      out.push(t("audit.meta.publishedCount", { count: meta.published_count }));
+    }
+    if (meta.trigger === "manual" || meta.trigger === "scheduled") {
+      out.push(t(`audit.meta.trigger.${meta.trigger}`));
+    }
     if (Array.isArray(meta.fields)) {
       const names = meta.fields.map((field) => labelOr(t, `fields.${String(field)}`, String(field)));
       out.push(t("audit.meta.fields", { fields: names.join(t("common.listSeparator")) }));
