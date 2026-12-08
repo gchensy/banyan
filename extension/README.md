@@ -4,7 +4,13 @@ The Banyan Chromium MV3 browser extension (Chrome / Edge): it prefills a platfor
 your own logged-in browser and **never clicks publish** — you review and click publish yourself
 (`docs/05-内容与同步发布.md` §5.2, API contract in `docs/09-API设计.md` §2).
 
-## Build and load unpacked
+## Install or build
+
+### Option A: Download prebuilt zip (recommended)
+
+Download `Banyan-<version>-extension.zip` from [GitHub Releases](https://github.com/gchensy/banyan/releases) and extract it (`manifest.json` is at the archive root, ready for both unpacked loading and Web Store submission). `.github/workflows/extension.yml` builds, tests, and attaches this zip automatically whenever a `v*` tag is pushed.
+
+### Option B: Build from source
 
 ```bash
 cd extension
@@ -12,10 +18,10 @@ pnpm install
 pnpm build       # bundles MV3 assets into extension/dist/
 ```
 
-Load in Chrome or Edge:
+### Load in Chrome or Edge
 
 1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select `extension/dist/`.
+2. Click **Load unpacked** and select the extracted folder (or `extension/dist/`).
 3. In Banyan (**Settings → Channels**), create a browser-extension channel to get a one-time pairing
    code (e.g. `K7QM-2XPA`, valid 15 minutes).
 4. Click the Banyan extension toolbar icon, enter your Banyan server URL (e.g.

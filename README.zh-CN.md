@@ -9,9 +9,11 @@
 *账号管理 · 一稿多发编辑器 · 先填后发 · 五维度数据分析 · 素材库 · 双向 MCP*
 
 <p>
+  <a href="https://github.com/gchensy/banyan/releases/latest"><img src="https://img.shields.io/github/v/release/gchensy/banyan?display_name=tag" alt="Latest Release" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/ci.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/desktop.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/desktop.yml/badge.svg" alt="Desktop" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/extension.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/extension.yml/badge.svg" alt="Extension" /></a>
+  <a href="https://github.com/gchensy/banyan/actions/workflows/docker.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/docker.yml/badge.svg" alt="Docker" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-3.11+-3776AB.svg" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/MCP-42%20工具%20%C2%B7%205%20资源-6366f1.svg" alt="MCP 42 工具" />
@@ -226,15 +228,14 @@ flowchart LR
 ### 方式一：Docker 一行启动（推荐）
 
 ```bash
-# 在官方预构建镜像发布到 ghcr.io 前，先从本仓库构建：
-docker build -t banyan .
-
-# 单进程单卷启动；加密密钥在首次启动时自动生成并保存在 /data 卷内
+# 单进程单卷启动（多架构 linux/amd64 + linux/arm64）；加密密钥首次启动自动生成并保存在 /data 卷内
 docker run -d --name banyan \
   -p 127.0.0.1:8010:8010 \
   -v banyan-data:/data \
-  banyan
+  ghcr.io/gchensy/banyan:latest
 ```
+
+*（如需本地构建，可先运行 `docker build -t banyan .`，再将镜像名替换为 `banyan`。）*
 
 浏览器打开 **`http://127.0.0.1:8010`**，从 `docker logs banyan` 中查看一次性初始化码，即可创建管理员账号。
 
@@ -243,7 +244,7 @@ docker run -d --name banyan \
 
 ```bash
 # 向空数据卷写入演示账号、35 天粉丝增长、多平台内容、选题、素材与对标数据
-docker run --rm -v banyan-data:/data -e BANYAN_DEMO_PASSWORD="ChangeMeDemo123!" banyan seed-demo
+docker run --rm -v banyan-data:/data -e BANYAN_DEMO_PASSWORD="ChangeMeDemo123!" ghcr.io/gchensy/banyan:latest seed-demo
 ```
 
 随后启动容器，使用 **`demo`**（管理员）或 **`demo2`**（协作者）登录即可体验全部页面。
@@ -256,7 +257,7 @@ docker run --rm -v banyan-data:/data -e BANYAN_DEMO_PASSWORD="ChangeMeDemo123!" 
 ```yaml
 services:
   app:
-    image: banyan # 镜像发布后可替换为 ghcr.io/gchensy/banyan:latest
+    image: ghcr.io/gchensy/banyan:latest
     ports:
       - "127.0.0.1:8010:8010"
     volumes:
@@ -313,8 +314,8 @@ BANYAN_WEB_DIR=../web/out BANYAN_DATA_DIR=.preview-data uv run banyan serve
 
 ### 方式三：桌面客户端与浏览器扩展
 
-- **桌面客户端（macOS / Windows / Linux）：** 运行 `scripts/build-desktop.sh` 打包本地安装包，或在开发态执行 `cd desktop && pnpm install && pnpm start`。详见 [`desktop/README.md`](desktop/README.md)。
-- **浏览器扩展（Chrome / Edge MV3）：** 运行 `cd extension && pnpm install && pnpm build` 生成 `extension/dist/`，在 `chrome://extensions` 中加载已解压扩展，再到 Banyan 的 **设置 → 通道** 完成一键配对。详见 [`extension/README.md`](extension/README.md)。
+- **桌面客户端（macOS / Windows / Linux）：** 直接从 [GitHub Releases](https://github.com/gchensy/banyan/releases) 下载对应平台安装包（`.dmg` / `.exe` / `.AppImage` / `.deb`），或运行 `scripts/build-desktop.sh` 本地打包（开发态执行 `cd desktop && pnpm install && pnpm start`）。未签名版本首次打开方法详见 [`desktop/README.md`](desktop/README.md)。
+- **浏览器扩展（Chrome / Edge MV3）：** 从 [GitHub Releases](https://github.com/gchensy/banyan/releases) 下载 `Banyan-*-extension.zip` 解压（或执行 `cd extension && pnpm install && pnpm build` 生成 `extension/dist/`），在 `chrome://extensions` 中加载已解压扩展，再到 Banyan 的 **设置 → 通道** 完成一键配对。详见 [`extension/README.md`](extension/README.md)。
 
 ---
 

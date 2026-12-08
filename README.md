@@ -9,9 +9,11 @@
 *Accounts · Multi-Platform Editor · Fill-Then-Confirm Publishing · Analytics · Materials · Bidirectional MCP*
 
 <p>
+  <a href="https://github.com/gchensy/banyan/releases/latest"><img src="https://img.shields.io/github/v/release/gchensy/banyan?display_name=tag" alt="Latest Release" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/ci.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/desktop.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/desktop.yml/badge.svg" alt="Desktop" /></a>
   <a href="https://github.com/gchensy/banyan/actions/workflows/extension.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/extension.yml/badge.svg" alt="Extension" /></a>
+  <a href="https://github.com/gchensy/banyan/actions/workflows/docker.yml"><img src="https://github.com/gchensy/banyan/actions/workflows/docker.yml/badge.svg" alt="Docker" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-3.11+-3776AB.svg" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/MCP-42%20tools%20%C2%B7%205%20resources-6366f1.svg" alt="MCP 42 tools" />
@@ -226,15 +228,15 @@ Choose any of the three deployment shapes — they share the exact same backend,
 ### Option 1: Docker (Fastest)
 
 ```bash
-# Build from this repository (until prebuilt images are published to ghcr.io)
-docker build -t banyan .
-
-# Run one container with a named volume — keys are generated on first start and persisted in /data
+# Run one container with a named volume (multi-arch linux/amd64 + linux/arm64)
+# Keys are generated on first start and persisted in /data
 docker run -d --name banyan \
   -p 127.0.0.1:8010:8010 \
   -v banyan-data:/data \
-  banyan
+  ghcr.io/gchensy/banyan:latest
 ```
+
+*(Prefer building locally? Run `docker build -t banyan .` and replace the image name with `banyan`.)*
 
 Open **`http://127.0.0.1:8010`**, grab the one-time setup code from `docker logs banyan`, and create your administrator account.
 
@@ -243,7 +245,7 @@ Open **`http://127.0.0.1:8010`**, grab the one-time setup code from `docker logs
 
 ```bash
 # Seed demo accounts, 35-day follower snapshots, multi-platform contents, ideas, materials & bookmarks
-docker run --rm -v banyan-data:/data -e BANYAN_DEMO_PASSWORD="ChangeMeDemo123!" banyan seed-demo
+docker run --rm -v banyan-data:/data -e BANYAN_DEMO_PASSWORD="ChangeMeDemo123!" ghcr.io/gchensy/banyan:latest seed-demo
 ```
 
 Then start the container and sign in as **`demo`** (admin) or **`demo2`** (member).
@@ -256,7 +258,7 @@ Then start the container and sign in as **`demo`** (admin) or **`demo2`** (membe
 ```yaml
 services:
   app:
-    image: banyan # or ghcr.io/gchensy/banyan:latest once published
+    image: ghcr.io/gchensy/banyan:latest
     ports:
       - "127.0.0.1:8010:8010"
     volumes:
@@ -313,8 +315,8 @@ For frontend hot-reload development, run `cd web && pnpm dev` on `http://127.0.0
 
 ### Option 3: Desktop App & Browser Extension
 
-- **Desktop App (macOS / Windows / Linux):** Build local installers with `scripts/build-desktop.sh` or run in dev mode via `cd desktop && pnpm install && pnpm start`. See [`desktop/README.md`](desktop/README.md).
-- **Browser Extension (Chrome / Edge MV3):** Build unpacked assets with `cd extension && pnpm install && pnpm build`, load `extension/dist/` in `chrome://extensions`, and pair from **Settings → Channels**. See [`extension/README.md`](extension/README.md).
+- **Desktop App (macOS / Windows / Linux):** Download the prebuilt installer (`.dmg` / `.exe` / `.AppImage` / `.deb`) from [GitHub Releases](https://github.com/gchensy/banyan/releases), or build locally with `scripts/build-desktop.sh` (`cd desktop && pnpm install && pnpm start` for dev). See [`desktop/README.md`](desktop/README.md) for unsigned-build launch tips.
+- **Browser Extension (Chrome / Edge MV3):** Download `Banyan-*-extension.zip` from [GitHub Releases](https://github.com/gchensy/banyan/releases) and extract it (or build from source with `cd extension && pnpm install && pnpm build`), load the unpacked folder in `chrome://extensions`, and pair from **Settings → Channels**. See [`extension/README.md`](extension/README.md).
 
 ---
 

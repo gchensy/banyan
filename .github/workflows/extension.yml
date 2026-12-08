@@ -1,5 +1,7 @@
 name: Extension
 
+# Lint, type-check, test, and bundle the MV3 browser extension, and attach a ready-to-load
+# Banyan-<version>-extension.zip to the draft GitHub release when a v* tag is pushed.
 on:
   pull_request:
     paths:
@@ -10,22 +12,46 @@ on:
     paths:
       - "extension/**"
       - ".github/workflows/extension.yml"
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional Git tag to attach Banyan-<version>-extension.zip to its GitHub Release (e.g. v0.1.0)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: extension-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: extension-${{ github.event.pull_request.number || inputs.release_tag || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') && inputs.release_tag == '' }}
 
 jobs:
   extension:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      zip_name: ${{ steps.package.outputs.zip_name }}
     defaults:
       run:
         working-directory: extension
     steps:
+      - name: Validate release_tag input
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        working-directory: .
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Expected a semver tag like v0.1.0, got: $RELEASE_TAG" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || '' }}
 
       # Reads the pinned pnpm version from extension/package.json ("packageManager").
       - uses: pnpm/action-setup@v6
@@ -52,3 +78,66 @@ jobs:
 
       - name: Build MV3 bundle
         run: pnpm build
+
+      - name: Package MV3 zip
+        id: package
+        run: |
+          version="$(node -p 'require("./manifest.json").version')"
+          pkg_version="$(node -p 'require("./package.json").version')"
+          test "$version" = "$pkg_version" || {
+            echo "extension/manifest.json ($version) != extension/package.json ($pkg_version)" >&2
+            exit 1
+          }
+          zip_name="Banyan-${version}-extension.zip"
+          rm -f "$zip_name"
+          (cd dist && zip -r -X "../$zip_name" .)
+          unzip -l "$zip_name" | grep -qE '[[:space:]]manifest\.json$' || {
+            echo "manifest.json missing at zip root" >&2
+            exit 1
+          }
+          echo "Packaged $zip_name ($(du -h "$zip_name" | cut -f1))"
+          {
+            echo "version=$version"
+            echo "zip_name=$zip_name"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          name: extension-zip
+          path: extension/${{ steps.package.outputs.zip_name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    needs: extension
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: The tag matches the extension's version
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          VERSION: ${{ needs.extension.outputs.version }}
+        run: |
+          test "v$VERSION" = "$TAG" || {
+            echo "tag $TAG but extension/manifest.json says $VERSION" >&2
+            exit 1
+          }
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: extension-zip
+          path: release-assets
+
+      - name: Attach extension zip to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          ZIP_NAME: ${{ needs.extension.outputs.zip_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --draft --title "Banyan $TAG" --generate-notes \
+            || gh release view "$TAG" >/dev/null 2>&1
+          gh release upload "$TAG" "release-assets/$ZIP_NAME" --clobber

@@ -1,0 +1,238 @@
+name: Docker
+
+# Multi-arch image (linux/amd64 + linux/arm64) built and smoke-tested natively on each
+# architecture, then pushed as one manifest list to ghcr.io/<owner>/banyan on published
+# GitHub releases (docs/13 §3.5).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+      push_latest:
+        description: "Also update the :latest tag"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      ref: ${{ steps.meta.outputs.ref }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.commit.outputs.sha }}
+      image_name: ${{ steps.meta.outputs.image_name }}
+      push_latest: ${{ steps.meta.outputs.push_latest }}
+    steps:
+      - name: Resolve release target
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$RELEASE_TAG"
+            if [ "$RELEASE_PRERELEASE" = "true" ]; then
+              push_latest="false"
+            else
+              push_latest="true"
+            fi
+          else
+            tag="$INPUT_TAG"
+            push_latest="$INPUT_PUSH_LATEST"
+          fi
+
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Expected a semver tag like v0.1.0, got: $tag" >&2
+            exit 1
+          fi
+
+          # Never move :latest for pre-release suffixes like v0.2.0-rc.1 unless explicitly requested via dispatch.
+          if [ "$EVENT_NAME" = "release" ] && [[ "$tag" == *-* ]]; then
+            push_latest="false"
+          fi
+
+          image_name="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "tag=$tag"
+            echo "ref=refs/tags/$tag"
+            echo "version=${tag#v}"
+            echo "image_name=$image_name"
+            echo "push_latest=$push_latest"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.meta.outputs.ref }}
+
+      - name: Record tagged commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-amd64, platform: linux/amd64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image for smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: banyan:smoke
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=docker-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.title=Banyan
+            org.opencontainers.image.description=Self-hosted, agent-friendly social media manager
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.commit }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: Smoke test
+        run: scripts/docker-smoke.sh banyan:smoke
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image by digest
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=docker-${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.title=Banyan
+            org.opencontainers.image.description=Self-hosted, agent-friendly social media manager
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.commit }}
+            org.opencontainers.image.licenses=MIT
+          outputs: type=image,name=ghcr.io/${{ needs.prepare.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          digest="${DIGEST#sha256:}"
+          test -n "$digest"
+          touch "/tmp/digests/$digest"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.name }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch manifest and push tags
+        env:
+          IMAGE: ghcr.io/${{ needs.prepare.outputs.image_name }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          PUSH_LATEST: ${{ needs.prepare.outputs.push_latest }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          cd /tmp/digests
+          sources=()
+          for digest in *; do
+            sources+=("${IMAGE}@sha256:${digest}")
+          done
+          test "${#sources[@]}" -eq 2 || { echo "Expected 2 architecture digests, got ${#sources[@]}" >&2; exit 1; }
+
+          tag_args=(-t "${IMAGE}:${TAG}")
+          if [ "$PUSH_LATEST" = "true" ]; then
+            tag_args+=(-t "${IMAGE}:latest")
+          fi
+
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=Banyan" \
+            --annotation "index:org.opencontainers.image.description=Self-hosted, agent-friendly social media manager" \
+            --annotation "index:org.opencontainers.image.url=${REPO_URL}" \
+            --annotation "index:org.opencontainers.image.source=${REPO_URL}" \
+            --annotation "index:org.opencontainers.image.version=${VERSION}" \
+            --annotation "index:org.opencontainers.image.revision=${COMMIT}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            "${tag_args[@]}" \
+            "${sources[@]}"
+
+          {
+            echo "### Published Docker images"
+            echo ""
+            echo "- \`${IMAGE}:${TAG}\`"
+            if [ "$PUSH_LATEST" = "true" ]; then
+              echo "- \`${IMAGE}:latest\`"
+            fi
+            echo ""
+            echo '```'
+            docker buildx imagetools inspect "${IMAGE}:${TAG}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
