@@ -134,6 +134,7 @@ jobs:
       - name: Attach extension zip to release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           ZIP_NAME: ${{ needs.extension.outputs.zip_name }}
         run: |
