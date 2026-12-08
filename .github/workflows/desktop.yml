@@ -188,5 +188,7 @@ jobs:
         run: |
           shopt -s nullglob
           files=(installers/*/*.{dmg,zip,exe,AppImage,deb,blockmap} installers/installers-windows-x64/latest.yml installers/installers-linux-x64/latest-linux.yml latest-mac.yml)
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Banyan $GITHUB_REF_NAME" --generate-notes
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --draft --title "Banyan $GITHUB_REF_NAME" --generate-notes \
+            || gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
