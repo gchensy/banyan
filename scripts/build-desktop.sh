@@ -56,6 +56,10 @@ step "shell"
 cd "$ROOT/desktop"
 pnpm install --frozen-lockfile
 pnpm run build
+# Unset empty signing vars: CI exports unset secrets as "", and electron-builder on macOS treats a
+# defined-but-empty CSC_LINK as a file path (resolving "" to cwd and failing with "not a file").
+if [ -z "${CSC_LINK:-}" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+if [ -z "${WIN_CSC_LINK:-}" ]; then unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; fi
 args=(--publish never)
 case "$(uname -s)" in
   Darwin)
