@@ -1,7 +1,7 @@
 // Renders Desktop (app + tray) and Browser Extension icons from one canonical Banyan mark
 // (matching web/app/icon.svg) using Electron's Chromium: `pnpm exec electron scripts/icons.mjs`.
 // The generated PNGs are committed; rerun after changing the mark.
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,8 +41,12 @@ const template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 48 48">
   <path d="M34 34 V45 C34 49.5 37.5 52 42 52 H49 V45 C49 38.5 43.5 34 34 34 Z" fill="black"/>
 </svg>`;
 
+const linuxHicolorSizes = [16, 24, 32, 48, 64, 128, 256, 512];
+
 const icons = [
   ["build/icon.png", mark(6), 1024],
+  // Linux hicolor-icon-theme index.theme stops at 512x512 (1024x1024 is ignored by GNOME/GTK).
+  ...linuxHicolorSizes.map((size) => [`build/icons/${size}x${size}.png`, mark(0), size]),
   ["assets/icon.png", mark(0), 256],
   ["assets/tray.png", mark(0), 32],
   ["assets/tray@2x.png", mark(0), 64],
@@ -68,7 +72,9 @@ app.whenReady().then(async () => {
       image.onerror = reject;
       image.src = "data:image/svg+xml;base64," + ${JSON.stringify(Buffer.from(svg).toString("base64"))};
     })`);
-    writeFileSync(out(file), Buffer.from(dataUrl.split(",")[1], "base64"));
+    const target = out(file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, Buffer.from(dataUrl.split(",")[1], "base64"));
     console.log(`${file} ${size}px`);
   }
   app.quit();

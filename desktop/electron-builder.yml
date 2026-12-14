@@ -35,6 +35,7 @@ publish:
   repo: banyan
   releaseType: draft
 mac:
+  icon: build/icon.png
   category: public.app-category.productivity
   target: [dmg, zip]
   hardenedRuntime: true
@@ -42,6 +43,7 @@ mac:
 dmg:
   writeUpdateInfo: false
 win:
+  icon: build/icon.png
   target: nsis
 nsis:
   oneClick: false
@@ -49,6 +51,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
 linux:
+  # Multi-size set (16..512px) so deb installs into standard hicolor directories recognized by GNOME/GTK.
+  icon: build/icons
   target: [AppImage, deb]
   category: Office
   executableName: banyan-desktop  # `banyan` is the command-line tool's name
