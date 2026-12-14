@@ -48,8 +48,7 @@ pnpm build       # esbuild bundle to dist/ + dist/THIRD_PARTY_LICENSES.txt
 | `src/media-transfer.ts` | Chunked streaming transfer over `chrome.runtime.Port` for safely passing large videos from the service worker to the content script |
 | `src/url-matcher.ts` | Publish-URL allowlist, login-redirect detection, and zero-false-positive published permalink matching |
 | `src/content.ts` | Thin glue injected only into the opened publish tab; reassembles streamed media files and invokes the matching filler |
-| `src/popup/` | Pairing form, connection status, tab-opening mode selector, unpair, recent tasks, and language switcher (`Auto` / `中文` / `EN`) |
-| `src/i18n.ts` | Runtime i18n helper supporting `auto` (browser UI language) plus manual `zh_CN` / `en` override backed by `_locales/` |
+| `src/popup/` | Pairing form, connection status, tab-opening mode selector, unpair, and recent tasks |
 | `_locales/{en,zh_CN}/` | Chrome i18n message catalogs (complete parity verified by unit tests) |
 | `tests/` | Vitest suite covering DOM fixtures (`tests/fixtures/`), Markdown sanitization, API contract, tab policy, URL matcher, chunked media transfer, background worker lifecycle, and security/purity invariants |
 | `spike/` | Dev-only probe kept from the P2 spike (never bundled into `dist/`); see `spike/README.md` |
