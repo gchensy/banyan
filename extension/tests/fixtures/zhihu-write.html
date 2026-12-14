@@ -3,9 +3,31 @@
   <head><title>写文章 - 知乎</title></head>
   <body>
     <main class="WriteIndex">
-      <textarea placeholder="请输入标题（最多 100 个字）"></textarea>
-      <div class="public-DraftEditor-content" contenteditable="true"></div>
-      <button type="button" class="PublishPanel-triggerButton">发布</button>
+      <label class="WriteIndex-titleInput">
+        <textarea class="Input" placeholder="请输入标题（最多 100 个字）" maxlength="100"></textarea>
+      </label>
+      <div class="PostEditor-wrapper">
+        <div class="InputLike PostEditor EditorSnapshotWrapper">
+          <div class="DraftEditor-root">
+            <div class="notranslate public-DraftEditor-content" contenteditable="true"></div>
+          </div>
+          <!-- Document import input (must NOT be chosen for inline images) -->
+          <input type="file" id="zhihu-doc-import" accept=".pdf,.md,.txt,.docx,.doc,.webp,.png,.jpg" />
+          <!-- Inline image upload input -->
+          <input
+            type="file"
+            id="zhihu-inline-images"
+            accept="image/webp,image/jpg,image/jpeg,image/png,image/gif"
+            multiple
+          />
+        </div>
+        <div class="publish-settings">
+          <label class="UploadPicture-wrapper">
+            <input type="file" class="UploadPicture-input" accept=".jpeg, .jpg, .png" />
+          </label>
+          <button type="button" class="PublishPanel-triggerButton">发布</button>
+        </div>
+      </div>
     </main>
   </body>
 </html>

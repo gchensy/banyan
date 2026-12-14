@@ -1,10 +1,11 @@
 /**
  * Pure DOM manipulation helpers used by fillers (docs/05 §5.2).
  *
- * Strictly three verified techniques from the P2 spike:
- *   1. Native input/textarea value setter + input/change events.
- *   2. Contenteditable editors: synthetic ClipboardEvent("paste") for Draft.js,
- *      ProseMirror/TipTap and Bilibili dynamic; execCommand("insertText") for Quill 1.x.
+ * Strictly three verified techniques from the P2/real-host spikes:
+ *   1. Native input/textarea value setter (+ React _valueTracker sync) + input/change events.
+ *   2. Contenteditable editors: synthetic ClipboardEvent("paste") for Draft.js (X, Zhihu),
+ *      ProseMirror/TipTap (Bilibili article text & images, Xiaohongshu), and Bilibili dynamic;
+ *      execCommand("insertText") for Quill 1.x.
  *   3. File upload inputs: DataTransfer + input.files + change event.
  *
  * Fillers never click publish/submit buttons, never touch cookies, and never call chrome.* or fetch.
@@ -109,6 +110,7 @@ export function setNativeValue(
 ): void {
   const win = viewOf(el);
   el.focus();
+  const prevValue = el.value;
   const proto =
     el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
   const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
@@ -116,6 +118,14 @@ export function setNativeValue(
     descriptor.set.call(el, value);
   } else {
     el.value = value;
+  }
+
+  // React 16+ attaches an internal `_valueTracker` on controlled inputs/textareas (e.g. Zhihu title).
+  // Resetting its tracked last value ensures the upcoming `input` event triggers React's onChange.
+  const tracker = (el as unknown as { _valueTracker?: { setValue?: (v: string) => void } })
+    ._valueTracker;
+  if (tracker && typeof tracker.setValue === "function") {
+    tracker.setValue(prevValue === value ? "" : prevValue);
   }
 
   const InputEventCtor = win.InputEvent ?? win.Event;
@@ -214,6 +224,40 @@ export function dispatchSyntheticPaste(
 }
 
 /**
+ * Dispatches a synthetic paste event carrying one or more Files (e.g. inline images
+ * pasted into Bilibili article's TipTap / ProseMirror editor).
+ */
+export function dispatchSyntheticFilePaste(el: HTMLElement, files: readonly File[]): boolean {
+  if (files.length === 0) return false;
+  const win = viewOf(el);
+  focusAndCaretToEnd(el);
+
+  const dt = createDataTransfer(win);
+  for (const file of files) {
+    dt.items.add(file);
+  }
+
+  let event: Event;
+  const ClipboardEventCtor = win.ClipboardEvent ?? globalThis.ClipboardEvent;
+  if (typeof ClipboardEventCtor === "function") {
+    event = new ClipboardEventCtor("paste", {
+      clipboardData: dt,
+      bubbles: true,
+      cancelable: true,
+    });
+    if (!("clipboardData" in event) || (event as ClipboardEvent).clipboardData == null) {
+      Object.defineProperty(event, "clipboardData", { value: dt, configurable: true });
+    }
+  } else {
+    event = new win.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: dt, configurable: true });
+  }
+
+  el.dispatchEvent(event);
+  return true;
+}
+
+/**
  * Inserts text into a contenteditable editor using document.execCommand("insertText").
  * Verified in P2 spike for Quill 1.x (Bilibili video description), which ignores synthetic paste.
  */
@@ -261,8 +305,12 @@ export function setFileInputFiles(input: HTMLInputElement, files: readonly File[
       writable: true,
     });
   }
+  // Verify assignment BEFORE dispatching `change`: React/Vue upload handlers commonly
+  // reset `input.value = ""` inside `onChange` after reading `event.target.files`.
+  const assigned = (input.files?.length ?? 0) === files.length;
+  if (!assigned) return false;
   input.dispatchEvent(new win.Event("change", { bubbles: true }));
-  return (input.files?.length ?? 0) === files.length;
+  return true;
 }
 
 /**

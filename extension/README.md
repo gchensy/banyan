@@ -59,9 +59,11 @@ pnpm build       # esbuild bundle to dist/ + dist/THIRD_PARTY_LICENSES.txt
 | --- | --- | --- | --- |
 | `x` · `dynamic` / `video` | `x.com/compose/post` | `body`, `media` | Synthetic `paste` (`text/plain`) into Draft.js `[role=dialog] [data-testid=tweetTextarea_0]`; `DataTransfer` onto `input[data-testid=fileInput]`. Threads are left for manual copy |
 | `bilibili` · `video` | `member.bilibili.com/platform/upload/video/frame` | `media`, `title`, `body`, `tags` | Attaches video first (skipping image-only inputs) so Bilibili mounts the metadata form; native setter for `title`; `execCommand('insertText')` for Quill 1.x `body`; native setter + `Enter` per tag. Cover is left to Bilibili/user |
-| `bilibili` · `article` | `member.bilibili.com/platform/upload/text/edit` | `title`, `body` | Locates the same-origin `/york/read-editor` iframe; native setter on `textarea.title-input__inner`; Markdown converted to sanitized HTML and pasted (`text/html` + `text/plain`) into TipTap / ProseMirror |
+| `bilibili` · `article` | `member.bilibili.com/platform/upload/text/edit` (`/text/new-edit`) | `title`, `body`, `media` | Locates the same-origin `/york/read-editor` iframe; native setter on `textarea.title-input__inner`; Markdown converted to sanitized HTML and pasted (`text/html` + `text/plain`) into TipTap / ProseMirror; inline images pasted via synthetic file `paste` (`clipboardData.files`) |
 | `bilibili` · `dynamic` | `t.bilibili.com/` | `body` | Synthetic `paste` (`text/plain`, with `#tag#` already composed in by Banyan) |
-| `xiaohongshu`, `zhihu` | publish page only | *(none)* | `extension_fills` is empty until verified; extension opens the publish page and reports `filled` cleanly so copy-guidance works |
+| `zhihu` · `article` | `zhuanlan.zhihu.com/write` | `title`, `body`, `media` | Native setter (+ React `_valueTracker` sync) on `label.WriteIndex-titleInput textarea`; Markdown converted to sanitized HTML and pasted into Draft.js `.public-DraftEditor-content`; inline images uploaded via `.PostEditor input[type="file"][accept*="image/"]` (skipping document-import & cover inputs) |
+| `xiaohongshu` · `dynamic` | `creator.xiaohongshu.com/publish/publish?from=menu&target=image` | `media`, `title`, `body` | Uploads up to 18 images first via `input.upload-input[accept*=".jpg"]` so the note form mounts; native setter for `title` (`input.d-text`); synthetic `paste` (`text/plain`, including `#tag#`) into `.tiptap.ProseMirror` |
+| `xiaohongshu` · `video` | `creator.xiaohongshu.com/publish/publish?from=menu&target=video` | *(none)* | `extension_fills` is empty until verified; extension opens the publish page and reports `filled` cleanly so copy-guidance works |
 
 ## Implementation notes
 

@@ -164,7 +164,8 @@ METRIC_LABELS: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-_XHS_PUBLISH = "https://creator.xiaohongshu.com/publish/publish"
+_XHS_DYNAMIC_PUBLISH = "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image"
+_XHS_VIDEO_PUBLISH = "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video"
 _X_PUBLISH = "https://x.com/compose/post"
 # The P2 spike (docs/05 §5.2): the composer takes the first post and the media; a thread does not fill.
 _X_FILLS: frozenset[ExtensionField] = frozenset({"body", "media"})
@@ -181,7 +182,7 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                 "https://www.xiaohongshu.com/user/profile/{handle}",
                 {
                     "dynamic": ContentRules(
-                        publish_url=_XHS_PUBLISH,
+                        publish_url=_XHS_DYNAMIC_PUBLISH,
                         tag_syntax="hash_wrapped",
                         title_required=True,
                         title_max=20,
@@ -189,9 +190,12 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         media_min=1,
                         media_max=18,
                         media_ratio_hint=(R3_4,),
+                        # Verified against live creator studio (target=image): upload images first,
+                        # then fill title + TipTap/ProseMirror body (`#tag#` composed in body).
+                        extension_fills=frozenset({"media", "title", "body"}),
                     ),
                     "video": ContentRules(
-                        publish_url=_XHS_PUBLISH,
+                        publish_url=_XHS_VIDEO_PUBLISH,
                         tag_syntax="hash_wrapped",
                         title_required=True,
                         title_max=20,
@@ -321,7 +325,8 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         cover="optional",
                         cover_ratio_hint=(R16_9,),
                         # Topics are a search-and-pick dialog, not a tag field; the cover is optional.
-                        extension_fills=frozenset({"title", "body"}),
+                        # Inline images paste directly into the TipTap/ProseMirror editor.
+                        extension_fills=frozenset({"title", "body", "media"}),
                     ),
                 },
                 "views = 播放 / 阅读; saves = 收藏 (投币 kept in raw)",
@@ -360,6 +365,9 @@ PLATFORMS: Mapping[str, PlatformCapability] = MappingProxyType(
                         title_max=100,
                         body_format="markdown",
                         body_recommended=(1500, 4000),
+                        # Verified against live zhuanlan.zhihu.com/write: React title textarea,
+                        # Draft.js Markdown->HTML paste, and .PostEditor inline image input.
+                        extension_fills=frozenset({"title", "body", "media"}),
                     ),
                 },
                 "views = 阅读; likes = 赞同",

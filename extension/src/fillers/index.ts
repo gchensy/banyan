@@ -16,6 +16,8 @@ import type {
   TaskPayload,
 } from "./types.js";
 import { fillXPost } from "./x-post.js";
+import { fillXiaohongshuDynamic } from "./xiaohongshu-dynamic.js";
+import { fillZhihuArticle } from "./zhihu-article.js";
 
 export type {
   ContentType,
@@ -30,6 +32,8 @@ export type {
 } from "./types.js";
 export { markdownToHtml } from "./markdown.js";
 export { fillXPost } from "./x-post.js";
+export { fillXiaohongshuDynamic } from "./xiaohongshu-dynamic.js";
+export { fillZhihuArticle } from "./zhihu-article.js";
 export { fillBilibiliVideo } from "./bilibili-video.js";
 export { fillBilibiliArticle } from "./bilibili-article.js";
 export { fillBilibiliDynamic } from "./bilibili-dynamic.js";
@@ -44,6 +48,9 @@ const FILLER_MAP: Readonly<Record<string, FillerFn>> = {
   "bilibili:video": fillBilibiliVideo,
   "bilibili:article": fillBilibiliArticle,
   "bilibili:dynamic": fillBilibiliDynamic,
+  // Verified real-host fillers for Zhihu article and Xiaohongshu image-note.
+  "zhihu:article": fillZhihuArticle,
+  "xiaohongshu:dynamic": fillXiaohongshuDynamic,
 };
 
 export function fillerKey(platform: string, contentType: string): string {

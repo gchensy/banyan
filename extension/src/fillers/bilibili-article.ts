@@ -1,16 +1,20 @@
 /**
- * Bilibili article (`member.bilibili.com/platform/upload/text/edit`) filler (docs/05 §5.2).
+ * Bilibili article (`member.bilibili.com/platform/upload/text/edit` -> `/text/new-edit`)
+ * filler (docs/05 §5.2).
  *
- * Verified in P2 spike:
+ * Verified in P2 & real-host spikes:
  *   - The editor lives inside a same-origin `/york/read-editor` iframe (or may be passed
  *     directly as the iframe's Document).
  *   - `title`: `textarea.title-input__inner` (native value setter; page caps at 50 chars).
  *   - `body`: TipTap / ProseMirror editor, filled via synthetic `paste` with `text/html`
  *     (converted cleanly from Markdown) and `text/plain`.
+ *   - `media`: Non-cover inline images pasted into `.ProseMirror` via synthetic file `paste`
+ *     (`clipboardData.files`), which Bilibili's `eva3-editor` uploads directly to `i0.hdslb.com`.
  *   - `tags` / `cover` are NOT filled (topics use a search picker; cover is optional).
  */
 
 import {
+  dispatchSyntheticFilePaste,
   dispatchSyntheticPaste,
   findSameOriginIframeDocuments,
   isEditableElement,
@@ -20,6 +24,7 @@ import {
 } from "./dom.js";
 import { markdownToHtml } from "./markdown.js";
 import {
+  normalizeFiles,
   resolveOptions,
   type ExtensionField,
   type FillFileInput,
@@ -81,7 +86,7 @@ export async function fillBilibiliArticle(
   doc: Document,
   payload: TaskPayload,
   fields: readonly ExtensionField[],
-  _files: readonly FillFileInput[],
+  files: readonly FillFileInput[],
   options?: FillOptions,
 ): Promise<FillResult> {
   const opts = resolveOptions(options);
@@ -112,9 +117,11 @@ export async function fillBilibiliArticle(
     }
   }
 
+  let editorEl: HTMLElement | null = null;
+
   // 2. Body (Markdown -> sanitized HTML -> synthetic paste into ProseMirror / TipTap).
   if (requested.has("body") && payload.body.trim().length > 0) {
-    const editorEl = await waitForInEditorDocs<HTMLElement>(
+    editorEl = await waitForInEditorDocs<HTMLElement>(
       doc,
       BODY_SELECTORS,
       opts.waitTimeoutMs,
@@ -133,11 +140,56 @@ export async function fillBilibiliArticle(
     }
   }
 
+  // 3. Inline images via synthetic file paste into TipTap / ProseMirror.
+  if (requested.has("media")) {
+    const expectedImages = payload.media.filter((m) => m.role !== "cover" && m.kind === "image");
+    const imageFiles = normalizeFiles(files)
+      .filter((f) => f.role !== "cover" && f.kind === "image")
+      .sort((a, b) => a.position - b.position)
+      .map((f) => f.file);
+
+    if (expectedImages.length > 0 || imageFiles.length > 0) {
+      if (imageFiles.length === 0) {
+        unfilled.push("media");
+      } else {
+        if (!editorEl) {
+          editorEl = await waitForInEditorDocs<HTMLElement>(
+            doc,
+            BODY_SELECTORS,
+            opts.waitTimeoutMs,
+            opts.pollIntervalMs,
+            (el) => isEditableElement(el),
+          );
+        }
+        const partialDownload =
+          expectedImages.length > 0 && imageFiles.length < expectedImages.length;
+
+        if (!editorEl) {
+          unfilled.push("media");
+        } else {
+          let pastedAll = true;
+          for (let i = 0; i < imageFiles.length; i++) {
+            const file = imageFiles[i];
+            if (!file) continue;
+            if (i > 0 || filled.includes("body")) {
+              await sleep(opts.stepDelayMs);
+            }
+            if (!dispatchSyntheticFilePaste(editorEl, [file])) {
+              pastedAll = false;
+            }
+          }
+          if (pastedAll && !partialDownload) {
+            filled.push("media");
+          } else {
+            unfilled.push("media");
+          }
+        }
+      }
+    }
+  }
+
   // Unsupported fields if explicitly requested with content.
   if (requested.has("tags") && payload.tags.length > 0) unfilled.push("tags");
-  if (requested.has("media") && payload.media.some((m) => m.role !== "cover")) {
-    unfilled.push("media");
-  }
   if (requested.has("cover") && payload.media.some((m) => m.role === "cover")) {
     unfilled.push("cover");
   }

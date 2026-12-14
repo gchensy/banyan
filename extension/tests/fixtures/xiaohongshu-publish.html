@@ -3,9 +3,18 @@
   <head><title>小红书创作服务平台</title></head>
   <body>
     <main class="publish-page">
-      <input type="text" placeholder="填写标题会有更多赞哦" />
-      <div contenteditable="true" id="post-textarea"></div>
-      <button type="button" class="publishBtn">发布</button>
+      <div class="upload-wrapper">
+        <div class="drag-over">
+          <input
+            type="file"
+            class="upload-input"
+            accept=".jpg,.jpeg,.png,.webp"
+            multiple
+          />
+        </div>
+      </div>
+      <div id="xhs-form-host"></div>
+      <button type="button" class="publishBtn">发布笔记</button>
     </main>
   </body>
 </html>
