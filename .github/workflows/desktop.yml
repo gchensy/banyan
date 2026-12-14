@@ -117,6 +117,18 @@ jobs:
           WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
 
+      - name: Verify Linux deb hicolor icons
+        if: runner.os == 'Linux'
+        run: |
+          deb=(desktop/release/*.deb)
+          contents="$(dpkg-deb -c "${deb[0]}")"
+          for size in 16 24 32 48 64 128 256 512; do
+            grep -Fq "./usr/share/icons/hicolor/${size}x${size}/apps/banyan-desktop.png" <<<"$contents" \
+              || { echo "Missing ${size}x${size} hicolor icon in ${deb[0]}" >&2; exit 1; }
+          done
+          grep -Fq "./usr/share/applications/banyan-desktop.desktop" <<<"$contents" \
+            || { echo "Missing desktop entry in ${deb[0]}" >&2; exit 1; }
+
       # Start the packaged app, check that its window is signed in, measure memory, quit.
       - name: Smoke run
         timeout-minutes: 5
