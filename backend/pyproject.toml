@@ -1,6 +1,6 @@
 [project]
 name = "banyan-platform"
-version = "0.1.0"
+version = "0.1.1"
 description = "Banyan: self-hosted, agent-friendly social media manager"
 readme = "README.md"
 license = "MIT"

@@ -1,6 +1,6 @@
 {
   "name": "banyan-web",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "packageManager": "pnpm@11.28.9",
   "scripts": {

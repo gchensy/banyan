@@ -1,6 +1,6 @@
 {
   "name": "banyan-extension",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Banyan Chromium MV3 browser extension: prefills publish pages only, never submits",
   "author": "Banyan contributors",
   "license": "MIT",
