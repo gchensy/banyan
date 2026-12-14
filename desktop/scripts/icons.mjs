@@ -1,5 +1,6 @@
-// Renders the app and tray icons from the Banyan mark (web/app/icon.svg) with Electron's own
-// Chromium: `pnpm exec electron scripts/icons.mjs`. The PNGs are committed; rerun after changing the mark.
+// Renders Desktop (app + tray) and Browser Extension icons from one canonical Banyan mark
+// (matching web/app/icon.svg) using Electron's Chromium: `pnpm exec electron scripts/icons.mjs`.
+// The generated PNGs are committed; rerun after changing the mark.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,29 +8,49 @@ import { fileURLToPath } from "node:url";
 import { BrowserWindow, app } from "electron";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const out = (name) => path.join(here, "..", name);
+const out = (rel) => path.join(here, "..", rel);
 
-const glyph = (color) => `
-  <path d="M6.5 14.5 C 8 8.5, 24 8.5, 25.5 14.5 Z" fill="${color}"/>
-  <path d="M16 14.5 V 24.5 M10.5 14.5 V 24.5 M21.5 14.5 V 24.5" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
-  <path d="M8 24.5 H 24" stroke="${color}" stroke-opacity="0.4" stroke-width="1.6" stroke-linecap="round"/>`;
+const quadLeaves = (primary, secondary) => `
+  <path d="M30 30 V19 C30 14.5 26.5 12 22 12 H15 V19 C15 25.5 20.5 30 30 30 Z" fill="${primary}"/>
+  <path d="M34 30 V19 C34 14.5 37.5 12 42 12 H49 V19 C49 25.5 43.5 30 34 30 Z" fill="${secondary}"/>
+  <path d="M30 34 V45 C30 49.5 26.5 52 22 52 H15 V45 C15 38.5 20.5 34 30 34 Z" fill="${secondary}"/>
+  <path d="M34 34 V45 C34 49.5 37.5 52 42 52 H49 V45 C49 38.5 43.5 34 34 34 Z" fill="${primary}"/>`;
 
-// The full mark, inset a little so it sits on the platform icon grids (macOS draws no plate of its own).
-const mark = (inset) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-inset} ${-inset} ${32 + 2 * inset} ${32 + 2 * inset}">
-  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#2b7fff"/><stop offset="100%" stop-color="#1447e6"/>
-  </linearGradient></defs>
-  <rect width="32" height="32" rx="9" fill="url(#bg)"/>${glyph("white")}</svg>`;
-// macOS menu bar: the glyph alone, black on transparent; the system tints it (a template image).
-const template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 5.25 24 24">${glyph("black")}</svg>`;
+// The full Obsidian + luminous blue mark; inset adds transparent padding for platform icon grids (macOS).
+const mark = (inset) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-inset} ${-inset} ${64 + 2 * inset} ${64 + 2 * inset}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27272a"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="25%" cy="15%" r="70%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="16" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="16" fill="url(#sheen)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1"/>
+  ${quadLeaves("#60a5fa", "#2563eb")}
+</svg>`;
+
+// macOS menu bar: monochrome black glyph on transparent; macOS tints it automatically (template image).
+const template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 48 48">
+  <path d="M30 30 V19 C30 14.5 26.5 12 22 12 H15 V19 C15 25.5 20.5 30 30 30 Z" fill="black"/>
+  <path d="M34 30 V19 C34 14.5 37.5 12 42 12 H49 V19 C49 25.5 43.5 30 34 30 Z" fill="black" fill-opacity="0.72"/>
+  <path d="M30 34 V45 C30 49.5 26.5 52 22 52 H15 V45 C15 38.5 20.5 34 30 34 Z" fill="black" fill-opacity="0.72"/>
+  <path d="M34 34 V45 C34 49.5 37.5 52 42 52 H49 V45 C49 38.5 43.5 34 34 34 Z" fill="black"/>
+</svg>`;
 
 const icons = [
-  ["build/icon.png", mark(3), 1024],
+  ["build/icon.png", mark(6), 1024],
   ["assets/icon.png", mark(0), 256],
   ["assets/tray.png", mark(0), 32],
   ["assets/tray@2x.png", mark(0), 64],
   ["assets/trayTemplate.png", template, 18],
   ["assets/trayTemplate@2x.png", template, 36],
+  ["../extension/icons/icon-16.png", mark(0), 16],
+  ["../extension/icons/icon-48.png", mark(0), 48],
+  ["../extension/icons/icon-128.png", mark(0), 128],
 ];
 
 app.whenReady().then(async () => {

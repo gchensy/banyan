@@ -66,9 +66,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
           )}
         </nav>
-        <div className="flex items-center gap-2 lg:flex-col lg:items-stretch">
-          <LocaleToggle />
-          <ThemeToggle appearance="sidebar-segmented" />
+        <div className="flex items-center gap-2 lg:flex-col lg:items-stretch lg:border-t lg:border-separator-border lg:pt-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <LocaleToggle className="min-w-0 flex-1" />
+            <ThemeToggle appearance="sidebar-segmented" className="shrink-0" />
+          </div>
           <UserMenu />
         </div>
       </aside>

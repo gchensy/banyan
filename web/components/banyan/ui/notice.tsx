@@ -31,7 +31,10 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   return (
     <NoticeContext.Provider value={notify}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex justify-center px-4 sm:inset-x-auto sm:end-5 sm:justify-end"
+      >
         {notice && (
           <div
             key={notice.serial}

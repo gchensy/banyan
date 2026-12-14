@@ -14,6 +14,7 @@ export function Modal({
   title,
   description,
   children,
+  footer,
   wide = false,
   size,
   dismissable = true,
@@ -23,6 +24,8 @@ export function Modal({
   title: ReactNode;
   description?: ReactNode;
   children: ReactNode;
+  /** Optional sticky footer pinned below the scrollable body (ideal for tall forms). */
+  footer?: ReactNode;
   /** A wider dialog for forms with several sections. */
   wide?: boolean;
   /** Explicit dialog width preset; overrides `wide` when provided. */
@@ -42,12 +45,12 @@ export function Modal({
     >
       <AriaModal
         className={cx(
-          "max-h-[90dvh] w-full overflow-y-auto rounded-3xl border border-border-button-default bg-background-primary-default p-6 shadow-2xl outline-none dark:bg-background-secondary-default",
+          "flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-2xl outline-none dark:bg-background-secondary-default",
           resolvedSize === "xl" ? "max-w-[920px]" : resolvedSize === "wide" ? "max-w-[640px]" : "max-w-[440px]",
         )}
       >
-        <Dialog className="flex flex-col gap-5 outline-none">
-          <div className="flex items-start justify-between gap-3">
+        <Dialog className="flex min-h-0 flex-1 flex-col outline-none">
+          <div className="flex shrink-0 items-start justify-between gap-3 px-6 pt-6 pb-4">
             <div className="flex min-w-0 flex-col gap-1">
               <Heading slot="title" className="text-title-3-semibold text-text-primary">
                 {title}
@@ -56,7 +59,10 @@ export function Modal({
             </div>
             <CloseButton size="xs" aria-label={t("common.close")} onClick={onClose} />
           </div>
-          {children}
+          <div className={cx("min-h-0 flex-1 overflow-y-auto px-6", footer ? "pb-5" : "pb-6")}>{children}</div>
+          {footer && (
+            <div className="shrink-0 border-t border-separator-border px-6 py-4">{footer}</div>
+          )}
         </Dialog>
       </AriaModal>
     </ModalOverlay>
