@@ -41,15 +41,20 @@ import {
 import {
   clearCompletedRecentTasks,
   clearConfig,
+  clearPendingPair,
+  clearPendingPairError,
+  consumePendingPairError,
   defaultConnectionStatus,
   displayTitleForTask,
   findTaskById,
   findTaskByTabId,
   getConfig,
   getConnectionStatus,
+  getPendingPair,
   getRecentTasks,
   saveConfig,
   saveConnectionStatus,
+  savePendingPairError,
   upsertTaskRecord,
   type ExtensionConfig,
   type LocalTaskRecord,
@@ -64,7 +69,11 @@ const MEDIA_ACK_TIMEOUT_MS = 30_000;
 const FILL_RESPONSE_TIMEOUT_MS = 60_000;
 const NOTIFICATION_PREFIX = "banyan-task:";
 
+const AUTO_PAIR_DEDUP_MS = 15_000;
+
 let pollInFlight: Promise<void> | null = null;
+let pairInFlight: { key: string; promise: Promise<PopupResponse> } | null = null;
+let lastCompletedPair: { key: string; completedAt: number; response: PopupResponse } | null = null;
 const activeTasksInMemory = new Set<string>();
 const publishingTasksInMemory = new Set<string>();
 
@@ -643,20 +652,33 @@ export function pollTasks(): Promise<void> {
   return pollInFlight;
 }
 
-async function buildPopupState(): Promise<PopupStateSnapshot> {
+async function buildPopupState(options?: {
+  consumePairError?: boolean;
+}): Promise<PopupStateSnapshot> {
   const [config, status, recentTasks] = await Promise.all([
     getConfig(),
     getConnectionStatus(),
     getRecentTasks(),
   ]);
+  const lastPairError =
+    !config && options?.consumePairError ? await consumePendingPairError() : null;
   if (!config) {
-    return { config: null, status, recentTasks };
+    return { config: null, status, recentTasks, lastPairError };
   }
   const { credential: _redacted, ...publicConfig } = config;
-  return { config: publicConfig, status, recentTasks };
+  return { config: publicConfig, status, recentTasks, lastPairError: null };
 }
 
-async function handlePair(rawServerUrl: string, code: string): Promise<PopupResponse> {
+function pairDedupKey(baseUrl: string, code: string): string {
+  return `${baseUrl}\n${code.trim().toUpperCase()}`;
+}
+
+async function handlePair(
+  rawServerUrl: string,
+  code: string,
+  options?: { fromPermissionGrant?: boolean },
+): Promise<PopupResponse> {
+  const fromPermissionGrant = options?.fromPermissionGrant === true;
   let normalized;
   try {
     normalized = normalizeServerUrl(rawServerUrl);
@@ -664,49 +686,103 @@ async function handlePair(rawServerUrl: string, code: string): Promise<PopupResp
     return { ok: false, code: "INVALID_URL", error: err instanceof Error ? err.message : String(err) };
   }
 
-  const hasPermission = await chrome.permissions.contains({ origins: [normalized.originPattern] });
-  if (!hasPermission) {
-    return { ok: false, code: "PERMISSION_DENIED", error: i18n("errPermissionDenied") };
+  const key = pairDedupKey(normalized.baseUrl, code);
+
+  // Deduplicate if Chrome fired `permissions.onAdded` concurrently with the popup's `pair` message.
+  if (pairInFlight?.key === key) {
+    const response = await pairInFlight.promise;
+    if (!fromPermissionGrant) {
+      await clearPendingPairError();
+    }
+    return response;
+  }
+  if (
+    lastCompletedPair &&
+    lastCompletedPair.key === key &&
+    Date.now() - lastCompletedPair.completedAt < AUTO_PAIR_DEDUP_MS
+  ) {
+    const cached = lastCompletedPair.response;
+    if (!fromPermissionGrant) {
+      lastCompletedPair = null;
+      await clearPendingPairError();
+    }
+    return cached;
   }
 
-  try {
-    const paired = await pairExtension(normalized.baseUrl, code, getExtensionVersion());
-    const config: ExtensionConfig = {
-      serverUrl: normalized.baseUrl,
-      originPattern: normalized.originPattern,
-      credential: paired.credential,
-      channelId: paired.channel.id,
-      channelName: paired.channel.name,
-      pairedAt: nowIso(),
-      tabOpenMode: DEFAULT_TAB_OPEN_MODE,
-    };
-    await saveConfig(config);
-    await saveConnectionStatus({
-      state: "connected",
-      lastPollAt: nowIso(),
-      lastOkAt: nowIso(),
-      lastError: null,
-    });
-    await ensurePollAlarm(true);
-    void pollTasks();
-    return { ok: true, state: await buildPopupState() };
-  } catch (err: unknown) {
-    if (err instanceof BanyanApiError) {
-      const retryAfter =
-        err.details && !Array.isArray(err.details) && typeof err.details.retry_after === "number"
-          ? err.details.retry_after
-          : undefined;
-      return { ok: false, code: err.code, error: err.message, retryAfter };
+  // Register `pairInFlight` synchronously before any `await` so concurrent
+  // `permissions.onAdded` and popup `pair` calls always share one network request.
+  const run = (async (): Promise<PopupResponse> => {
+    const hasPermission = await chrome.permissions.contains({ origins: [normalized.originPattern] });
+    if (!hasPermission) {
+      return { ok: false, code: "PERMISSION_DENIED", error: i18n("errPermissionDenied") };
     }
-    return {
-      ok: false,
-      code: "NETWORK_ERROR",
-      error: err instanceof Error ? err.message : String(err),
-    };
+
+    await clearPendingPair();
+    await clearPendingPairError();
+
+    try {
+      const paired = await pairExtension(normalized.baseUrl, code, getExtensionVersion());
+      const config: ExtensionConfig = {
+        serverUrl: normalized.baseUrl,
+        originPattern: normalized.originPattern,
+        credential: paired.credential,
+        channelId: paired.channel.id,
+        channelName: paired.channel.name,
+        pairedAt: nowIso(),
+        tabOpenMode: DEFAULT_TAB_OPEN_MODE,
+      };
+      await saveConfig(config);
+      await saveConnectionStatus({
+        state: "connected",
+        lastPollAt: nowIso(),
+        lastOkAt: nowIso(),
+        lastError: null,
+      });
+      await ensurePollAlarm(true);
+      void pollTasks();
+      return { ok: true, state: await buildPopupState() };
+    } catch (err: unknown) {
+      let failure: Extract<PopupResponse, { ok: false }>;
+      if (err instanceof BanyanApiError) {
+        const retryAfter =
+          err.details && !Array.isArray(err.details) && typeof err.details.retry_after === "number"
+            ? err.details.retry_after
+            : undefined;
+        failure = { ok: false, code: err.code, error: err.message, retryAfter };
+      } else {
+        failure = {
+          ok: false,
+          code: "NETWORK_ERROR",
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+      if (fromPermissionGrant) {
+        await savePendingPairError({
+          code: failure.code,
+          error: failure.error,
+          retryAfter: failure.retryAfter,
+          serverUrl: normalized.baseUrl,
+          createdAt: Date.now(),
+        });
+      }
+      return failure;
+    }
+  })();
+
+  pairInFlight = { key, promise: run };
+  try {
+    const response = await run;
+    lastCompletedPair = { key, completedAt: Date.now(), response };
+    return response;
+  } finally {
+    if (pairInFlight?.promise === run) {
+      pairInFlight = null;
+    }
   }
 }
 
 async function handleUnpair(): Promise<PopupResponse> {
+  lastCompletedPair = null;
   const existing = await getConfig();
   await ensurePollAlarm(false);
   await clearConfig();
@@ -759,7 +835,7 @@ async function handleFocusTab(tabId: number): Promise<PopupResponse> {
 async function handlePopupMessage(request: PopupRequest): Promise<PopupResponse> {
   switch (request.type) {
     case "get_state":
-      return { ok: true, state: await buildPopupState() };
+      return { ok: true, state: await buildPopupState({ consumePairError: true }) };
     case "pair":
       return handlePair(request.serverUrl, request.code);
     case "unpair":
@@ -804,6 +880,19 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLL_ALARM_NAME) {
     void pollTasks();
   }
+});
+
+// Complete first-time pairing automatically when Chromium closes the toolbar popup
+// while displaying the native optional host-permission prompt.
+chrome.permissions?.onAdded?.addListener((permissions) => {
+  if (!permissions.origins || permissions.origins.length === 0) return;
+  void (async () => {
+    const pending = await getPendingPair();
+    if (!pending) return;
+    const granted = await chrome.permissions.contains({ origins: [pending.originPattern] });
+    if (!granted) return;
+    await handlePair(pending.serverUrl, pending.code, { fromPermissionGrant: true });
+  })();
 });
 
 chrome.notifications.onClicked.addListener((notificationId) => {

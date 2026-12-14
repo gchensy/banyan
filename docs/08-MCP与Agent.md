@@ -47,7 +47,7 @@ flowchart LR
 
 ### 3.2 工具清单
 
-命名统一 `动词_名词`，参数用 Pydantic 定义，工具描述写清"需要什么 scope、会不会改变状态"。agent 只读描述就应该会用。工具名与 REST 资源一一对应，但不要求字面相同（REST 用资源路径，工具用动词）。
+命名统一 `动词_名词`，参数用 Pydantic 定义，工具描述写清"需要什么 scope、会不会改变状态"，同时随 `tools/list` 返回标准的 MCP `2025-03-26` `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`），方便 Codex / Claude Code 等客户端自动区分只读查询与有副作用调用。agent 只读描述就应该会用。工具名与 REST 资源一一对应，但不要求字面相同（REST 用资源路径，工具用动词）。
 
 | 分组 | 工具 | scope | 改变状态 | 用途 |
 | --- | --- | --- | --- | --- |
