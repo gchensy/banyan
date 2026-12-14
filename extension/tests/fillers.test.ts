@@ -66,9 +66,9 @@ describe("fillers registry", () => {
     expect(hasFiller("bilibili", "video")).toBe(true);
     expect(hasFiller("bilibili", "article")).toBe(true);
     expect(hasFiller("bilibili", "dynamic")).toBe(true);
-    expect(hasFiller("xiaohongshu", "dynamic")).toBe(false);
+    expect(hasFiller("xiaohongshu", "dynamic")).toBe(true);
     expect(hasFiller("xiaohongshu", "video")).toBe(false);
-    expect(hasFiller("zhihu", "article")).toBe(false);
+    expect(hasFiller("zhihu", "article")).toBe(true);
   });
 });
 
@@ -124,6 +124,48 @@ describe("X filler (x:dynamic & x:video)", () => {
     expect(fileInput.files?.length).toBe(2);
     expect(fileInput.files?.[0]?.name).toBe("banyan-media-1.png");
     expect(onPublishClick).not.toHaveBeenCalled();
+  });
+
+  it("still marks media filled when React onChange resets input.value immediately", async () => {
+    const { doc } = loadFixture("x-compose.html", "https://x.com/compose/post");
+    const editor = doc.querySelector<HTMLElement>('[data-testid="tweetTextarea_0"]')!;
+    const fileInput = doc.querySelector<HTMLInputElement>('[data-testid="fileInput"]')!;
+
+    editor.addEventListener("paste", (e) => {
+      editor.textContent = (e as ClipboardEvent).clipboardData?.getData("text/plain") ?? "";
+    });
+    let receivedCount = 0;
+    fileInput.addEventListener("change", () => {
+      receivedCount = fileInput.files?.length ?? 0;
+      // Simulate React clearing the input right after reading event.target.files.
+      Object.defineProperty(fileInput, "files", { value: [], configurable: true, writable: true });
+    });
+
+    const payload = basePayload({
+      platform: "x",
+      content_type: "dynamic",
+      body: "Post with screenshots",
+      media: [
+        { material_id: "m1", role: "inline", position: 0, kind: "image", mime: "image/webp", sha256: "a", width: 1920, height: 1200 },
+        { material_id: "m2", role: "inline", position: 1, kind: "image", mime: "image/webp", sha256: "b", width: 1920, height: 1200 },
+      ],
+      fields: ["body", "media"],
+    });
+
+    const result = await fill(
+      doc,
+      payload,
+      payload.fields,
+      [
+        makeFillFile("banyan-media-1.webp", "image/webp", "inline", 0),
+        makeFillFile("banyan-media-2.webp", "image/webp", "inline", 1),
+      ],
+      FAST_OPTS,
+    );
+
+    expect(receivedCount).toBe(2);
+    expect(result.filled).toEqual(["body", "media"]);
+    expect(result.unfilled).toEqual([]);
   });
 
   it("does not mark media as unfilled for text-only X posts", async () => {
@@ -478,6 +520,60 @@ describe("Bilibili article filler (bilibili:article)", () => {
     expect(pastedHtml).toContain("<h2>副标题</h2>");
     expect(result.notes?.[0]).toContain("50");
   });
+
+  it("pastes inline image files into ProseMirror alongside title and body while skipping cover", async () => {
+    const { doc } = loadFixture(
+      "bilibili-article-editor.html",
+      "https://member.bilibili.com/york/read-editor",
+    );
+    const editor = doc.querySelector<HTMLElement>(".ProseMirror")!;
+    const pastedFiles: string[] = [];
+    let pastedHtml = "";
+
+    editor.addEventListener("paste", (e) => {
+      const ce = e as ClipboardEvent;
+      const html = ce.clipboardData?.getData("text/html") ?? "";
+      if (html) pastedHtml = html;
+      const files = ce.clipboardData?.files;
+      if (files && files.length > 0) {
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          if (f) pastedFiles.push(f.name);
+        }
+      }
+    });
+
+    const payload = basePayload({
+      platform: "bilibili",
+      content_type: "article",
+      title: "带配图的 B 站专栏",
+      body: "## 第一节\n\n正文内容",
+      media: [
+        { material_id: "c1", role: "cover", position: 0, kind: "image", mime: "image/webp", sha256: "c", width: 1920, height: 1200 },
+        { material_id: "m1", role: "inline", position: 1, kind: "image", mime: "image/webp", sha256: "a", width: 1920, height: 1200 },
+        { material_id: "m2", role: "inline", position: 2, kind: "image", mime: "image/png", sha256: "b", width: 1280, height: 720 },
+      ],
+      publish_url: "https://member.bilibili.com/platform/upload/text/edit",
+      fields: ["body", "media", "title"],
+    });
+
+    const result = await fill(
+      doc,
+      payload,
+      payload.fields,
+      [
+        makeFillFile("banyan-cover-1.webp", "image/webp", "cover", 0),
+        makeFillFile("banyan-media-2.webp", "image/webp", "inline", 1),
+        makeFillFile("banyan-media-3.png", "image/png", "inline", 2),
+      ],
+      FAST_OPTS,
+    );
+
+    expect(result.filled).toEqual(["title", "body", "media"]);
+    expect(result.unfilled).toEqual([]);
+    expect(pastedHtml).toContain("<h2>第一节</h2>");
+    expect(pastedFiles).toEqual(["banyan-media-2.webp", "banyan-media-3.png"]);
+  });
 });
 
 describe("Bilibili dynamic filler (bilibili:dynamic)", () => {
@@ -536,41 +632,213 @@ describe("Bilibili dynamic filler (bilibili:dynamic)", () => {
   });
 });
 
-describe("Fallback filler (xiaohongshu, zhihu, unknown)", () => {
+describe("Zhihu article filler (zhihu:article)", () => {
+  it("fills React title, Markdown HTML body, and inline images while skipping doc-import & cover inputs", async () => {
+    const { doc } = loadFixture("zhihu-write.html", "https://zhuanlan.zhihu.com/write");
+    const titleEl = doc.querySelector<HTMLTextAreaElement>("label.WriteIndex-titleInput textarea")!;
+    const editor = doc.querySelector<HTMLElement>(".public-DraftEditor-content")!;
+    const docImportInput = doc.querySelector<HTMLInputElement>("#zhihu-doc-import")!;
+    const inlineImgInput = doc.querySelector<HTMLInputElement>("#zhihu-inline-images")!;
+    const coverInput = doc.querySelector<HTMLInputElement>("input.UploadPicture-input")!;
+    const publishBtn = doc.querySelector<HTMLButtonElement>(".PublishPanel-triggerButton")!;
+
+    const trackerSetValue = vi.fn();
+    Object.defineProperty(titleEl, "_valueTracker", {
+      value: { setValue: trackerSetValue },
+      configurable: true,
+    });
+
+    let pastedHtml = "";
+    editor.addEventListener("paste", (e) => {
+      pastedHtml = (e as ClipboardEvent).clipboardData?.getData("text/html") ?? "";
+      editor.innerHTML = pastedHtml;
+    });
+
+    const onDocImportChange = vi.fn();
+    docImportInput.addEventListener("change", onDocImportChange);
+    const onCoverChange = vi.fn();
+    coverInput.addEventListener("change", onCoverChange);
+    let inlineUploaded = 0;
+    inlineImgInput.addEventListener("change", () => {
+      inlineUploaded = inlineImgInput.files?.length ?? 0;
+    });
+    const onPublishClick = vi.fn();
+    publishBtn.addEventListener("click", onPublishClick);
+
+    const payload = basePayload({
+      platform: "zhihu",
+      content_type: "article",
+      title: "Banyan MCP 护栏架构拆解",
+      body: "## 架构设计\n\n采用**乐观锁**与人工审核。",
+      media: [
+        { material_id: "m1", role: "inline", position: 0, kind: "image", mime: "image/webp", sha256: "a", width: 1920, height: 1200 },
+        { material_id: "m2", role: "inline", position: 1, kind: "image", mime: "image/png", sha256: "b", width: 1280, height: 720 },
+      ],
+      publish_url: "https://zhuanlan.zhihu.com/write",
+      fields: ["body", "media", "title"],
+    });
+
+    const result = await fill(
+      doc,
+      payload,
+      payload.fields,
+      [
+        makeFillFile("banyan-media-1.webp", "image/webp", "inline", 0),
+        makeFillFile("banyan-media-2.png", "image/png", "inline", 1),
+      ],
+      FAST_OPTS,
+    );
+
+    expect(result.filled).toEqual(["title", "body", "media"]);
+    expect(result.unfilled).toEqual([]);
+    expect(titleEl.value).toBe("Banyan MCP 护栏架构拆解");
+    expect(trackerSetValue).toHaveBeenCalled();
+    expect(pastedHtml).toContain("<h2>架构设计</h2>");
+    expect(pastedHtml).toContain("<strong>乐观锁</strong>");
+    expect(inlineUploaded).toBe(2);
+    expect(onDocImportChange).not.toHaveBeenCalled();
+    expect(onCoverChange).not.toHaveBeenCalled();
+    expect(onPublishClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("Xiaohongshu dynamic filler (xiaohongshu:dynamic)", () => {
+  it("uploads images first, waits for editor form mount, then fills title and ProseMirror body without clicking Publish", async () => {
+    const { doc } = loadFixture(
+      "xiaohongshu-publish.html",
+      "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image",
+    );
+    const fileInput = doc.querySelector<HTMLInputElement>("input.upload-input")!;
+    const formHost = doc.querySelector<HTMLElement>("#xhs-form-host")!;
+    const publishBtn = doc.querySelector<HTMLButtonElement>(".publishBtn")!;
+
+    let uploadedNames: string[] = [];
+    let pastedBody = "";
+    fileInput.addEventListener("change", () => {
+      uploadedNames = Array.from(fileInput.files ?? []).map((f) => f.name);
+      // Simulate Xiaohongshu mounting the editor form only after images are attached.
+      formHost.innerHTML = `
+        <div class="publish-page-content-base">
+          <div class="edit-container">
+            <input type="text" class="d-text" placeholder="填写标题会有更多赞哦" />
+            <div class="tiptap ProseMirror" contenteditable="true"></div>
+          </div>
+        </div>
+      `;
+      const bodyEditor = formHost.querySelector<HTMLElement>(".tiptap.ProseMirror")!;
+      bodyEditor.addEventListener("paste", (e) => {
+        pastedBody = (e as ClipboardEvent).clipboardData?.getData("text/plain") ?? "";
+        bodyEditor.textContent = pastedBody;
+      });
+    });
+
+    const onPublishClick = vi.fn();
+    publishBtn.addEventListener("click", onPublishClick);
+
+    const payload = basePayload({
+      platform: "xiaohongshu",
+      content_type: "dynamic",
+      title: "开源自托管多平台运营工具Banyan",
+      body: "一稿成林的自托管工具。\n\n#开源项目# #自托管#",
+      media: [
+        { material_id: "m1", role: "inline", position: 0, kind: "image", mime: "image/png", sha256: "a", width: 900, height: 1200 },
+        { material_id: "m2", role: "inline", position: 1, kind: "image", mime: "image/png", sha256: "b", width: 900, height: 1200 },
+      ],
+      publish_url: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image",
+      fields: ["body", "media", "title"],
+    });
+
+    const result = await fill(
+      doc,
+      payload,
+      payload.fields,
+      [
+        makeFillFile("banyan-media-1.png", "image/png", "inline", 0),
+        makeFillFile("banyan-media-2.png", "image/png", "inline", 1),
+      ],
+      FAST_OPTS,
+    );
+
+    expect(result.filled).toEqual(["media", "title", "body"]);
+    expect(result.unfilled).toEqual([]);
+    expect(uploadedNames).toEqual(["banyan-media-1.png", "banyan-media-2.png"]);
+    expect(formHost.querySelector<HTMLInputElement>("input.d-text")!.value).toBe(
+      "开源自托管多平台运营工具Banyan",
+    );
+    expect(pastedBody).toBe("一稿成林的自托管工具。\n\n#开源项目# #自托管#");
+    expect(onPublishClick).not.toHaveBeenCalled();
+  });
+
+  it("refuses video-only upload input and reports fields cleanly unfilled", async () => {
+    const win = new Window({ url: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video" });
+    win.document.write(
+      '<!doctype html><html><body><input type="file" class="upload-input" accept=".mp4,.mov" /></body></html>',
+    );
+    const doc = win.document as unknown as Document;
+
+    const payload = basePayload({
+      platform: "xiaohongshu",
+      content_type: "dynamic",
+      title: "测试标题",
+      body: "正文",
+      media: [
+        { material_id: "m1", role: "inline", position: 0, kind: "image", mime: "image/png", sha256: "a", width: 900, height: 1200 },
+      ],
+      publish_url: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image",
+      fields: ["body", "media", "title"],
+    });
+
+    const result = await fill(
+      doc,
+      payload,
+      payload.fields,
+      [makeFillFile("banyan-media-1.png", "image/png", "inline", 0)],
+      FAST_OPTS,
+    );
+
+    expect(result.filled).toEqual([]);
+    expect(result.unfilled).toEqual(["media", "title", "body"]);
+  });
+});
+
+describe("Fallback filler (xiaohongshu:video, unknown)", () => {
   it("returns empty filled/unfilled cleanly when extension_fills is empty", async () => {
     const { doc } = loadFixture(
       "xiaohongshu-publish.html",
-      "https://creator.xiaohongshu.com/publish/publish",
+      "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video",
     );
     const input = doc.querySelector<HTMLInputElement>("input")!;
     const payload = basePayload({
       platform: "xiaohongshu",
-      content_type: "dynamic",
-      title: "小红书笔记",
+      content_type: "video",
+      title: "小红书视频",
       body: "正文 #标签#",
-      publish_url: "https://creator.xiaohongshu.com/publish/publish",
+      publish_url: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video",
       fields: [],
     });
 
     const result = await fill(doc, payload, payload.fields, [], FAST_OPTS);
     expect(result).toEqual({ filled: [], unfilled: [] });
-    expect(input.value).toBe("");
+    expect(input.files?.length ?? 0).toBe(0);
   });
 
   it("reports all requested fields as unfilled for unsupported platforms without mutating DOM", async () => {
-    const { doc } = loadFixture("zhihu-write.html", "https://zhuanlan.zhihu.com/write");
-    const titleEl = doc.querySelector<HTMLTextAreaElement>("textarea")!;
+    const { doc } = loadFixture(
+      "xiaohongshu-publish.html",
+      "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video",
+    );
+    const input = doc.querySelector<HTMLInputElement>("input")!;
     const payload = basePayload({
-      platform: "zhihu",
-      content_type: "article",
-      title: "知乎专栏",
-      body: "# 标题\n\n正文",
-      publish_url: "https://zhuanlan.zhihu.com/write",
+      platform: "xiaohongshu",
+      content_type: "video",
+      title: "小红书视频",
+      body: "正文",
+      publish_url: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=video",
       fields: ["title", "body"],
     });
 
     const result = await fill(doc, payload, payload.fields, [], FAST_OPTS);
     expect(result).toEqual({ filled: [], unfilled: ["title", "body"] });
-    expect(titleEl.value).toBe("");
+    expect(input.files?.length ?? 0).toBe(0);
   });
 });

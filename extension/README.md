@@ -48,7 +48,8 @@ pnpm build       # esbuild bundle to dist/ + dist/THIRD_PARTY_LICENSES.txt
 | `src/media-transfer.ts` | Chunked streaming transfer over `chrome.runtime.Port` for safely passing large videos from the service worker to the content script |
 | `src/url-matcher.ts` | Publish-URL allowlist, login-redirect detection, and zero-false-positive published permalink matching |
 | `src/content.ts` | Thin glue injected only into the opened publish tab; reassembles streamed media files and invokes the matching filler |
-| `src/popup/` | Pairing form, connection status, tab-opening mode selector, unpair, and recent tasks |
+| `src/popup/` | Pairing form, connection status, tab-opening mode selector, unpair, recent tasks, and language switcher (`Auto` / `中文` / `EN`) |
+| `src/i18n.ts` | Runtime i18n helper supporting `auto` (browser UI language) plus manual `zh_CN` / `en` override backed by `_locales/` |
 | `_locales/{en,zh_CN}/` | Chrome i18n message catalogs (complete parity verified by unit tests) |
 | `tests/` | Vitest suite covering DOM fixtures (`tests/fixtures/`), Markdown sanitization, API contract, tab policy, URL matcher, chunked media transfer, background worker lifecycle, and security/purity invariants |
 | `spike/` | Dev-only probe kept from the P2 spike (never bundled into `dist/`); see `spike/README.md` |
@@ -59,9 +60,11 @@ pnpm build       # esbuild bundle to dist/ + dist/THIRD_PARTY_LICENSES.txt
 | --- | --- | --- | --- |
 | `x` · `dynamic` / `video` | `x.com/compose/post` | `body`, `media` | Synthetic `paste` (`text/plain`) into Draft.js `[role=dialog] [data-testid=tweetTextarea_0]`; `DataTransfer` onto `input[data-testid=fileInput]`. Threads are left for manual copy |
 | `bilibili` · `video` | `member.bilibili.com/platform/upload/video/frame` | `media`, `title`, `body`, `tags` | Attaches video first (skipping image-only inputs) so Bilibili mounts the metadata form; native setter for `title`; `execCommand('insertText')` for Quill 1.x `body`; native setter + `Enter` per tag. Cover is left to Bilibili/user |
-| `bilibili` · `article` | `member.bilibili.com/platform/upload/text/edit` | `title`, `body` | Locates the same-origin `/york/read-editor` iframe; native setter on `textarea.title-input__inner`; Markdown converted to sanitized HTML and pasted (`text/html` + `text/plain`) into TipTap / ProseMirror |
+| `bilibili` · `article` | `member.bilibili.com/platform/upload/text/edit` (`/text/new-edit`) | `title`, `body`, `media` | Locates the same-origin `/york/read-editor` iframe; native setter on `textarea.title-input__inner`; Markdown converted to sanitized HTML and pasted (`text/html` + `text/plain`) into TipTap / ProseMirror; inline images pasted via synthetic file `paste` (`clipboardData.files`) |
 | `bilibili` · `dynamic` | `t.bilibili.com/` | `body` | Synthetic `paste` (`text/plain`, with `#tag#` already composed in by Banyan) |
-| `xiaohongshu`, `zhihu` | publish page only | *(none)* | `extension_fills` is empty until verified; extension opens the publish page and reports `filled` cleanly so copy-guidance works |
+| `zhihu` · `article` | `zhuanlan.zhihu.com/write` | `title`, `body`, `media` | Native setter (+ React `_valueTracker` sync) on `label.WriteIndex-titleInput textarea`; Markdown converted to sanitized HTML and pasted into Draft.js `.public-DraftEditor-content`; inline images uploaded via `.PostEditor input[type="file"][accept*="image/"]` (skipping document-import & cover inputs) |
+| `xiaohongshu` · `dynamic` | `creator.xiaohongshu.com/publish/publish?from=menu&target=image` | `media`, `title`, `body` | Uploads up to 18 images first via `input.upload-input[accept*=".jpg"]` so the note form mounts; native setter for `title` (`input.d-text`); synthetic `paste` (`text/plain`, including `#tag#`) into `.tiptap.ProseMirror` |
+| `xiaohongshu` · `video` | `creator.xiaohongshu.com/publish/publish?from=menu&target=video` | *(none)* | `extension_fills` is empty until verified; extension opens the publish page and reports `filled` cleanly so copy-guidance works |
 
 ## Implementation notes
 

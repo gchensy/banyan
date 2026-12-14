@@ -114,14 +114,14 @@ def test_extension_fills_are_what_the_spike_verified() -> None:
         for kind, rules in platform.content_types.items()
     }
     assert fills == {
-        ("xiaohongshu", "dynamic"): [],
+        ("xiaohongshu", "dynamic"): ["body", "media", "title"],
         ("xiaohongshu", "video"): [],
         ("x", "dynamic"): ["body", "media"],
         ("x", "video"): ["body", "media"],
         ("bilibili", "video"): ["body", "media", "tags", "title"],
         ("bilibili", "dynamic"): ["body"],
-        ("bilibili", "article"): ["body", "title"],
-        ("zhihu", "article"): [],
+        ("bilibili", "article"): ["body", "media", "title"],
+        ("zhihu", "article"): ["body", "media", "title"],
     }
 
 
