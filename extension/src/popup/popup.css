@@ -5,10 +5,10 @@
   --border: #e2e8f0;
   --text: #0f172a;
   --text-muted: #64748b;
-  --accent: #15803d;
-  --accent-hover: #166534;
-  --accent-soft: #dcfce7;
-  --accent-fg: #14532d;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --ok-soft: #dcfce7;
+  --ok-fg: #14532d;
   --warn-soft: #fef3c7;
   --warn-fg: #92400e;
   --danger: #b91c1c;
@@ -26,10 +26,10 @@
     --border: #334155;
     --text: #f1f5f9;
     --text-muted: #94a3b8;
-    --accent: #22c55e;
-    --accent-hover: #16a34a;
-    --accent-soft: #14532d;
-    --accent-fg: #bbf7d0;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --ok-soft: #14532d;
+    --ok-fg: #bbf7d0;
     --warn-soft: #451a03;
     --warn-fg: #fde68a;
     --danger: #f87171;
@@ -292,8 +292,8 @@ input[type="text"]:focus,
 }
 
 .badge-ok {
-  background: var(--accent-soft);
-  color: var(--accent-fg);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
 }
 
 .badge-warn {

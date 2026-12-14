@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -52,6 +52,7 @@ export function AccountForm({
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
+  const formId = useId();
   const client = useQueryClient();
   const notify = useNotice();
   const [platform, setPlatform] = useState<string | null>(account?.platform_code ?? platforms[0]?.code ?? null);
@@ -102,8 +103,18 @@ export function AccountForm({
       wide
       title={account ? t("accounts.form.editTitle") : t("accounts.form.addTitle")}
       description={account ? undefined : t("accounts.form.addHint")}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" form={formId} disabled={busy}>
+            {account ? t("common.save") : t("accounts.add")}
+          </Button>
+        </div>
+      }
     >
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form id={formId} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         {account ? (
           <div className="flex items-center gap-2 text-body-medium text-text-secondary">
             <PlatformMark code={account.platform_code} platform={current} size="sm" />
@@ -176,14 +187,6 @@ export function AccountForm({
           maxLength={10_000}
         />
         <FormError message={error} />
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" disabled={busy}>
-            {account ? t("common.save") : t("accounts.add")}
-          </Button>
-        </div>
       </form>
     </Modal>
   );
