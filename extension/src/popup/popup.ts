@@ -9,7 +9,13 @@
 import { normalizeServerUrl } from "../api.js";
 import type { ExtensionField } from "../fillers/types.js";
 import type { PopupRequest, PopupResponse, PopupStateSnapshot } from "../protocol.js";
-import type { ConnectionStatus, LocalTaskRecord, LocalTaskState } from "../storage.js";
+import {
+  clearPendingPair,
+  savePendingPair,
+  type ConnectionStatus,
+  type LocalTaskRecord,
+  type LocalTaskState,
+} from "../storage.js";
 import type { TabOpenMode } from "../tab-policy.js";
 
 function t(key: string, substitutions?: string | string[]): string {
@@ -247,6 +253,22 @@ function init(): void {
     pairError.hidden = false;
   }
 
+  function formatPairError(err: { code?: string; error: string; retryAfter?: number }): string {
+    if (err.code === "INVALID_PAIRING_CODE") {
+      return t("errInvalidCode");
+    }
+    if (err.code === "TOO_MANY_ATTEMPTS") {
+      return t("errTooManyAttempts", [String(err.retryAfter ?? 60)]);
+    }
+    if (err.code === "NETWORK_ERROR") {
+      return t("errNetwork");
+    }
+    if (err.code === "PERMISSION_DENIED") {
+      return t("errPermissionDenied");
+    }
+    return err.error;
+  }
+
   function render(state: PopupStateSnapshot): void {
     const paired = state.config != null;
     renderStatusBadge(statusBadge, state.status, paired);
@@ -254,7 +276,12 @@ function init(): void {
     pairedSection.hidden = !paired;
 
     if (!state.config) {
-      if (!serverUrlInput.value) {
+      if (state.lastPairError) {
+        if (!serverUrlInput.value) {
+          serverUrlInput.value = state.lastPairError.serverUrl;
+        }
+        showPairError(formatPairError(state.lastPairError));
+      } else if (!serverUrlInput.value) {
         serverUrlInput.value = "http://127.0.0.1:8010";
       }
       return;
@@ -315,13 +342,28 @@ function init(): void {
     pairSubmit.disabled = true;
     pairSubmit.textContent = t("pairingProgress");
 
+    // Initiate both synchronously inside the form-submit user gesture:
+    // 1) Stage the pairing intent in RAM-only session storage so if Chrome closes
+    //    this popup while showing the native host-permission dialog, the service
+    //    worker completes pairing automatically via `chrome.permissions.onAdded`.
+    // 2) Request optional host permission for ONLY this Banyan server origin
+    //    without awaiting anything first (preserving the user gesture).
+    const stagePromise = savePendingPair({
+      serverUrl: normalized.baseUrl,
+      originPattern: normalized.originPattern,
+      code: rawCode,
+      createdAt: Date.now(),
+    }).catch(() => undefined);
+    const permissionPromise = chrome.permissions.request({
+      origins: [normalized.originPattern],
+    });
+
     void (async () => {
       try {
-        // Request optional host permission for ONLY this Banyan server origin (requires user gesture).
-        const granted = await chrome.permissions.request({
-          origins: [normalized.originPattern],
-        });
+        const granted = await permissionPromise;
+        await stagePromise;
         if (!granted) {
+          await clearPendingPair();
           showPairError(t("errPermissionDenied"));
           return;
         }
@@ -332,20 +374,13 @@ function init(): void {
           code: rawCode,
         });
         if (!res.ok) {
-          if (res.code === "INVALID_PAIRING_CODE") {
-            showPairError(t("errInvalidCode"));
-          } else if (res.code === "TOO_MANY_ATTEMPTS") {
-            showPairError(t("errTooManyAttempts", [String(res.retryAfter ?? 60)]));
-          } else if (res.code === "NETWORK_ERROR") {
-            showPairError(t("errNetwork"));
-          } else {
-            showPairError(res.error);
-          }
+          showPairError(formatPairError(res));
           return;
         }
         pairingCodeInput.value = "";
         render(res.state);
       } catch (err: unknown) {
+        await clearPendingPair().catch(() => undefined);
         showPairError(err instanceof Error ? err.message : t("errNetwork"));
       } finally {
         pairSubmit.disabled = false;

@@ -123,14 +123,25 @@ class ToolSpec:
     description: str
     input_model: type[BaseModel]
     handler: ToolHandler
+    destructive: bool = False
+    idempotent: bool | None = None
+    open_world: bool = False
 
     def to_mcp_dict(self) -> dict[str, Any]:
         schema = self.input_model.model_json_schema()
         schema.pop("title", None)
+        read_only = not self.mutates
+        idempotent = read_only if self.idempotent is None else self.idempotent
         return {
             "name": self.name,
             "description": self.description,
             "inputSchema": schema,
+            "annotations": {
+                "readOnlyHint": read_only,
+                "destructiveHint": False if read_only else self.destructive,
+                "idempotentHint": idempotent,
+                "openWorldHint": self.open_world,
+            },
         }
 
 
@@ -1511,6 +1522,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=UpdateAccountIn,
         handler=_handle_update_account,
+        idempotent=True,
     ),
     ToolSpec(
         name="get_account_analytics",
@@ -1533,6 +1545,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=RecordAccountSnapshotIn,
         handler=_handle_record_account_snapshot,
+        idempotent=True,
     ),
     # Contents (6)
     ToolSpec(
@@ -1577,6 +1590,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=UpdateContentIn,
         handler=_handle_update_content,
+        idempotent=True,
     ),
     ToolSpec(
         name="write_variant",
@@ -1612,6 +1626,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=PreparePublishIn,
         handler=_handle_prepare_publish,
+        open_world=True,
     ),
     ToolSpec(
         name="confirm_publish",
@@ -1624,6 +1639,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=ConfirmPublishIn,
         handler=_handle_confirm_publish,
+        destructive=True,
+        open_world=True,
     ),
     ToolSpec(
         name="cancel_publish",
@@ -1632,6 +1649,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         description="[scope: write | mutates state] Cancel a pre-submission publish target or publish job.",
         input_model=CancelPublishIn,
         handler=_handle_cancel_publish,
+        destructive=True,
+        open_world=True,
     ),
     ToolSpec(
         name="retry_publish",
@@ -1643,6 +1662,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=RetryPublishIn,
         handler=_handle_retry_publish,
+        open_world=True,
     ),
     ToolSpec(
         name="reschedule_publish",
@@ -1654,6 +1674,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=ReschedulePublishIn,
         handler=_handle_reschedule_publish,
+        idempotent=True,
     ),
     ToolSpec(
         name="list_publish_jobs",
@@ -1764,6 +1785,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         description="[scope: write | mutates state] Generate or refresh a Mon-Sun weekly analytics report.",
         input_model=GenerateReportIn,
         handler=_handle_generate_report,
+        idempotent=True,
     ),
     # Materials (6)
     ToolSpec(
@@ -1818,6 +1840,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=UpdateMaterialIn,
         handler=_handle_update_material,
+        idempotent=True,
     ),
     # Ideas & Bookmarks (6)
     ToolSpec(
@@ -1847,6 +1870,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=UpdateIdeaIn,
         handler=_handle_update_idea,
+        idempotent=True,
     ),
     ToolSpec(
         name="list_bookmarks",
@@ -1877,6 +1901,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         input_model=UpdateBookmarkIn,
         handler=_handle_update_bookmark,
+        idempotent=True,
     ),
     # System (1)
     ToolSpec(

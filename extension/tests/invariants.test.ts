@@ -84,6 +84,11 @@ describe("extension-wide safety invariants", () => {
       expect(code, `${file} must not use chrome.cookies`).not.toMatch(/\bchrome\.cookies\b/);
     }
   });
+
+  it("ensures popup.css preserves [hidden] even on flex containers like .stack and .task-list", () => {
+    const css = readFileSync(path.join(EXT_ROOT, "src", "popup", "popup.css"), "utf8");
+    expect(css).toMatch(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important\s*;/);
+  });
 });
 
 describe("i18n message catalogs (_locales)", () => {

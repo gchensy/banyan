@@ -4,7 +4,12 @@
 
 import type { ExtensionField, TaskPayload } from "./fillers/types.js";
 import type { MediaTransferMeta } from "./media-transfer.js";
-import type { ConnectionStatus, ExtensionConfig, LocalTaskRecord } from "./storage.js";
+import type {
+  ConnectionStatus,
+  ExtensionConfig,
+  LocalTaskRecord,
+  PendingPairError,
+} from "./storage.js";
 import type { TabOpenMode } from "./tab-policy.js";
 
 export const FILL_PORT_NAME = "banyan-fill-port";
@@ -78,6 +83,8 @@ export interface PopupStateSnapshot {
   config: Omit<ExtensionConfig, "credential"> | null;
   status: ConnectionStatus;
   recentTasks: LocalTaskRecord[];
+  /** One-shot error from a background auto-pair that ran after Chrome closed the popup. */
+  lastPairError?: PendingPairError | null;
 }
 
 export type PopupResponse =

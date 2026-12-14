@@ -35,6 +35,7 @@ interface MockPort {
 
 function createChromeMock() {
   const storageData: Record<string, unknown> = {};
+  const sessionData: Record<string, unknown> = {};
   const alarms = new Map<string, { name: string; periodInMinutes?: number }>();
   const tabs = new Map<
     number,
@@ -47,6 +48,7 @@ function createChromeMock() {
   const onStartup = makeEvent<[]>();
   const onMessage = makeEvent<[unknown, chrome.runtime.MessageSender, (res: unknown) => void]>();
   const onAlarm = makeEvent<[chrome.alarms.Alarm]>();
+  const onPermissionsAdded = makeEvent<[chrome.permissions.Permissions]>();
   const onNotificationClicked = makeEvent<[string]>();
   const onTabUpdated = makeEvent<[number, chrome.tabs.OnUpdatedInfo, chrome.tabs.Tab]>();
   const onTabActivated = makeEvent<[{ tabId: number; windowId: number }]>();
@@ -57,6 +59,7 @@ function createChromeMock() {
 
   const mock = {
     storageData,
+    sessionData,
     alarms,
     tabs,
     notifications,
@@ -64,6 +67,7 @@ function createChromeMock() {
     onStartup,
     onMessage,
     onAlarm,
+    onPermissionsAdded,
     onNotificationClicked,
     onTabUpdated,
     onTabActivated,
@@ -108,6 +112,25 @@ function createChromeMock() {
             for (const k of list) delete storageData[k];
           },
         },
+        session: {
+          async get(keys: string | string[]) {
+            const list = Array.isArray(keys) ? keys : [keys];
+            const out: Record<string, unknown> = {};
+            for (const k of list) {
+              if (k in sessionData) out[k] = structuredClone(sessionData[k]);
+            }
+            return out;
+          },
+          async set(items: Record<string, unknown>) {
+            for (const [k, v] of Object.entries(items)) {
+              sessionData[k] = structuredClone(v);
+            }
+          },
+          async remove(keys: string | string[]) {
+            const list = Array.isArray(keys) ? keys : [keys];
+            for (const k of list) delete sessionData[k];
+          },
+        },
       },
       alarms: {
         async create(name: string, info: { periodInMinutes?: number }) {
@@ -129,6 +152,7 @@ function createChromeMock() {
           for (const o of opts.origins ?? []) mock.grantedOrigins.delete(o);
           return true;
         },
+        onAdded: onPermissionsAdded,
       },
       notifications: {
         async create(id: string, opts: unknown) {
@@ -852,5 +876,159 @@ describe("background service worker", () => {
     expect(mock.tabs.size).toBe(1);
     expect(mock.executeScriptCalls).toEqual([{ target: { tabId: 77 }, files: ["content.js"] }]);
     expect(filledBodies).toEqual([{ unfilled: [], tab_url: "https://t.bilibili.com/" }]);
+  });
+
+  it("auto-completes first-time pairing via permissions.onAdded when Chrome closes the popup", async () => {
+    const mock = createChromeMock();
+    mock.grantedOrigins.clear();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    const pairCalls: string[] = [];
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/pair")) {
+        pairCalls.push(url);
+        return new Response(
+          JSON.stringify({
+            channel: { id: "ch-auto", name: "Auto Paired Chrome", kind: "extension" },
+            credential: "banyan_ext_auto_secret",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    await import("../src/background.js");
+    const { savePendingPair } = await import("../src/storage.js");
+
+    // Popup stages pending pairing intent in session storage just before requesting host permission.
+    await savePendingPair({
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      code: "ABCD-EFGH",
+      createdAt: Date.now(),
+    });
+
+    // User clicks Allow on Chrome's native dialog (popup is already closed).
+    mock.grantedOrigins.add("http://127.0.0.1:8010/*");
+    mock.onPermissionsAdded.emit({ origins: ["http://127.0.0.1:8010/*"] });
+    await flushMicrotasks();
+
+    expect(pairCalls).toHaveLength(1);
+    expect(mock.sessionData["banyan_pending_pair"]).toBeUndefined();
+    expect(mock.alarms.has("banyan-poll-tasks")).toBe(true);
+
+    const stateRes = await sendPopup(mock, { type: "get_state" });
+    expect(stateRes.ok).toBe(true);
+    if (stateRes.ok) {
+      expect(stateRes.state.config?.channelName).toBe("Auto Paired Chrome");
+      expect(stateRes.state.status.state).toBe("connected");
+      expect(stateRes.state.lastPairError).toBeNull();
+    }
+  });
+
+  it("deduplicates concurrent permissions.onAdded and popup pair messages so the one-time code is sent once", async () => {
+    const mock = createChromeMock();
+    mock.grantedOrigins.clear();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    let pairRequests = 0;
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/extension/pair")) {
+        pairRequests += 1;
+        return new Response(
+          JSON.stringify({
+            channel: { id: "ch-dedup", name: "Dedup Chrome", kind: "extension" },
+            credential: "banyan_ext_dedup_secret",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    await import("../src/background.js");
+    const { savePendingPair } = await import("../src/storage.js");
+
+    await savePendingPair({
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      code: "WXYZ-1234",
+      createdAt: Date.now(),
+    });
+
+    // Simulate a browser that BOTH fires permissions.onAdded AND keeps the popup alive to send `pair`.
+    mock.grantedOrigins.add("http://127.0.0.1:8010/*");
+    mock.onPermissionsAdded.emit({ origins: ["http://127.0.0.1:8010/*"] });
+    const popupRes = await sendPopup(mock, {
+      type: "pair",
+      serverUrl: "http://127.0.0.1:8010",
+      code: "wxyz-1234",
+    });
+    await flushMicrotasks();
+
+    expect(pairRequests).toBe(1);
+    expect(popupRes.ok).toBe(true);
+    if (popupRes.ok) {
+      expect(popupRes.state.config?.channelName).toBe("Dedup Chrome");
+    }
+  });
+
+  it("surfaces a one-shot error on next popup open if background auto-pair fails, and ignores expired intents", async () => {
+    const mock = createChromeMock();
+    mock.grantedOrigins.clear();
+    globalThis.chrome = mock.chrome as unknown as typeof chrome;
+
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input).endsWith("/api/v1/extension/pair")) {
+        return new Response(
+          JSON.stringify({ error: { code: "INVALID_PAIRING_CODE", message: "Wrong code" } }),
+          { status: 400 },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    await import("../src/background.js");
+    const { PENDING_PAIR_TTL_MS, savePendingPair } = await import("../src/storage.js");
+
+    // 1) Expired pending pair is ignored on permissions.onAdded.
+    await savePendingPair({
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      code: "OLD1-OLD2",
+      createdAt: Date.now() - PENDING_PAIR_TTL_MS - 1_000,
+    });
+    mock.grantedOrigins.add("http://127.0.0.1:8010/*");
+    mock.onPermissionsAdded.emit({ origins: ["http://127.0.0.1:8010/*"] });
+    await flushMicrotasks();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    // 2) Fresh pending pair that fails with INVALID_PAIRING_CODE surfaces once via get_state.
+    await savePendingPair({
+      serverUrl: "http://127.0.0.1:8010",
+      originPattern: "http://127.0.0.1:8010/*",
+      code: "BAD1-BAD2",
+      createdAt: Date.now(),
+    });
+    mock.onPermissionsAdded.emit({ origins: ["http://127.0.0.1:8010/*"] });
+    await flushMicrotasks();
+
+    const firstOpen = await sendPopup(mock, { type: "get_state" });
+    expect(firstOpen.ok).toBe(true);
+    if (firstOpen.ok) {
+      expect(firstOpen.state.config).toBeNull();
+      expect(firstOpen.state.lastPairError?.code).toBe("INVALID_PAIRING_CODE");
+      expect(firstOpen.state.lastPairError?.serverUrl).toBe("http://127.0.0.1:8010");
+    }
+
+    // Consumed after showing once so subsequent popup opens start clean.
+    const secondOpen = await sendPopup(mock, { type: "get_state" });
+    expect(secondOpen.ok).toBe(true);
+    if (secondOpen.ok) {
+      expect(secondOpen.state.lastPairError).toBeNull();
+    }
   });
 });

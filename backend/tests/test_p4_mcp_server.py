@@ -616,10 +616,24 @@ def test_rest_route_vs_mcp_tool_parity_and_cli_hygiene(
         mcp_def = spec.to_mcp_dict()
         assert mcp_def["inputSchema"].get("type") == "object"
         assert f"scope: {spec.scope}" in spec.description
+        ann = mcp_def["annotations"]
+        assert set(ann) == {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+        assert all(isinstance(v, bool) for v in ann.values())
         if spec.mutates:
             assert "mutates state" in spec.description
+            assert ann["readOnlyHint"] is False
         else:
             assert "read-only" in spec.description
+            assert ann["readOnlyHint"] is True
+            assert ann["destructiveHint"] is False
+            assert ann["idempotentHint"] is True
+            assert ann["openWorldHint"] is False
+
+    assert TOOLS_BY_NAME["confirm_publish"].to_mcp_dict()["annotations"]["destructiveHint"] is True
+    assert TOOLS_BY_NAME["confirm_publish"].to_mcp_dict()["annotations"]["openWorldHint"] is True
+    assert TOOLS_BY_NAME["cancel_publish"].to_mcp_dict()["annotations"]["destructiveHint"] is True
+    assert TOOLS_BY_NAME["prepare_publish"].to_mcp_dict()["annotations"]["openWorldHint"] is True
+    assert TOOLS_BY_NAME["prepare_publish"].to_mcp_dict()["annotations"]["destructiveHint"] is False
 
     # CLI must NEVER expose a --token flag, and must exit 2 when BANYAN_TOKEN is missing.
     parser = banyan_cli.build_parser()
